@@ -133,7 +133,7 @@
   const RD = window.__rd, pop = document.querySelector('[data-indpop]');
   if (!RD || !pop) return;
   const { U, R } = RD, u = RD.util, X = RD.ext, store = RD.store, { esc } = u;
-  const P = Object.assign({ on: false, sell: true, buy: true, thin: true, days: 90, risk: 50, today: true, pause: true }, store.get('rd-nyo-v1', null) || {});
+  const P = Object.assign({ on: false, sell: true, buy: true, thin: true, days: 90, risk: 50, today: true, pause: true, calls: false }, store.get('rd-nyo-v1', null) || {});
   const save = () => store.set('rd-nyo-v1', P);
   const SPANS = [30, 90, 180, 365];
   if (!SPANS.includes(P.days)) P.days = 90;
@@ -151,7 +151,7 @@
 
   // ---------------------------------------------------------------- data: 1-hour candles + each setup day's 1-minute candles
   const D = { key: '', h1: [], h1a: 0, h1b: 0, k1: new Map(), res: new Map(), busy: false, again: false, err: '', gen: 0, need: 0, got: 0, list: [], today: null, seen: null, at: 0 };
-  function reset() { F.d0 = null; D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
+  function reset() { F.d0 = null; CL.res = new Map(); D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
   function addH1(ks) { const m = new Map(D.h1.map(k => [k[0], k])); for (const k of ks) m.set(k[0], k); D.h1 = [...m.values()].sort((a, b) => a[0] - b[0]); }
   // the weekdays in view and which need their minutes: SELL / BUY candidates (decided from the hours) and the clock's own day
   function plan(clock) {
@@ -160,7 +160,7 @@
       if (!weekday(d0)) continue;
       const T = times(d0), pd = hourSpan(D.h1, d0 - DAY, d0, clock); if (pd.n < 22) continue;
       const mo = hourSpan(D.h1, d0, T.ny, clock), R0 = pd.h - pd.l, up = pd.c > pd.o, today = d0 === last;
-      const cand = today || (mo.n > 0 && ((mo.h > pd.h && mo.c > pd.h) || (up && mo.h >= pd.h - 0.25 * R0 && (mo.h <= pd.h || mo.c < pd.h))));
+      const cand = today || !!(P.calls && callOf(d0)) || (mo.n > 0 &&((mo.h > pd.h && mo.c > pd.h) || (up && mo.h >= pd.h - 0.25 * R0 && (mo.h <= pd.h || mo.c < pd.h))));
       out.push({ d0, T, pd: { o: pd.o, h: pd.h, l: pd.l, c: pd.c }, cand, today });
     }
     return out;
@@ -224,19 +224,21 @@
     D.today = weekday(last) ? (L.find(r => r.d0 === last) || null) : null;
     // the day's read just came in (08:00 New York): a toast, and the replay pauses if asked
     const td = D.today, sig = td && (td.set === 'S1' || td.set === 'L2') ? td.d0 + td.set : '';
-    if (D.seen !== null && sig && sig !== D.seen) {
+    if (D.seen !== null && sig && sig !== D.seen && !hideDay(td.d0)) {   // (a day still waiting for your 🎯 call: told after it)
       if (R.on && R.playing && P.pause) RD.pause();
       RD.toast(`🗽 NY open plan · ${u.coin(U.sym)} ${td.set === 'S1' ? '▼ SELL day: sell at the 08:00 open' : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' ? 'down' : 'up');
     }
     D.seen = sig;
-    redraw(); paintList();
+    scoreCalls(clock);
+    redraw(); paintList(); paintCalls(); promptTick();
   }
   function redraw() { RD.req(); RD.refreshMarkers(); RD.legend(); }
 
   // what shows: trades of the ticked sides, thin mornings unless left out
   const sideOk = r => (r.set === 'S1' ? P.sell : P.buy) && (P.thin || r.thin !== true);
-  const trades = () => (P.on ? D.list.filter(r => r.trade && r.trade.res && sideOk(r)) : []);
-  const noFills = () => (P.on && P.buy ? D.list.filter(r => r.set === 'L2' && !r.trade && (r.skip === 'nofill' || r.skip === 'above') && sideOk(r)) : []);
+  // (the day waiting for your 🎯 call is left out until you call it)
+  const trades = () => (P.on ? D.list.filter(r => r.trade && r.trade.res && sideOk(r) && !hideDay(r.d0)) : []);
+  const noFills = () => (P.on && P.buy ? D.list.filter(r => r.set === 'L2' && !r.trade && (r.skip === 'nofill' || r.skip === 'above') && sideOk(r) && !hideDay(r.d0)) : []);
   const state = r => { const x = r.trade.res; return !x.done ? 'open' : x.Ra > 0 ? 'win' : x.kind === 'be0' ? 'be' : 'loss'; };
   const SIGN = { win: '✓', loss: '✗', be: 'BE', open: '…' };
   const exitT = r => r.T.b0 + (r.trade.res.m + 1) * MIN;   // the close of the minute it ended (or the last minute in)
@@ -271,6 +273,141 @@
   const navBtns = () => { const n = allTrades().length; if (!n || !tfOk()) return ''; const f = focused();
     return `<button type="button" class="lg-btn" data-nyo-go="-1" title="Previous trade: shows it on the chart" aria-label="Previous NY open plan trade">◀</button><button type="button" class="lg-btn" data-nyo-go="1" title="Next trade" aria-label="Next NY open plan trade">▶</button><button type="button" class="lg-btn" data-nyo-go="list" title="Every trade in a list (Indicators menu): click one to see it">☰ ${f ? f.k : `${n} trade${n === 1 ? '' : 's'}`}</button>${f ? '<button type="button" class="lg-btn m" data-nyo-go="x" title="Stop showing this trade and go back to now" aria-label="Back to now">✕</button>' : ''}`; };
 
+  // ---------------------------------------------------------------- 🎯 my calls: Buy / Sell / Skip at 08:00 NY, before the plan's read
+  // Each weekday at 08:00 New York (a replay stops there; live, the call opens at 07:00) you call the day. The plan's read for
+  // that day stays hidden until your call is in (or the call closes at 08:05). Every call is played out the same way either
+  // side: in at the 08:00 open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to
+  // the plan's own trade and a coin flip on the same days. The first call for a coin and day stands. Kept in this browser and,
+  // signed in, on the account (/api/site/nyocalls); Export gives every call with the morning's numbers.
+  const CK = 'rd-nyo-calls-v1', CWIN0 = 60 * MIN, CWIN1 = 5 * MIN;
+  const CL = { all: store.get(CK, null) || {}, res: new Map(), srv: null };   // all: { SYM: { d0: { side, at, mode, ex } } }
+  const saveCalls = () => store.set(CK, CL.all);
+  function callOf(d0) { const m = CL.all[U.sym]; return m ? m[d0] || null : null; }
+  function openCall() {   // the day whose call is open on the clock: { d0, T, at08 }, or null
+    if (!P.on || !P.calls || U.ex === 'fx') return null;
+    const clock = u.nowT(), d0 = dayOf(clock); if (!weekday(d0)) return null;
+    const T = times(d0); if (clock < T.ny - CWIN0 || clock >= T.ny + CWIN1 || callOf(d0)) return null;
+    return { d0, T, at08: clock >= T.ny };
+  }
+  function hideDay(d0) { const oc = openCall(); return !!oc && oc.d0 === d0; }
+  const callWord = s => (s > 0 ? '▲ Buy' : s < 0 ? '▼ Sell' : 'Skip');
+  function planWord(r) {
+    if (!r || r.forming) return 'reads at 08:00';
+    if (r.set === 'S1') return '▼ SELL at the open';
+    if (r.set === 'L2') return r.skip === 'above' ? 'no trade (POC above the open)' : `▲ BUY limit at the POC ${fp(r.poc)}`;
+    return 'no trade';
+  }
+  function makeCall(side) {
+    const oc = openCall();
+    if (!oc) { RD.toast(P.calls ? 'Calls are open from 07:00 to 08:05 New York on weekdays (a replay stops at 08:00 for them).' : 'Turn on 🎯 My calls in Indicators → NY open plan.'); return; }
+    const c = { side, at: u.nowT(), mode: R.on ? 'replay' : 'live', ex: U.ex };
+    (CL.all[U.sym] = CL.all[U.sym] || {})[oc.d0] = c; saveCalls();
+    pushCalls([Object.assign({ sym: U.sym, d0: oc.d0 }, c)]);
+    const hel = document.querySelector('[data-hint]'); if (hel && !hel.hidden && /your call\?/.test(hel.textContent)) RD.hint();
+    const td = D.today && D.today.d0 === oc.d0 ? D.today : null;
+    RD.toast(`🎯 ${dname(oc.d0)}: you ${callWord(side)} · the plan: ${planWord(td)}`, side > 0 ? 'up' : side < 0 ? 'down' : undefined);
+    if (D.k1.has(oc.d0)) compute(); else load();
+  }
+  // the prompt in the desk's hint bar at 08:00 (a replay pauses there); another tool using the bar goes first
+  function promptTick() {
+    const oc = openCall(), hel = document.querySelector('[data-hint]'), ours = !!hel && !hel.hidden && /your call\?/.test(hel.textContent);
+    if (!oc || !oc.at08) { if (ours) RD.hint(); return; }
+    if (R.on && R.playing) RD.pause();
+    if (!document.querySelector('.dk-legend [data-nyo-call]')) RD.legend();   // the legend's call buttons with the prompt, not a step later
+    if (!hel || !hel.hidden) return;
+    RD.hint(`🎯 <b>${esc(u.coin(U.sym))} · ${dname(oc.d0)} · 08:00 New York</b> — your call? The plan’s read shows after.`, [['▲ Buy', () => makeCall(1)], ['▼ Sell', () => makeCall(-1)], ['Skip', () => makeCall(0)]]);
+  }
+  // each called day played out both ways from the 08:00 open (finished days kept)
+  function scoreCalls(clock) {
+    if (!P.calls) return;
+    for (const r of D.list) {
+      const c = callOf(r.d0); if (!c) continue;
+      const old = CL.res.get(r.d0); if (old && old.done && old.side === c.side) continue;
+      const k1 = D.k1.get(r.d0); if (!k1) continue;
+      const T = r.T, G = grid(k1.ks, T.b0, T.end, clock), ny = Math.round((T.ny - T.b0) / MIN), end = Math.round((T.end - T.b0) / MIN);
+      const cm = Math.max(0, Math.min(end, Math.floor((clock - T.b0) / MIN)));
+      if (!G.ok(ny)) { CL.res.delete(r.d0); continue; }
+      const o = G.O[ny], run = s => ladder(G, s, ny, o, o * (1 - s * SELL_STOP), end, F_MKT, true, 0, cm);
+      const buy = run(1), sell = run(-1); if (!buy || !sell) continue;
+      CL.res.set(r.d0, { side: c.side, open: o, buy, sell, you: c.side > 0 ? buy : c.side < 0 ? sell : null, done: buy.done && sell.done });
+    }
+  }
+  function callRows() {   // the called days in the span: { r, d0, c, side, x, you, plan, coin, done }
+    const out = []; if (!P.calls) return out;
+    for (const r of D.list) {
+      const c = callOf(r.d0), x = c && CL.res.get(r.d0); if (!x || x.side !== c.side) continue;
+      const plan = r.trade ? (r.trade.res.done ? r.trade.res.Ra : null) : 0;
+      out.push({ r, d0: r.d0, c, side: c.side, x, you: x.you ? x.you.Ra : 0, plan, coin: (x.buy.Ra + x.sell.Ra) / 2, done: x.done && plan != null });
+    }
+    return out;
+  }
+  function callMarks() {   // every call in the span, scored or not yet (the result fills in once the day's candles are in)
+    if (!P.calls || !tfOk()) return [];
+    const col = RD.COL.pri || RD.COL.primary || '#3b82f6', m = CL.all[U.sym] || {}, clock = u.nowT(), from = dayOf(clock) - P.days * DAY, out = [];
+    const sc = new Map(callRows().map(q => [q.d0, q]));
+    for (const k in m) {
+      const d0 = +k, c = m[k], t = times(d0).ny; if (d0 < from || t > clock) continue;
+      if (!c.side) { out.push({ t, position: 'aboveBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.8), shape: 'square', text: 'YOU skip' }); continue; }
+      const q = sc.get(d0), x = q && q.x.you, st = !x || !x.done ? '…' : `${x.Ra > 0 ? '✓' : '✗'} ${sg(x.Ra, 1)}R`;
+      out.push({ t, position: c.side > 0 ? 'belowBar' : 'aboveBar', color: col, shape: 'circle', size: 1.3, text: `YOU ${c.side > 0 ? 'BUY' : 'SELL'} ${st}` });
+    }
+    return out;
+  }
+  function callsTxt(short) {   // the legend: today's open call (with its buttons) and the scorecard
+    if (!P.calls) return '';
+    const oc = openCall(), btn = (s, t) => `<button type="button" class="lg-btn" data-nyo-call="${s}">${t}</button>`;
+    let s = '';
+    if (oc) s += `<span class="dk-wstory">🎯 <b>Your call</b> for ${dname(oc.d0)}${oc.at08 ? ' · it’s 08:00 New York' : ` · 08:00 NY in ${span(oc.T.ny - u.nowT())}`}: ${btn(1, '▲ Buy')} ${btn(-1, '▼ Sell')} ${btn(0, 'Skip')}${short ? '' : ' · the plan’s read for today shows after you call'}</span>`;
+    const S = callRows().filter(q => q.done), sum = f => S.reduce((a, q) => a + f(q), 0);
+    if (S.length) {
+      const k = S.filter(q => !q.side).length, w = S.filter(q => q.side && q.you > 0).length, l = S.filter(q => q.side && q.you < 0).length, Y = sum(q => q.you);
+      s += `<span class="dk-wstory">🎯 Your calls ${S.length}${short ? '' : ` in ${P.days}d`}: ${S.length - k} traded (<b class="up">${w} ✓</b> ${l} ✗)${k ? ` · ${k} skipped` : ''} · <b class="${Y >= 0 ? 'up' : 'down'}">you ${sg(Y, 1)}R</b> · plan ${sg(sum(q => q.plan), 1)}R · coin flip ${sg(sum(q => q.coin), 1)}R${short ? '' : ' on the same days'}</span>`;
+    } else if (!oc) s += `<span class="dk-wstory">🎯 Your calls: none yet${R.on ? ' · the replay stops at 08:00 NY on weekdays for your call' : ' · open 07:00–08:05 NY on weekdays'}</span>`;
+    return s;
+  }
+  function paintCalls() {   // the calls list in the Indicators menu (newest first), with Export
+    const el = document.querySelector('[data-nyo-calllist]'); if (!el) return;
+    if (!P.calls) { el.innerHTML = ''; el.dataset.sig = ''; return; }
+    const L = callRows().sort((a, b) => b.d0 - a.d0), sig = L.map(q => `${q.d0}:${q.side}:${q.done ? q.you.toFixed(2) + q.plan.toFixed(2) : ''}`).join() + '|' + U.sym + P.days;
+    if (el.dataset.sig === sig) return; el.dataset.sig = sig;
+    const D2 = L.filter(q => q.done), sum = f => D2.reduce((a, q) => a + f(q), 0);
+    el.innerHTML = `<div class="nyo-th"><span>🎯 Your calls on ${esc(u.coin(U.sym))}: ${L.length} in ${P.days} days${D2.length ? ` · you ${sg(sum(q => q.you), 1)}R · plan ${sg(sum(q => q.plan), 1)}R` : ''}</span><button type="button" class="nyo-exp" data-nyo-export${D2.length ? '' : ' disabled'} title="Every finished call with the morning's numbers, as a file">Export</button></div>` +
+      L.map(q => `<button type="button" class="nyo-row" data-nyo-cpick="${q.d0}"><span>${dname(q.d0)}</span><span class="${q.side > 0 ? 'up' : q.side < 0 ? 'down' : ''}">you ${q.side > 0 ? '▲ BUY' : q.side < 0 ? '▼ SELL' : 'skip'}</span><span class="${q.done && q.you > 0 ? 'up' : q.done && q.you < 0 ? 'down' : ''}">${!q.done ? 'running' : q.side ? sg(q.you, 1) + 'R' : '—'} · plan ${!q.r.trade ? 'no trade' : q.plan == null ? '…' : sg(q.plan, 1) + 'R'}</span></button>`).join('');
+  }
+  function exportCalls() {
+    const rows = callRows().filter(q => q.done).sort((a, b) => a.d0 - b.d0).map(q => {
+      const r = q.r, n = v => (v == null || !isFinite(v) ? null : +(+v).toFixed(4));
+      return { day: new Date(q.d0).toISOString().slice(0, 10), coin: U.sym, exchange: U.ex, mode: q.c.mode, called_at_ny: q.c.at ? nyHM(q.c.at) : null,
+        call: q.side > 0 ? 'buy' : q.side < 0 ? 'sell' : 'skip', you_R: n(q.you), plan_read: r.set === 'S1' ? 'sell' : r.set === 'L2' ? (r.trade ? 'buy' : 'buy_no_trade') : 'none', plan_R: n(q.plan),
+        buy_at_open_R: n(q.x.buy.Ra), sell_at_open_R: n(q.x.sell.Ra), open_0800: n(q.x.open), yesterday: r.up ? 'green' : 'red', pdh: n(r.pdh), pdl: n(r.pdl),
+        morning_high: n(r.pre && r.pre.h), morning_low: n(r.pre && r.pre.l), close_0759: n(r.pre && r.pre.c), morning_poc_1m: n(r.poc), morning_volume_vs_normal: n(r.ratio) };
+    });
+    const body = { plan: 'NY open plan · my calls', exits: 'each call: in at the 08:00 New York open, stop 1%, TP1–TP4 at 1/2/3/4% (close 33%, 50%, 50%, the rest), stop to entry at TP1, flat at 14:30 NY, fees in (R after fees)', calls: rows };
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(body, null, 1)], { type: 'application/json' }));
+    a.download = `ny-open-calls-${U.sym}-${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  // the account's calls (signed in, or the key admin): merged in once, then each new call is sent
+  async function callsLoad() {
+    let r; try { r = await fetch('/api/site/nyocalls', { cache: 'no-store', credentials: 'same-origin' }); } catch (e) { return; }
+    if (!r.ok) { CL.srv = false; return; }
+    let d; try { d = await r.json(); } catch (e) { return; }
+    CL.srv = true;
+    const have = new Set(); let add = 0;
+    for (const x of d.calls || []) {
+      if (!x || typeof x.sym !== 'string' || !Number.isFinite(+x.d0) || ![1, 0, -1].includes(+x.side)) continue;
+      have.add(x.sym + '|' + x.d0); const m = CL.all[x.sym] = CL.all[x.sym] || {}, o = m[x.d0];
+      if (!o || o.side !== +x.side) { m[x.d0] = { side: +x.side, at: +x.at || 0, mode: x.mode, ex: x.ex }; add++; }   // the account's first call stands
+    }
+    const up = []; for (const s in CL.all) for (const k in CL.all[s]) if (!have.has(s + '|' + k)) up.push(Object.assign({ sym: s, d0: +k }, CL.all[s][k]));
+    if (add) { saveCalls(); CL.res.clear(); if (D.key) load(); }
+    if (up.length) pushCalls(up);
+  }
+  function pushCalls(list) {
+    if (CL.srv === false || !list.length) return;
+    fetch('/api/site/nyocalls', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ calls: list.slice(0, 400) }) }).catch(() => {});
+  }
+
   // ---------------------------------------------------------------- marks on the candles
   X.marks.push(() => {
     if (!P.on || !tfOk()) return [];
@@ -281,6 +418,7 @@
       return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
     });
     for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
+    for (const m of callMarks()) out.push(m);
     return out;
   });
 
@@ -404,6 +542,7 @@
   function todayTxt(short) {   // short: the phone's one-liner
     const clock = u.nowT(), last = dayOf(clock);
     if (!weekday(last)) return 'Today: weekend, no NY open plan';
+    if (openCall()) return '';   // your 🎯 call first: the plan's read (and its lean before 08:00) shows after it
     const r = D.today; if (!r || !r.pre || !r.pre.n) return '';
     if (r.forming) {
       const lean = r.lean === 'S1' ? '<b class="down">▼ SELL setup</b>' : r.lean === 'L2' ? '<b class="up">▲ BUY setup</b>' : 'no setup';
@@ -435,7 +574,7 @@
     if (u.phone()) {   // phones: one short line each
       const sh = (k, a) => { const Q = T.filter(r => r.set === k); return Q.length ? `${a} ${Q.length} (<b class="up">${Q.filter(r => state(r) === 'win').length}✓</b>) ${sg(sum(Q), 1)}R` : `${a} 0`; };
       let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.buy ? sh('L2', '▲') : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
-      p += navBtns();
+      p += navBtns() + callsTxt(true);
       const ts = todayTxt(true); if (ts && P.today) p += `<span class="dk-wstory">${ts}</span>`;
       const hp = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
       if (hp) p += `<span class="dk-wstory">${story(hp.r)}</span>`;
@@ -443,7 +582,7 @@
       return p;
     }
     let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
-    s += navBtns();
+    s += navBtns() + callsTxt();
     const tt = todayTxt(); if (tt && P.today) s += `<span class="dk-wstory">${tt}</span>`;
     const h = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
     if (h) s += `<span class="dk-wstory">${story(h.r)}</span>`;
@@ -464,11 +603,13 @@
         <label class="dk-sub" title="Thin = the morning traded under 80% of its usual volume (the average of the 20 weekday mornings before it). In our BTC test SELL trades made about nothing on thin mornings and +0.15R a trade on the rest."><input type="checkbox" data-nyo="thin"${P.thin ? ' checked' : ''}> Thin-morning trades too</label>
         <label class="dk-sub" title="Yesterday’s high / low, the morning POC and the 08:00 New York line for the day on the clock, and the read in the top line"><input type="checkbox" data-nyo="today"${P.today ? ' checked' : ''}> Today’s levels and read</label>
         <label class="dk-sub"><input type="checkbox" data-nyo="pause"${P.pause ? ' checked' : ''}> Pause the replay at 08:00 NY on a setup day</label>
+        <label class="dk-sub" title="Test your own read without hindsight. On every weekday at 08:00 New York the replay stops and asks: Buy, Sell or Skip? (live: the call opens at 07:00, closes 08:05). The plan’s read for that day shows only after you call. Each call is played out like the plan: in at the 08:00 open, stop 1%, TP1–TP4 at 1–4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to the plan’s trade and a coin flip on the same days. The first call for a day stands. Saved to your account; Export gives every call with the morning’s numbers."><input type="checkbox" data-nyo-callson${P.calls ? ' checked' : ''}> 🎯 My calls: I call Buy / Sell / Skip at 08:00 NY, then see the plan</label>
         <div class="dk-smcall" role="group" aria-label="How far back"><span>Back</span>${SPANS.map(d => `<button type="button" data-nyo-days="${d}" class="${P.days === d ? 'on' : ''}" aria-pressed="${P.days === d}">${d === 365 ? '1y' : d + 'd'}</button>`).join('')}</div>
         <label class="dk-sub nyo-risk">Risk a trade $ <input type="number" min="1" step="1" inputmode="numeric" value="${P.risk}" data-nyo-risk aria-label="Risk per trade in dollars"></label>
         <div class="nyo-trades" data-nyo-trades></div>
+        <div class="nyo-trades nyo-calls" data-nyo-calllist></div>
       </div>`;
-    paintList();
+    paintList(); paintCalls();
   }
   const changed = (reload) => { save(); D.res.clear(); if (reload) load(); else compute(); if (!D.key) redraw(); };
   box.addEventListener('change', e => {
@@ -478,12 +619,21 @@
       if (P.on) { if (U.ex === 'fx') RD.toast('NY open plan reads volume: not for FX charts.'); else if (!tfOk()) RD.toast('NY open plan marks show on 4H charts and lower.'); load(); } else { reset(); redraw(); }
       return;
     }
+    if (t.matches('[data-nyo-callson]')) {
+      P.calls = t.checked; save(); CL.res.clear();
+      if (P.calls) { callsLoad(); RD.toast('🎯 My calls on: on weekdays at 08:00 New York the replay stops and asks Buy, Sell or Skip. The plan’s read shows after you call.'); }
+      else { const hel = document.querySelector('[data-hint]'); if (hel && !hel.hidden && /your call\?/.test(hel.textContent)) RD.hint(); }
+      paintCalls(); load(); redraw(); return;
+    }
     if (t.matches('[data-nyo]')) { P[t.dataset.nyo] = t.checked; save(); redraw(); return; }
     if (t.matches('[data-nyo-risk]')) { const v = Math.round(+t.value); if (v > 0 && v < 1e7) { P.risk = v; save(); RD.legend(); } else t.value = P.risk; }
   });
   box.addEventListener('click', e => {
     const pk = e.target.closest('[data-nyo-pick]');
     if (pk) { const r = allTrades().find(q => q.d0 === +pk.dataset.nyoPick); if (r) focusTrade(r); return; }
+    if (e.target.closest('[data-nyo-export]')) { exportCalls(); return; }
+    const cp = e.target.closest('[data-nyo-cpick]');
+    if (cp) { const d0 = +cp.dataset.nyoCpick; if (RD.showSpan && tfOk()) RD.showSpan(d0 - 3 * HOUR, times(d0).end + 2 * HOUR).then(ok => { if (!ok) RD.toast(`${dname(d0)} is too far back for the ${U.tf} chart: switch to 15m or higher to see it.`); }).catch(() => {}); return; }
     const b = e.target.closest('[data-nyo-days]'); if (!b) return;
     P.days = +b.dataset.nyoDays; box.querySelectorAll('[data-nyo-days]').forEach(x => { const on = +x.dataset.nyoDays === P.days; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
     save(); if (P.on) load();
@@ -498,8 +648,12 @@
     paintList(); const el = box.querySelector('[data-nyo-trades]'); if (el) { el.scrollIntoView({ block: 'nearest' }); const on = el.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' }); }
   }
   const goBtn = v => { if (v === 'x') { F.d0 = null; if (RD.showRecent) RD.showRecent(); redraw(); paintList(); } else if (v !== 'list') stepTrade(+v); };
-  document.addEventListener('pointerdown', e => { const b = e.target.closest('[data-nyo-go]'); if (!b) return; e.preventDefault(); if (b.dataset.nyoGo === 'list') F.listAt = Date.now(); else goBtn(b.dataset.nyoGo); });
+  document.addEventListener('pointerdown', e => {
+    const c = e.target.closest('.dk-legend [data-nyo-call]'); if (c) { e.preventDefault(); makeCall(+c.dataset.nyoCall); return; }
+    const b = e.target.closest('[data-nyo-go]'); if (!b) return; e.preventDefault(); if (b.dataset.nyoGo === 'list') F.listAt = Date.now(); else goBtn(b.dataset.nyoGo);
+  });
   document.addEventListener('click', e => {
+    const c = e.target.closest('.dk-legend [data-nyo-call]'); if (c) { if (e.detail === 0) makeCall(+c.dataset.nyoCall); return; }   // keyboard
     const b = e.target.closest('[data-nyo-go]');
     if (b && e.detail === 0) { if (b.dataset.nyoGo === 'list') openList(); else goBtn(b.dataset.nyoGo); return; }   // keyboard
     if (F.listAt && Date.now() - F.listAt < 2000) { F.listAt = 0; openList(); }
@@ -509,11 +663,14 @@
   RD.on('sym', () => { reset(); load(); });
   RD.on('mode', () => { reset(); load(); });
   RD.on('load', () => load());
-  RD.on('bars', () => { if (want()) load(); });   // a new candle, a replay step, another timeframe
+  RD.on('bars', () => { promptTick(); if (want()) load(); });   // a new candle, a replay step (stops at 08:00 NY for a 🎯 call), another timeframe
+  // 🎯 live: the call opens at 07:00 NY (the legend counts down), the prompt at 08:00; a prompt pushed off the bar comes back
+  setInterval(() => { if (P.on && P.calls && !document.hidden && (openCall() || document.querySelector('.dk-legend [data-nyo-call]'))) { promptTick(); RD.legend(); } }, 15000);
+  if (P.on && P.calls) callsLoad();
   // live: the day's minutes top up while its trade or its read is running
   setInterval(() => {
     if (!want() || R.on || document.hidden || D.busy || Date.now() - D.at < 25000) return;
     const r = D.today; if (r && (r.forming || (r.trade && !r.trade.res.done) || r.skip === 'waiting' || r.wait)) load();
   }, 5000);
-  window.__rdNyo = { P, D, F, CORE, focusTrade, stepTrade, allTrades, focused, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
+  window.__rdNyo = { P, D, F, CL, openCall, makeCall, callRows, promptTick, callsLoad, CORE, focusTrade, stepTrade, allTrades, focused, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
 })();

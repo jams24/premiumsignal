@@ -83,7 +83,15 @@ CREATE TABLE IF NOT EXISTS web_paper_trades (
   data JSONB NOT NULL,
   PRIMARY KEY (user_id, uid)
 );
-CREATE INDEX IF NOT EXISTS web_paper_trades_wt ON web_paper_trades(user_id, wt DESC);`;
+CREATE INDEX IF NOT EXISTS web_paper_trades_wt ON web_paper_trades(user_id, wt DESC);
+CREATE TABLE IF NOT EXISTS web_nyo_calls (
+  owner TEXT NOT NULL,
+  sym TEXT NOT NULL,
+  d0 BIGINT NOT NULL,
+  wt BIGINT NOT NULL,
+  data JSONB NOT NULL,
+  PRIMARY KEY (owner, sym, d0)
+);`;
 
 /** Create the tables. Never throws; logs and leaves ready() false on failure. */
 async function init() {

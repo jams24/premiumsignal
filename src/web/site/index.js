@@ -21,6 +21,7 @@ const NEWS = require('./news');
 const FX = require('./fx');   // interbank FX candles for the desk (server-side: the source has no CORS)
 const BIG = require('./bigtrades');   // past days' big trades for the desk's bubbles (the exchanges' daily trade files)
 const PAPER = require('./paper');   // the desk's paper journal (closed paper trades saved to the account)
+const CALLS = require('./calls');   // the NY open plan's 🎯 My calls (Buy / Sell / Skip at 08:00 NY) saved to the account
 
 const publicUrl = () => (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 /** Email links work (confirm address, reset password): the database, an email sender, and the public address for the links.
@@ -95,7 +96,7 @@ function serveAsset(req, res, url) {
 }
 
 const PAGES = new Set(['/', '/learn', '/terms', '/privacy', '/risk', '/signin', '/signup', '/check-email', '/forgot', '/reset', '/app', '/account',
-  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/paper', '/api/site/bigtrades']);
+  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/paper', '/api/site/nyocalls', '/api/site/bigtrades']);
 
 async function handle(req, res, url, opts = {}) {
   const p = url.pathname;
@@ -135,6 +136,19 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
     const b = await readJson(req, 400000);
     if (!b || typeof b !== 'object') { json(res, 400, { error: 'body' }); return true; }
     const r = await PAPER.post(me.user.id, b);
+    json(res, r.status, r.body); return true;
+  }
+  if (p === '/api/site/nyocalls') {   // 🎯 My calls: GET them, POST new ones (signed-in users, and the key-only admin as 'admin')
+    if (!db.ready()) { json(res, 503, { error: 'offline' }); return true; }
+    const me = await A.readSession(req), owner = !me ? null : me.user && !me.keyOnly ? 'u' + me.user.id : me.keyOnly && me.admin ? 'admin' : null;
+    if (!owner) { json(res, 401, { error: 'auth' }); return true; }
+    if (req.method === 'POST' && (!A.sameOrigin(req) || !/^application\/json/i.test(String(req.headers['content-type'] || '')))) { json(res, 403, { error: 'origin' }); return true; }
+    if (req.method !== 'GET' && req.method !== 'POST') { json(res, 405, { error: 'method' }); return true; }
+    if (!A.limit(`nc:${owner}`, 240, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many saves. Wait a few minutes.' }); return true; }
+    if (req.method === 'GET') { json(res, 200, await CALLS.get(owner)); return true; }
+    const b = await readJson(req, 200000);
+    if (!b || typeof b !== 'object') { json(res, 400, { error: 'body' }); return true; }
+    const r = await CALLS.post(owner, b);
     json(res, r.status, r.body); return true;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET' }); res.end(); return true; }
