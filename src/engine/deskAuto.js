@@ -16,9 +16,10 @@
 // Tested: both setups lost after fees in our backtests (8 coins, Jan 2023 – Aug 2026, also on Wednesday–Friday New York hours).
 // NY open plan (our own strategy, the desk's 🗽 indicator): read once a weekday at 08:00 New York with the desk's own rules
 // (src/web/site/assets/desknyo.js CORE: the morning 00:00 UTC → 08:00 NY in 1-minute candles, yesterday's UTC day, the morning
-// POC). ▼ SELL day = market sell at the open, stop 1%, TP1–TP4 at 1/2/3/4% — unless it is an accumulation day (yesterday's NY
-// session 08:00–17:00 moved under 0.75× its usual range and the morning profile has under 10% of its volume in its top fifth):
-// then a market BUY at the open with the same exits mirrored; ▲ BUY day = limit buy at the morning POC until
+// POC). ▼ SELL day = market sell at the open, stop 1%, TP1–TP4 at 1/2/3/4%. On an accumulation day (a SELL day whose
+// yesterday NY session 08:00–17:00 moved under 0.75× its usual range, with under 10% of the morning profile's volume in its
+// top fifth) it still sells; the BUY at the open it would have made is only RECORDED (never traded, store 'desk_auto_acc')
+// and scored with the plan's exits at 14:30 NY. ▲ BUY day = limit buy at the morning POC until
 // 10:30 NY, stop 0.2% under PDH / POC (at least 0.3%), TP1–TP4 at 1–4R, stop to entry once price is +0.5R up. Both use the
 // exit style "TPs only" (the stop until TP1, then to entry while TP2–TP4 close in steps); anything still open at 14:30 NY is
 // closed. One trade a weekday; the chart's "thin mornings too" off skips mornings under 80% of their usual volume.
@@ -43,11 +44,11 @@ const HOURS = {
 const SETUPS = { aplus: 'A+', rd: 'RD', nyo: 'NY open plan' };
 const NYO_BE = 0.5, NYO_HIST_DAYS = 32, NYO_SESS_DAYS = 22;   // BUY: stop to entry at +0.5R · thin check: the 20 weekday mornings before today · accumulation: 21 NY sessions (1h candles)
 const MAX_CHARTS = 6, MAX_LOG = 150, MAX_BODY = 4096, CHUNK = 1440 * MIN, BACKOFF = 5 * MIN, CLOSE_TRIES = 5;
-const CFG_KEY = 'desk_auto', LOG_KEY = 'desk_auto_log';
+const CFG_KEY = 'desk_auto', LOG_KEY = 'desk_auto_log', ACC_KEY = 'desk_auto_acc', MAX_ACC = 400;
 const DEFAULTS = { on: false, dayLoss: 25, maxOpen: 2, charts: [] };
 const CHART_DEFAULTS = { setup: 'aplus', tf: '5m', side: 'both', mode: 'paper', margin: 100, lev: 10, days: [3, 4, 5], hours: 'ny', maxDay: 3, on: true };
 const TESTED = 'Tested: A+ and RD ▲ / ▼ lost after fees in our backtests (8 coins, Jan 2023 – Aug 2026), also on Wednesday–Friday in New York hours.';
-const TESTED_NYO = 'NY open plan, tested before trading it: Binance BTC 1-minute candles, Jan 2023 – 25 Nov 2026, fees in: ▼ SELL 260 trades +30.9R, ▲ accumulation-day BUY (added 28 Nov) 34 trades +4.0R, ▲ BUY 43 trades +13.1R, positive in both halves (with the bot\'s 25% TP1 close +49R). ETH +24R; the other 6 coins mixed or lost: a BTC plan.';
+const TESTED_NYO = 'NY open plan, tested before trading it: Binance BTC 1-minute candles, Jan 2023 – Nov 2026, fees in: ▼ SELL 294 trades +21.7R, ▲ BUY 43 trades +13.2R, positive in both halves (with the bot\'s 25% TP1 close the same, +35R). ETH and SOL made a little; BNB, DOGE and ADA lost: a BTC plan. Accumulation days still sell; the BUY they point to is only recorded (it beat the SELL 2023–25 but lost on all 5 BTC accumulation days of 2026).';
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const coinOf = s => String(s).replace(/USDT$/, '');
@@ -153,6 +154,7 @@ class DeskAuto {
     this.store = store || dbStore;
     this.now = now || Date.now;
     this.cfg = cleanCfg(DEFAULTS);
+    this.acc = [];   // accumulation-day BUY records (never traded)
     this.plans = [];           // every setup this acted on (placed, skipped, failed), newest last; active ones are managed
     this.seq = 0;
     this.data = new Map();     // sym|ex → { base, all: closed 1m candles, hist: { tf: older structure candles } }
@@ -168,7 +170,8 @@ class DeskAuto {
   async load() {
     for (let i = 0; i < 12; i++) {
       if (this.store !== dbStore || siteDb.ready()) {
-        const [c, l] = await Promise.all([this.store.load(CFG_KEY), this.store.load(LOG_KEY)]);
+        const [c, l, a] = await Promise.all([this.store.load(CFG_KEY), this.store.load(LOG_KEY), this.store.load(ACC_KEY)]);
+        this.acc = Array.isArray(a) ? a.slice(-MAX_ACC) : [];
         this.cfg = cleanCfg(c || DEFAULTS);
         if (l && Array.isArray(l.plans)) { this.plans = l.plans.slice(-MAX_LOG); this.seq = Number(l.seq) || this.plans.reduce((a, p) => Math.max(a, p.id || 0), 0); }
         this.loaded = true;
@@ -181,6 +184,27 @@ class DeskAuto {
   }
 
   async saveCfg() { await this.store.save(CFG_KEY, this.cfg); }
+  async saveAcc() { try { await this.store.save(ACC_KEY, this.acc); } catch (e) { logger.warn(`[AUTO DESK] accumulation record not saved: ${e.message}`); } }
+
+  // accumulation days: the BUY at the 08:00 open the plan points to, RECORDED only (never sent to the bot), then scored at
+  // 14:30 New York on the day's 1-minute candles with the plan's own exits (stop 1%, TP1–TP4 at 1–4%, fees in)
+  accAdd(ch, sig) {
+    const id = ch.id + '|' + sig.key; if (this.acc.some(a => a.id === id)) return;
+    const T = NYO.times(Math.floor(sig.conf / DAY) * DAY);
+    this.acc.push({ id, chart: ch.id, sym: ch.sym, ex: ch.ex, mode: ch.mode, d0: T.b0, at: T.ny, end: T.end, entry: sig.entry, stop: sig.entry * 0.99, rq: sig.nyo.rq, top20: sig.nyo.top20, res: null });
+    if (this.acc.length > MAX_ACC) this.acc = this.acc.slice(-MAX_ACC);
+    this.accDirty = true;
+  }
+  async accScore(a) {
+    const ks = await this.kl[a.ex](a.sym, '1m', a.at, a.end - MIN), G = NYO.grid(ks, a.at, a.end, a.end);
+    if (!G.ok(0)) { a.res = { kind: 'nodata' }; return; }
+    const e = G.O[0], st = e * 0.99, x = NYO.ladder(G, 1, 0, e, st, G.n, NYO.F_MKT, true, 0, null);
+    Object.assign(a, { entry: e, stop: st, res: x ? { Ra: x.Ra, kind: x.kind, tp: x.tp, exit: x.px } : { kind: 'nodata' } });
+  }
+  accSummary() {
+    const done = this.acc.filter(a => a.res && a.res.Ra != null), R = done.reduce((s, a) => s + a.res.Ra, 0);
+    return { n: this.acc.length, done: done.length, won: done.filter(a => a.res.Ra > 0).length, lost: done.filter(a => a.res.Ra < 0).length, R: Math.round(R * 100) / 100, rows: this.acc.slice(-12).reverse() };
+  }
   async saveLog() {
     const keep = this.plans.filter(p => p.st === 'wait' || p.st === 'open'), rest = this.plans.filter(p => !(p.st === 'wait' || p.st === 'open'));
     if (this.plans.length > MAX_LOG) this.plans = this.plans.filter(p => keep.includes(p) || rest.indexOf(p) >= rest.length - (MAX_LOG - keep.length));
@@ -287,15 +311,11 @@ class DeskAuto {
       base.nyo.ratio = ratio;
       if (ratio != null && ratio < NYO.THIN) thinWhy = `thin morning (volume ${ratio.toFixed(2)}× normal): this chart skips thin mornings`;
     }
-    if (set === 'S1') {   // accumulation day? (yesterday's NY session tight, a thin top on the morning profile) → buy instead
-      const sess = await this.nyoSess(ch, d0), top = NYO.topShare(G, 0, me, pre.l, pre.h);
+    if (set === 'S1') {   // accumulation day? (yesterday's NY session tight, a thin top on the morning profile): still a SELL, its BUY recorded
+      const sess = await this.nyoSess(ch, d0).catch(() => null), top = NYO.topShare(G, 0, me, pre.l, pre.h);
       const acc = !!sess && top != null && sess.rq < NYO.RANGED && top < NYO.TOP_FADE;
-      Object.assign(base.nyo, { rq: sess ? sess.rq : null, top20: top, flip: acc });
-      if (acc) {
-        const note = `▲ accumulation day (yesterday's NY session moved ${sess.rq.toFixed(2)}× its usual range, ${(100 * top).toFixed(1)}% of the morning volume in its top fifth): bought the 08:00 open instead of selling, stop 1%, TP1–TP4 at 1–4%, out by 14:30 New York`;
-        return { note, sig: { ...base, dir: 1, entry: last, stop: last * 0.99, target: last * 1.01, R: 4, ok: !thinWhy, why: thinWhy } };
-      }
-      const note = `▼ SELL day: sold the 08:00 open, stop 1%, TP1–TP4 at 1–4%, out by 14:30 New York${sess ? '' : ' (the NY session history did not load: read as a plain SELL day)'}`;
+      Object.assign(base.nyo, { rq: sess ? sess.rq : null, top20: top, acc });
+      const note = `▼ SELL day: sold the 08:00 open, stop 1%, TP1–TP4 at 1–4%, out by 14:30 New York${acc ? ` · accumulation day (yesterday's NY session ${sess.rq.toFixed(2)}× its usual range, ${(100 * top).toFixed(1)}% of the morning volume in its top fifth): the BUY is recorded, not traded` : ''}`;
       return { note, sig: { ...base, dir: -1, entry: last, stop: last * 1.01, target: last * 0.99, R: 4, ok: !thinWhy, why: thinWhy } };
     }
     let st = Math.min(pd.h, P) * (1 - 0.002); if (P - st < 0.003 * P) st = P * (1 - 0.003);
@@ -354,9 +374,10 @@ class DeskAuto {
     const base = { chart: ch.id, sym: ch.sym, ex: ch.ex, setup: ch.setup, tf: ch.tf, mode: ch.mode, margin: ch.margin, lev: ch.lev,
       key: ch.id + '|' + sig.key, dir: sig.dir, t: sig.t, conf: sig.conf, entry: sig.entry, stop: sig.stop, target: sig.target, R: sig.R, seenAt: this.now() };
     if (this.plans.some(p => p.key === base.key)) return null;
-    const skip = why => this.log({ ...base, st: 'skip', why });
+    if (ch.setup === 'nyo' && sig.nyo && sig.nyo.acc) this.accAdd(ch, sig);   // recorded whether or not the SELL is placed
+    const skip = why => this.log({ ...base, st: 'skip', why, ...(sig.nyo ? { nyo: sig.nyo } : {}) });
     if (end - sig.conf > LATE) return skip('found too late (the server was busy or restarting)');
-    if (ch.setup === 'nyo' && sig.nyo) {   // the plan's days: a SELL day (also an accumulation day, which buys) or a BUY day
+    if (ch.setup === 'nyo' && sig.nyo) {   // the plan's days: a SELL day or a BUY day
       const dk = sig.nyo.set === 'S1' ? 'short' : 'long';
       if (ch.side !== 'both' && dk !== ch.side) return skip(`${dk === 'short' ? 'SELL' : 'BUY'} day: this chart takes ${ch.side === 'short' ? 'SELL' : 'BUY'} days only`);
     } else if (ch.side !== 'both' && sideWord(sig.dir) !== ch.side) return skip(`${sideWord(sig.dir)}: this chart takes ${ch.side}s only`);
@@ -378,11 +399,11 @@ class DeskAuto {
     if (!T || !T.open) return skip('the bot is still starting');
     if (ch.mode === 'live' && !(await T.isOn())) return skip('web trading is off: send /webtrade on in Telegram');
 
-    const rd = ch.setup === 'rd', nyo = ch.setup === 'nyo', acc = nyo && !!(sig.nyo && sig.nyo.flip), limit = rd || (nyo && sig.dir === 1 && !acc);
+    const rd = ch.setup === 'rd', nyo = ch.setup === 'nyo', limit = rd || (nyo && sig.dir === 1);
     const order = { symbol: coinOf(ch.sym), direction: sideWord(sig.dir), mode: ch.mode, margin: ch.margin, leverage: ch.lev, exchange: ch.ex, chartExchange: ch.ex };
     if (nyo) {   // TPs only: the stop until TP1, then to entry while TP2–TP4 close in steps (the plan's ladder)
       const riskPct = Math.abs(sig.entry - sig.stop) / sig.entry * 100;
-      Object.assign(order, { exitStyle: 'tponly', ...(sig.dir === -1 || acc ? { slPct: 1, tpPcts: [1, 2, 3, 4] } : { limitPrice: sig.entry, slPrice: sig.stop, tpPcts: [1, 2, 3, 4].map(k => k * riskPct) }) });
+      Object.assign(order, { exitStyle: 'tponly', ...(sig.dir === -1 ? { slPct: 1, tpPcts: [1, 2, 3, 4] } : { limitPrice: sig.entry, slPrice: sig.stop, tpPcts: [1, 2, 3, 4].map(k => k * riskPct) }) });
     } else Object.assign(order, { slPrice: sig.stop, tp1Price: sig.target, exitStyle: 'hold', ...(rd ? { limitPrice: sig.entry } : {}) });
     const p = this.log({ ...base, st: 'placing', kind: limit ? 'limit' : 'market', placedAt: this.now(), ...(nyo ? { nyo: sig.nyo } : {}) });
     logger.info(`[AUTO DESK] ${label(ch)} ${order.direction} ${ch.sym} on ${ch.ex} (${ch.mode}) ${limit ? 'limit ' + sig.entry : 'market'} · stop ${sig.stop} · target ${sig.target}`);
@@ -438,7 +459,7 @@ class DeskAuto {
       // NY open plan: the bot runs the stop and TP1–TP4 (TPs only); this closes what is left at 14:30 New York, and moves a
       // BUY's stop to entry once price has been +0.5R up (before TP1, which moves it there anyway)
       let why = nyo ? (now >= p.nyo.end ? 'time' : null) : t.hit_tp1 ? 'target' : p.setup === 'rd' && now >= p.fillAt + RD_HOLD ? 'time' : null;
-      if (nyo && !why && p.dir === 1 && !p.nyo.flip && !p.be && !t.hit_tp1 && p.fill > 0 && p.stop > 0 && p.fill > p.stop) {   // (POC BUY only)
+      if (nyo && !why && p.dir === 1 && !p.be && !t.hit_tp1 && p.fill > 0 && p.stop > 0 && p.fill > p.stop) {
         const be = await this.nyoBreakeven(p, now);
         if (be === 'out') why = 'be';
         else if (be) ch = true;
@@ -517,6 +538,11 @@ class DeskAuto {
           await nextTurn();
         }
       }
+      for (const a of this.acc) {
+        if (a.res || now < a.end + MIN) continue;
+        try { await this.accScore(a); this.accDirty = true; } catch (e) { logger.warn(`[AUTO DESK] accumulation record ${a.id}: ${e.message}`); }
+      }
+      if (this.accDirty) { this.accDirty = false; await this.saveAcc(); }
       if (changed) await this.saveLog();
       this.err = '';
     } finally { this.running = false; }
@@ -536,7 +562,7 @@ class DeskAuto {
       if (p.st === 'open') { const x = px(p), e = p.fill || p.entry; if (x && e) q.nowR = Math.round((x - e) * p.dir / Math.abs(e - p.stop) * 100) / 100; }
       return q;
     });
-    return { charts, plans, today: { placed: day.placed, pnl: day.pnl, day: day.day }, open: this.active().length, paused: this.pause > now, err: this.err };
+    return { charts, plans, acc: this.accSummary(), today: { placed: day.placed, pnl: day.pnl, day: day.day }, open: this.active().length, paused: this.pause > now, err: this.err };
   }
 
   async handle(req, url, res) {

@@ -91,9 +91,9 @@
     const nyo = f.setup === 'nyo';
     const plan = f.setup === 'aplus'
       ? `Each new A+ ${esc(f.tf)} setup: a market order at once, with the setup's stop and target. It closes at the target or the stop.`
-      : nyo ? 'Read at 08:00 New York each weekday, as the 🗽 NY open plan on the chart. ▼ SELL day: market sell at the open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4% — on an accumulation day (yesterday’s NY session ranged tight, thin top on the morning profile) a market buy instead, same exits. ▲ BUY day: a limit at the morning POC until 10:30, stop under PDH / the POC, TP1–TP4 at 1–4R, stop to entry at +0.5R. Exit "TPs only": the stop until TP1, then to entry while TP2–TP4 close in steps. Anything still open closes at 14:30 New York.'
+      : nyo ? 'Read at 08:00 New York each weekday, as the 🗽 NY open plan on the chart. ▼ SELL day: market sell at the open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4% — on an accumulation day (yesterday’s NY session ranged tight, thin top on the morning profile) it still sells and only records the BUY it points to. ▲ BUY day: a limit at the morning POC until 10:30, stop under PDH / the POC, TP1–TP4 at 1–4R, stop to entry at +0.5R. Exit "TPs only": the stop until TP1, then to entry while TP2–TP4 close in steps. Anything still open closes at 14:30 New York.'
       : 'Each new RD ▲ / ▼: a limit in the middle of the 1-minute gap (cancelled if not filled in 30 minutes), stop past the move, target 3R, closed after 6 hours.';
-    const notBtc = nyo && !/^BTC/.test(U.sym) ? `<p class="au-msg down">Tested on BTC: ETH made money too, SOL, XRP, ADA, DOGE and BNB lost or about even. Paper first on ${esc(coin(U.sym))}.</p>` : '';
+    const notBtc = nyo && !/^BTC/.test(U.sym) ? `<p class="au-msg down">Tested on BTC: on ETH and SOL it made a little, on BNB, DOGE and ADA it lost. Paper first on ${esc(coin(U.sym))}.</p>` : '';
     const full = !have && charts().length >= MAXC;
     return `<div class="au-form">
       <div class="fld"><span>Setup</span>${seg('setup', [['aplus', 'A+ setup'], ['rd', 'RD ▲ / ▼'], ['nyo', '🗽 NY open plan']])}</div>
@@ -126,7 +126,7 @@
     }
     const wt = A.d && A.d.webTrading === false ? '<br>Web trading is off: nothing live is placed until you send <code>/webtrade on</code> in Telegram.' : '';
     const nyoOnly = b.action === 'master' ? charts().filter(c => c.on && c.mode === 'live').every(c => c.setup === 'nyo') : (b.action === 'save' ? b.chart : charts().find(x => x.id === b.id) || {}).setup === 'nyo';
-    const test = nyoOnly ? 'The NY open plan made money in our BTC test (Jan 2023 – Nov 2026, +49R after fees, with losing months); on other coins it was about even or lost.' : 'In our 3½-year test (Jan 2023 – Aug 2026) A+ and RD lost after fees.';
+    const test = nyoOnly ? 'The NY open plan made money in our BTC test (Jan 2023 – Nov 2026, +35R after fees, with losing months); on other coins it was about even or lost.' : 'In our 3½-year test (Jan 2023 – Aug 2026) A+ and RD lost after fees.';
     return `<div class="au-cf" role="alert"><b>Real money</b><p>${what} ${test}${wt}</p>
       <div class="au-cfb"><button type="button" class="btn btn-danger btn-sm" data-au-act="yes"${A.busy ? ' disabled' : ''}>Yes, trade real money</button><button type="button" class="btn btn-secondary btn-sm" data-au-act="no">Cancel</button></div></div>`;
   }
@@ -154,9 +154,19 @@
     else if (p.st === 'wait') { r = 'Limit waiting'; tone = ''; }
     else if (p.st === 'open') { r = `Open${p.nowR != null ? ` ${p.nowR >= 0 ? '+' : ''}${p.nowR.toFixed(1)}R` : ''}${p.closing ? ' · closing' : ''}`; tone = p.nowR > 0 ? 'up' : p.nowR < 0 ? 'down' : ''; }
     else { r = (res[p.res] || p.res || 'Done') + (p.pnl != null ? ' ' + money(p.pnl, true) : ''); tone = p.pnl > 0 ? 'up' : p.pnl < 0 ? 'down' : 'muted'; }
-    if (p.st !== 'skip' && p.st !== 'fail') sub = `${p.kind === 'limit' ? 'limit' : 'entry'} ${fmt(p.fill || p.entry)} · stop ${fmt(p.stop)} · ${nyo ? 'TP1' : 'target'} ${fmt(p.target)}${nyo ? ' (TP1–TP4, out by 14:30 NY)' : ''}${p.note ? ' · ' + p.note : ''}`;
+    if (p.st !== 'skip' && p.st !== 'fail') sub = `${p.kind === 'limit' ? 'limit' : 'entry'} ${fmt(p.fill || p.entry)} · stop ${fmt(p.stop)} · ${nyo ? 'TP1' : 'target'} ${fmt(p.target)}${nyo ? ' (TP1–TP4, out by 14:30 NY)' : ''}${p.nyo && p.nyo.acc ? ' · 🗂 accumulation day: BUY recorded' : ''}${p.note ? ' · ' + p.note : ''}`;
     return `<div class="au-ev"><span class="au-t">${when(p.conf - 60e3)}</span><span class="au-w"><b class="${p.dir === 1 ? 'up' : 'down'}">${p.dir === 1 ? '▲' : '▼'} ${esc(coin(p.sym))}</b> ${esc(setupWord(p))} · ${p.mode === 'live' ? 'live' : 'paper'}</span><span class="au-res ${tone}">${esc(r)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   }
+  // accumulation days (NY open plan): the BUY each one points to, recorded by the server and scored at 14:30 NY — never traded
+  function accCard(a) {
+    if (!a || !a.n) return charts().some(c => c.setup === 'nyo') ? '<section class="au-card"><h4>Accumulation days <span>recorded, not traded</span></h4><p class="au-empty">None yet. On a SELL day after a tight New York session with a thin-top morning, the plan still sells and the BUY it points to is recorded here, scored at 14:30 New York.</p></section>' : '';
+    const row = r => { const x = r.res, d = new Date(r.d0); const res = !x ? 'Running · scored at 14:30 NY' : x.Ra == null ? 'No candles' : `${x.Ra > 0 ? '✓' : x.Ra < 0 ? '✗' : 'BE'} ${x.Ra >= 0 ? '+' : '−'}${Math.abs(x.Ra).toFixed(2)}R`;
+      return `<div class="au-ev"><span class="au-t">${d.getUTCDate()} ${MON[d.getUTCMonth()]}</span><span class="au-w"><b class="up">▲ ${esc(coin(r.sym))}</b> accumulation BUY · record</span><span class="au-res ${x && x.Ra > 0 ? 'up' : x && x.Ra < 0 ? 'down' : 'muted'}">${res}</span><small>open ${fmt(r.entry)} · stop ${fmt(r.stop)} · yesterday’s NY session ${r.rq != null ? r.rq.toFixed(2) + '×' : '—'} usual · top fifth ${r.top20 != null ? (100 * r.top20).toFixed(1) + '%' : '—'}</small></div>`; };
+    return `<section class="au-card"><h4>Accumulation days <span>recorded, not traded</span></h4>
+      <p class="au-plan">${a.done ? `${a.done} scored: <b class="up">${a.won} ✓</b> ${a.lost} ✗ · <b class="${a.R >= 0 ? 'up' : 'down'}">${a.R >= 0 ? '+' : '−'}${Math.abs(a.R).toFixed(2)}R</b> if they had been bought.` : 'None scored yet.'} The plan sold these days (or skipped them by your chart's rules); the BUY at the 08:00 open is only recorded.</p>
+      ${a.rows.map(row).join('')}</section>`;
+  }
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const fmt = v => { if (v == null || !isFinite(v)) return '—'; const d = Math.max(2, Math.min(8, 4 - Math.floor(Math.log10(Math.abs(+v) || 1)))); return (+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: d }); };
 
   // ------------------------------------------------------------------ the whole view
@@ -188,6 +198,7 @@
         <p class="au-plan">The day stop counts paper and live trades separately (0 = off). New trades stop until the New York day ends.</p></section>
       <section class="au-card"><h4>Activity <label class="au-sk"><input type="checkbox" data-au-skips${A.skips ? ' checked' : ''}> Skipped setups (${nskip})</label></h4>
         ${plans.length ? plans.map(planRow).join('') : `<p class="au-empty">${st.plans.length ? 'No trades yet: tick Skipped setups to see what it passed on and why.' : 'Nothing yet. Each setup it sees shows here: placed, skipped and why, and how it ended.'}</p>`}</section>
+      ${accCard(st.acc)}
       <p class="rx-note">${esc((A.form && A.form.setup === 'nyo' ? A.d.testedNyo : A.d.tested) || '')} You decide what to run; the bot reports every order in Telegram. Not financial advice.</p>`;
   }
 

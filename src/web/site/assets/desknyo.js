@@ -8,7 +8,8 @@
              then 50%, 50%, the rest), stop to entry once TP1 fills.
              Accumulation day (added 28 Nov 2026): a SELL day whose yesterday's New York session (08:00–17:00 NY) moved under
              0.75× the median of the 20 sessions before it, with under 10% of the morning profile's volume in its top fifth →
-             BUY the 08:00 open instead, the same exits mirrored (stop 1% under, TP1–TP4 at 1 / 2 / 3 / 4%).
+             the plan still SELLS; the BUY at the 08:00 open it points to (the same exits mirrored: stop 1% under, TP1–TP4 at
+             1 / 2 / 3 / 4%) is only recorded and drawn faintly (it beat the SELL 2023–25 but lost all 5 BTC ones in 2026).
      ▲ BUY   the morning broke above PDH, the last close before 08:00 is still above it, and the morning's volume profile POC
              (the price with the most volume: 50 rows over the morning's high–low, each 1-minute candle's volume spread
              evenly over its high–low) sits at PDH or above (−0.2%). Buy limit at the POC from 08:00 to 10:30 New York, only
@@ -110,7 +111,7 @@
   }
   // one weekday's read and trade. o = { d0 (00:00 UTC), prev: yesterday { o, h, l, c }, ks: the day's 1-minute candles from
   // 00:00 UTC, clock, hist: the morning volumes of the weekdays before it (oldest first), sess: sessRatio() of the day
-  // (without it no day counts as ranged), flip: false = the old plan (a ranged SELL day still sells) }
+  // (without it no day counts as ranged), flip: true = an accumulation day buys instead (off: its BUY is only recorded, r.acc) }
   function day(o) {
     const T = times(o.d0), G = grid(o.ks || [], T.b0, T.end, o.clock), mi = t => Math.round((t - T.b0) / MIN);
     const ny = mi(T.ny), lim = mi(T.lim), end = mi(T.end), cm = Math.max(0, Math.min(end, Math.floor((o.clock - T.b0) / MIN)));
@@ -129,14 +130,14 @@
     if (s === 'S1') {   // ranged? (yesterday's NY session tight, a thin top on the morning profile)
       r.rq = o.sess ? o.sess.rq : null; r.top20 = topShare(G, 0, me, pre.l, pre.h);
       r.ranged = r.rq != null && r.top20 != null && r.rq < RANGED && r.top20 < TOP_FADE;
-      r.flip = r.ranged && o.flip !== false;
+      r.flip = r.ranged && o.flip === true;
     }
     if (!G.ok(ny)) { r.wait = true; return r; }   // the 08:00 candle has not closed yet
     r.open = G.O[ny];
-    if (r.flip) {   // ranged SELL day: buy the 08:00 open instead, the same exits mirrored
+    if (r.ranged) {   // accumulation day: the BUY at the open, the same exits mirrored — recorded (traded only with flip: true)
       const e = r.open, st = e * (1 - SELL_STOP);
-      r.trade = { side: 1, kind: 'open', flip: true, entry: e, stop: st, tps: LADDER.map(([x]) => e + x * (e - st)), fillT: T.ny, res: ladder(G, 1, ny, e, st, end, F_MKT, true, 0, cm) };
-      return r;
+      r.acc = { side: 1, kind: 'open', flip: true, entry: e, stop: st, tps: LADDER.map(([x]) => e + x * (e - st)), fillT: T.ny, res: ladder(G, 1, ny, e, st, end, F_MKT, true, 0, cm) };
+      if (r.flip) { r.trade = r.acc; return r; }
     }
     if (s === 'S1') {
       const e = r.open, st = e * (1 + SELL_STOP);
@@ -175,7 +176,7 @@
   const SPANS = [30, 90, 180, 365];
   if (!SPANS.includes(P.days)) P.days = 90;
   if (!(P.risk > 0)) P.risk = 50;
-  const TESTED = 'Our own rules, tested before trading them: Binance BTC 1-minute candles, Jan 2023 – 25 Nov 2026, every weekday, fees in. ▼ SELL 260 trades, 59% won, +0.12R a trade. ▲ accumulation-day BUY (a SELL day after a tight New York session, thin top on the morning profile; added 28 Nov from an ETH day, tested on the same years) 34 trades, 53% won, +0.12R a trade. ▲ BUY 43 trades, +0.30R a trade. All together +48R = +$2,407 at $50 risk, about $51 a month, with losing stretches: worst drop −$530, 18 of 47 months down. ETH made +24R; SOL, XRP, ADA, DOGE and BNB lost or about even: this is a BTC plan. Paper-trade it before real money.';
+  const TESTED = 'Our own rules, tested before trading them: Binance BTC 1-minute candles, Jan 2023 – Oct 2026, every weekday, fees in. ▼ SELL 288 trades, 56% won, +0.07R a trade (normal / busy mornings +0.15R, thin about 0). ▲ BUY 43 trades, +0.31R a trade. Both together +32R = +$1,609 at $50 risk, about $35 a month, with losing stretches: 2025 −$223, worst drop −$695, 17 of 46 months down. ETH and SOL made a little, BNB, DOGE and ADA lost: this is a BTC plan. Accumulation days (a SELL day after a tight New York session, thin top on the morning profile) still sell; the BUY they point to is only recorded: it beat the SELL in 2023–25 but lost all 5 BTC accumulation days of 2026. Paper-trade it before real money.';
   const fp = v => u.fp(v), sg = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
   const usd = r => (r >= 0 ? '+$' : '−$') + Math.abs(r * P.risk).toFixed(0);
   const nyHM = t => new Date(t - nyOff(t)).toISOString().slice(11, 16);
@@ -263,7 +264,7 @@
     const td = D.today, sig = td && (td.set === 'S1' || td.set === 'L2') ? td.d0 + td.set + (td.flip ? 'A' : '') : '';
     if (D.seen !== null && sig && sig !== D.seen && !hideDay(td.d0)) {   // (a day still waiting for your 🎯 call: told after it)
       if (R.on && R.playing && P.pause) RD.pause();
-      RD.toast(`🗽 NY open plan · ${u.coin(U.sym)} ${td.flip ? '▲ accumulation day: buy the 08:00 open (instead of the SELL)' : td.set === 'S1' ? '▼ SELL day: sell at the 08:00 open' : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' && !td.flip ? 'down' : 'up');
+      RD.toast(`🗽 NY open plan · ${u.coin(U.sym)} ${td.flip ? '▲ accumulation day: buy the 08:00 open (instead of the SELL)' : td.set === 'S1' ? `▼ SELL day: sell at the 08:00 open${td.ranged ? ' · accumulation day: its BUY is recorded, not traded' : ''}` : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' && !td.flip ? 'down' : 'up');
     }
     D.seen = sig;
     scoreCalls(clock);
@@ -275,6 +276,8 @@
   const sideOk = r => (r.set === 'S1' ? P.sell : P.buy) && (P.thin || r.thin !== true);
   // (the day waiting for your 🎯 call is left out until you call it)
   const trades = () => (P.on ? D.list.filter(r => r.trade && r.trade.res && sideOk(r) && !hideDay(r.d0)) : []);
+  // accumulation days: the BUY each one points to, recorded (the plan sold) — shown with the SELL days' ticks
+  const records = () => (P.on && P.sell ? D.list.filter(r => r.acc && !r.flip && r.acc.res && sideOk(r) && !hideDay(r.d0)) : []);
   const noFills = () => (P.on && P.buy ? D.list.filter(r => r.set === 'L2' && !r.trade && (r.skip === 'nofill' || r.skip === 'above') && sideOk(r) && !hideDay(r.d0)) : []);
   const state = r => { const x = r.trade.res; return !x.done ? 'open' : x.Ra > 0 ? 'win' : x.kind === 'be0' ? 'be' : 'loss'; };
   const SIGN = { win: '✓', loss: '✗', be: 'BE', open: '…' };
@@ -330,7 +333,7 @@
   const callWord = s => (s > 0 ? '▲ Buy' : s < 0 ? '▼ Sell' : 'Skip');
   function planWord(r) {
     if (!r || r.forming) return 'reads at 08:00';
-    if (r.set === 'S1') return r.flip ? '▲ BUY at the open (accumulation day)' : '▼ SELL at the open';
+    if (r.set === 'S1') return r.flip ? '▲ BUY at the open (accumulation day)' : `▼ SELL at the open${r.ranged ? ' (accumulation day)' : ''}`;
     if (r.set === 'L2') return r.skip === 'above' ? 'no trade (POC above the open)' : `▲ BUY limit at the POC ${fp(r.poc)}`;
     return 'no trade';
   }
@@ -415,7 +418,7 @@
     const rows = callRows().filter(q => q.done).sort((a, b) => a.d0 - b.d0).map(q => {
       const r = q.r, n = v => (v == null || !isFinite(v) ? null : +(+v).toFixed(4));
       return { day: new Date(q.d0).toISOString().slice(0, 10), coin: U.sym, exchange: U.ex, mode: q.c.mode, called_at_ny: q.c.at ? nyHM(q.c.at) : null,
-        call: q.side > 0 ? 'buy' : q.side < 0 ? 'sell' : 'skip', you_R: n(q.you), plan_read: r.set === 'S1' ? (r.flip ? 'buy_accumulation' : 'sell') : r.set === 'L2' ? (r.trade ? 'buy' : 'buy_no_trade') : 'none', plan_R: n(q.plan),
+        call: q.side > 0 ? 'buy' : q.side < 0 ? 'sell' : 'skip', you_R: n(q.you), accumulation_day: !!r.ranged, accumulation_buy_R: r.acc && r.acc.res && r.acc.res.done ? n(r.acc.res.Ra) : null, plan_read: r.set === 'S1' ? (r.flip ? 'buy_accumulation' : 'sell') : r.set === 'L2' ? (r.trade ? 'buy' : 'buy_no_trade') : 'none', plan_R: n(q.plan),
         buy_at_open_R: n(q.x.buy.Ra), sell_at_open_R: n(q.x.sell.Ra), open_0800: n(q.x.open), yesterday: r.up ? 'green' : 'red', pdh: n(r.pdh), pdl: n(r.pdl),
         morning_high: n(r.pre && r.pre.h), morning_low: n(r.pre && r.pre.l), close_0759: n(r.pre && r.pre.c), morning_poc_1m: n(r.poc), morning_volume_vs_normal: n(r.ratio) };
     });
@@ -455,6 +458,10 @@
       return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
     });
     for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
+    for (const r of records()) {   // faint: a record, not a trade
+      const x = r.acc.res, c = !x.done ? RD.COL.up : x.Ra > 0 ? RD.COL.up : x.Ra < 0 ? RD.COL.down : (RD.COL.muted || '#8b93a7');
+      out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(c, 0.5), shape: 'arrowUp', size: 1, text: `ACC BUY ${!x.done ? '…' : `${x.Ra > 0 ? '✓' : x.Ra < 0 ? '✗' : 'BE'} ${sg(x.Ra, 1)}R`} (record)` });
+    }
     for (const m of callMarks()) out.push(m);
     return out;
   });
@@ -554,7 +561,7 @@
   function morningTxt(r) {
     const pre = r.pre, pdh = r.pdh;
     if (r.set === 'L2' || r.lean === 'L2') return `the morning broke PDH ${fp(pdh)} (high ${fp(pre.h)}) and ${r.forming ? 'is' : 'closed 07:59 NY'} at ${fp(pre.c)}, above it · POC ${fp(r.poc)} ${r.poc >= pdh ? 'above' : 'at'} PDH`;
-    const acc = r.set === 'S1' && r.rq != null && r.top20 != null ? ` · yesterday’s NY session ${r.rq.toFixed(2)}× its usual range, top fifth of the morning profile ${(100 * r.top20).toFixed(1)}% of the volume${r.flip ? ' → <b class="up">accumulation day</b>' : ''}` : '';
+    const acc = r.set === 'S1' && r.rq != null && r.top20 != null ? ` · yesterday’s NY session ${r.rq.toFixed(2)}× its usual range, top fifth of the morning profile ${(100 * r.top20).toFixed(1)}% of the volume${r.flip ? ' → <b class="up">accumulation day</b>' : r.ranged ? ' → <b>accumulation day</b> (its BUY recorded, not traded)' : ''}` : '';
     return `yesterday ${r.up ? 'green' : 'red'}, PDH ${fp(pdh)} · morning high ${fp(pre.h)} (${pre.h <= pdh ? pctOf(pre.h, pdh) + ' under PDH' : 'over PDH, back under'}) · ${r.forming ? 'now' : '07:59 NY close'} ${fp(pre.c)} · POC ${fp(r.poc)}${acc}`;
   }
   function resTxt(r) {
@@ -569,12 +576,14 @@
     const end = !x.done ? `running: ${sg(x.now)}R (${usd(x.now)}) · stop now ${fp(x.stopNow)}` : `<b class="${st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}">${sg(x.Ra)}R after fees = ${usd(x.Ra)}</b> at $${P.risk} risk`;
     return (bits.length ? bits.join(' → ') + ' → ' : '') + end;
   }
+  const accWord = r => { const x = r.acc && r.acc.res; if (!x) return ''; return !x.done ? `running ${sg(x.now)}R` : `<b class="${x.Ra > 0 ? 'up' : x.Ra < 0 ? 'down' : ''}">${x.Ra > 0 ? '✓' : x.kind === 'be0' || Math.abs(x.Ra) < 0.05 ? 'BE' : '✗'} ${sg(x.Ra)}R = ${usd(x.Ra)}</b>`; };
+  const accTail = r => (r.acc && !r.flip && r.acc.res ? ` · 🗂 accumulation BUY (recorded, not traded): ${accWord(r)}` : '');
   function story(r) {
     const t = r.trade, up = t.side === 1;
     const head = `<b class="${up ? 'up' : 'down'}">${t.flip ? '▲ BUY (accumulation day)' : up ? '▲ BUY' : '▼ SELL'}</b> ${dname(r.d0)}: ① ${morningTxt(r)} · ${volTxt(r)}`;
     const how = t.flip ? ` → ② bought the 08:00 NY open ${fp(t.entry)} instead of selling · stop ${fp(t.stop)} (1%)` : up ? ` → ② buy limit at the POC until 10:30 NY: filled ${fp(t.entry)} at ${nyHM(t.fillT)} NY · stop ${fp(t.stop)} (${pctOf(t.stop, t.entry)})`
       : ` → ② sold the 08:00 NY open ${fp(t.entry)} · stop ${fp(t.stop)} (1%)`;
-    return `${head}${how} → ③ ${resTxt(r)}`;
+    return `${head}${how} → ③ ${resTxt(r)}${accTail(r)}`;
   }
   const span = ms => { const m = Math.max(0, Math.round(ms / MIN)), h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
   function todayTxt(short) {   // short: the phone's one-liner
@@ -587,10 +596,10 @@
       return short ? `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · POC ${fp(r.poc)}${r.ratio != null ? ` · vol ${r.ratio.toFixed(1)}×` : ''}` : `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · ${morningTxt(r)} · ${volTxt(r)}`;
     }
     if (r.set === 'S1' || r.set === 'L2') {
-      const up = r.set === 'L2' || !!r.flip, h = `Today <b class="${up ? 'up' : 'down'}">${r.flip ? '▲ accumulation day (a SELL day that buys)' : up ? '▲ BUY day' : '▼ SELL day'}</b>${r.thin ? ' (<b class="warn">thin morning</b>)' : ''}`;
+      const up = r.set === 'L2' || !!r.flip, h = `Today <b class="${up ? 'up' : 'down'}">${r.flip ? '▲ accumulation day (a SELL day that buys)' : up ? '▲ BUY day' : '▼ SELL day'}</b>${r.ranged && !r.flip ? ' · accumulation day (BUY recorded)' : ''}${r.thin ? ' (<b class="warn">thin morning</b>)' : ''}`;
       if (r.wait) return `${h}: the 08:00 candle is closing…`;
       if (r.trade && short) { const x = r.trade.res; return `${h} · ${up ? 'bought' : 'sold'} ${fp(r.trade.entry)} · stop ${fp(x.done ? r.trade.stop : x.stopNow)} · ${x.done ? `<b class="${x.Ra > 0 ? 'up' : 'down'}">${sg(x.Ra)}R ${usd(x.Ra)}</b>` : `TP${x.tp} · now ${sg(x.now)}R`}`; }
-      if (r.trade) return `${h} · ${r.flip ? `bought the 08:00 open ${fp(r.trade.entry)}` : up ? `bought ${fp(r.trade.entry)} at ${nyHM(r.trade.fillT)} NY` : `sold the 08:00 open ${fp(r.trade.entry)}`} · stop ${fp(r.trade.stop)} · TP1 ${fp(r.trade.tps[0])} … TP4 ${fp(r.trade.tps[3])} · ${resTxt(r)}`;
+      if (r.trade) return `${h} · ${r.flip ? `bought the 08:00 open ${fp(r.trade.entry)}` : up ? `bought ${fp(r.trade.entry)} at ${nyHM(r.trade.fillT)} NY` : `sold the 08:00 open ${fp(r.trade.entry)}`} · stop ${fp(r.trade.stop)} · TP1 ${fp(r.trade.tps[0])} … TP4 ${fp(r.trade.tps[3])} · ${resTxt(r)}${accTail(r)}`;
       if (r.skip === 'waiting') return `${h} · buy limit at the POC <b>${fp(r.limit.px)}</b> until 10:30 NY (${span(r.T.lim - clock)} left) · stop ${fp(r.limit.stop)} · not filled yet`;
       if (r.skip === 'nofill') return `${h} · the POC limit ${fp(r.limit.px)} did not fill by 10:30 NY → no trade`;
       if (r.skip === 'above') return `${h} · but the POC ${fp(r.poc)} is above the 08:00 open → no limit to wait at, no trade`;
@@ -609,10 +618,12 @@
     const kind = r => (r.flip ? 'A1' : r.set);
     const side = (k, name) => { const Q = T.filter(r => kind(r) === k); if (!Q.length) return `${name} none`; const w = Q.filter(r => state(r) === 'win').length, l = Q.filter(r => state(r) === 'loss').length, be = Q.length - w - l; return `${name} ${Q.length}: <b class="up">${w} ✓</b> ${l} ✗${be ? ` ${be} BE` : ''} · ${sg(sum(Q), 1)}R`; };
     const bits = []; if (P.sell) { bits.push(side('S1', '▼ SELL')); if (T.some(r => r.flip)) bits.push(side('A1', '▲ accumulation BUY')); } if (P.buy) bits.push(side('L2', '▲ BUY'));
+    const AR = records().filter(r => r.acc.res.done), aR = AR.reduce((q, r) => q + r.acc.res.Ra, 0);
+    const recBit = AR.length ? `🗂 accumulation BUY record ${AR.length}: <b class="up">${AR.filter(r => r.acc.res.Ra > 0).length} ✓</b> ${AR.filter(r => r.acc.res.Ra < 0).length} ✗ · ${sg(aR, 1)}R (not traded)` : '';
     const all = sum(T), thin = T.filter(r => r.thin === true), busy = T.filter(r => r.thin === false);
     if (u.phone()) {   // phones: one short line each
       const sh = (k, a) => { const Q = T.filter(r => kind(r) === k); return Q.length ? `${a} ${Q.length} (<b class="up">${Q.filter(r => state(r) === 'win').length}✓</b>) ${sg(sum(Q), 1)}R` : `${a} 0`; };
-      let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.sell && T.some(r => r.flip) ? sh('A1', '▲acc') : '', P.buy ? sh('L2', '▲') : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
+      let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.sell && T.some(r => r.flip) ? sh('A1', '▲acc') : '', P.buy ? sh('L2', '▲') : '', AR.length ? `🗂acc ${AR.length} ${sg(aR, 1)}R` : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
       p += navBtns() + callsTxt(true);
       const ts = todayTxt(true); if (ts && P.today) p += `<span class="dk-wstory">${ts}</span>`;
       const hp = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
@@ -620,7 +631,7 @@
       else { const f = focused(); if (f) p += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
       return p;
     }
-    let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
+    let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${recBit ? ' · ' + recBit : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
     s += navBtns() + callsTxt();
     const tt = todayTxt(); if (tt && P.today) s += `<span class="dk-wstory">${tt}</span>`;
     const h = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
@@ -635,9 +646,9 @@
   const after = pop.querySelector('[data-ind="winsLoss"]'), anchor = after && after.closest('label');
   if (anchor) anchor.after(box); else { const note = pop.querySelector('p'); pop.insertBefore(box, note); }
   function render() {
-    box.innerHTML = `<label title="${esc('Our own New York open strategy, with every past setup played out on the chart. ▼ SELL: yesterday green, the morning (00:00 UTC → 08:00 New York) pushed up near yesterday’s high (PDH) but did not hold above it → sell at the 08:00 open, stop 1%, TP1–TP4 at 1/2/3/4%, stop to entry at TP1; on an accumulation day (yesterday’s New York session ranged tight, a thin top on the morning profile) buy the open instead, same exits. ▲ BUY: the morning broke PDH, stayed above it and its volume POC sits at or above PDH → buy limit at the POC until 10:30, stop under PDH, TP1–TP4 at 1–4R, stop to entry at +0.5R. Flat at 14:30 New York. ' + TESTED)}"><input type="checkbox" data-nyo-on${P.on ? ' checked' : ''}> 🗽 NY open plan: our strategy, played out</label>
+    box.innerHTML = `<label title="${esc('Our own New York open strategy, with every past setup played out on the chart. ▼ SELL: yesterday green, the morning (00:00 UTC → 08:00 New York) pushed up near yesterday’s high (PDH) but did not hold above it → sell at the 08:00 open, stop 1%, TP1–TP4 at 1/2/3/4%, stop to entry at TP1; on an accumulation day (yesterday’s New York session ranged tight, a thin top on the morning profile) it still sells and records the BUY it points to (faint ACC BUY marks, not traded). ▲ BUY: the morning broke PDH, stayed above it and its volume POC sits at or above PDH → buy limit at the POC until 10:30, stop under PDH, TP1–TP4 at 1–4R, stop to entry at +0.5R. Flat at 14:30 New York. ' + TESTED)}"><input type="checkbox" data-nyo-on${P.on ? ' checked' : ''}> 🗽 NY open plan: our strategy, played out</label>
       <div class="nyo-opts" data-nyo-opts${P.on ? '' : ' hidden'}>
-        <label class="dk-sub"><input type="checkbox" data-nyo="sell"${P.sell ? ' checked' : ''}> ▼ SELL: green yesterday, ranged under PDH (accumulation day → ▲ buy)</label>
+        <label class="dk-sub"><input type="checkbox" data-nyo="sell"${P.sell ? ' checked' : ''}> ▼ SELL: green yesterday, ranged under PDH (+ 🗂 accumulation BUY record)</label>
         <label class="dk-sub"><input type="checkbox" data-nyo="buy"${P.buy ? ' checked' : ''}> ▲ BUY: broke PDH, POC held above it</label>
         <label class="dk-sub" title="Thin = the morning traded under 80% of its usual volume (the average of the 20 weekday mornings before it). In our BTC test SELL trades made about nothing on thin mornings and +0.15R a trade on the rest."><input type="checkbox" data-nyo="thin"${P.thin ? ' checked' : ''}> Thin-morning trades too</label>
         <label class="dk-sub" title="Yesterday’s high / low, the morning POC and the 08:00 New York line for the day on the clock, and the read in the top line"><input type="checkbox" data-nyo="today"${P.today ? ' checked' : ''}> Today’s levels and read</label>
