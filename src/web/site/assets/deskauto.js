@@ -91,9 +91,9 @@
     const nyo = f.setup === 'nyo';
     const plan = f.setup === 'aplus'
       ? `Each new A+ ${esc(f.tf)} setup: a market order at once, with the setup's stop and target. It closes at the target or the stop.`
-      : nyo ? 'Read at 08:00 New York each weekday, as the 🗽 NY open plan on the chart. ▼ SELL day: market sell at the open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4%. ▲ BUY day: a limit at the morning POC until 10:30, stop under PDH / the POC, TP1–TP4 at 1–4R, stop to entry at +0.5R. Exit "TPs only": the stop until TP1, then to entry while TP2–TP4 close in steps. Anything still open closes at 14:30 New York.'
+      : nyo ? 'Read at 08:00 New York each weekday, as the 🗽 NY open plan on the chart. ▼ SELL day: market sell at the open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4% — on an accumulation day (yesterday’s NY session ranged tight, thin top on the morning profile) a market buy instead, same exits. ▲ BUY day: a limit at the morning POC until 10:30, stop under PDH / the POC, TP1–TP4 at 1–4R, stop to entry at +0.5R. Exit "TPs only": the stop until TP1, then to entry while TP2–TP4 close in steps. Anything still open closes at 14:30 New York.'
       : 'Each new RD ▲ / ▼: a limit in the middle of the 1-minute gap (cancelled if not filled in 30 minutes), stop past the move, target 3R, closed after 6 hours.';
-    const notBtc = nyo && !/^BTC/.test(U.sym) ? `<p class="au-msg down">Tested on BTC: on ETH and SOL it made a little, on BNB, DOGE and ADA it lost. Paper first on ${esc(coin(U.sym))}.</p>` : '';
+    const notBtc = nyo && !/^BTC/.test(U.sym) ? `<p class="au-msg down">Tested on BTC: ETH made money too, SOL, XRP, ADA, DOGE and BNB lost or about even. Paper first on ${esc(coin(U.sym))}.</p>` : '';
     const full = !have && charts().length >= MAXC;
     return `<div class="au-form">
       <div class="fld"><span>Setup</span>${seg('setup', [['aplus', 'A+ setup'], ['rd', 'RD ▲ / ▼'], ['nyo', '🗽 NY open plan']])}</div>
@@ -126,7 +126,7 @@
     }
     const wt = A.d && A.d.webTrading === false ? '<br>Web trading is off: nothing live is placed until you send <code>/webtrade on</code> in Telegram.' : '';
     const nyoOnly = b.action === 'master' ? charts().filter(c => c.on && c.mode === 'live').every(c => c.setup === 'nyo') : (b.action === 'save' ? b.chart : charts().find(x => x.id === b.id) || {}).setup === 'nyo';
-    const test = nyoOnly ? 'The NY open plan made money in our BTC test (Jan 2023 – Nov 2026, +35R after fees, with losing months); on other coins it was about even or lost.' : 'In our 3½-year test (Jan 2023 – Aug 2026) A+ and RD lost after fees.';
+    const test = nyoOnly ? 'The NY open plan made money in our BTC test (Jan 2023 – Nov 2026, +49R after fees, with losing months); on other coins it was about even or lost.' : 'In our 3½-year test (Jan 2023 – Aug 2026) A+ and RD lost after fees.';
     return `<div class="au-cf" role="alert"><b>Real money</b><p>${what} ${test}${wt}</p>
       <div class="au-cfb"><button type="button" class="btn btn-danger btn-sm" data-au-act="yes"${A.busy ? ' disabled' : ''}>Yes, trade real money</button><button type="button" class="btn btn-secondary btn-sm" data-au-act="no">Cancel</button></div></div>`;
   }

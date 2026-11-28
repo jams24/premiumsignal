@@ -443,8 +443,9 @@ ${table(['Time (New York)', 'UTC in winter', 'UTC in summer', 'What happens'], [
   ['10:30', '15:30', '14:30', 'A BUY limit that has not filled is cancelled'],
   ['14:30', '19:30', '18:30', 'Whatever is left is closed. We never hold overnight']])}
 <p class="muted">Summer = US daylight time, the 2nd Sunday of March to the 1st Sunday of November. 08:00 New York is the “New York open” line on the desk’s Sessions indicator.</p>
-<h2>The three possible reads</h2>
+<h2>The possible reads</h2>
 ${cards([['▼ SELL day', 'Ranged under yesterday’s high', '<p>Yesterday closed <b>green</b>. The morning pushed up <b>close to PDH</b> (within a quarter of yesterday’s range) but did not hold above it: at 08:00 it is under PDH. Buyers tried and stopped short.</p><p><b>Sell at the 08:00 open.</b></p>', 'no'],
+  ['▲ Accumulation day', 'A SELL day after a quiet New York session', '<p>It is a SELL day, but yesterday’s New York session (08:00–17:00 NY) moved <b>under 0.75×</b> its usual high-to-low (the median of the 20 sessions before it), and the morning’s volume profile has a <b>thin top</b>: under 10% of its volume in its top fifth. Price built volume in a tight range: accumulation.</p><p><b>Buy the 08:00 open instead</b>, the same exits mirrored (stop 1% under, TP1–TP4 at 1 / 2 / 3 / 4%).</p>', 'go'],
   ['▲ BUY day', 'Broke yesterday’s high and held it', '<p>The morning broke <b>above PDH</b>, is still above it at 08:00, and the morning’s <b>POC</b> (the price with the most volume) sits at or above PDH. The break had real volume behind it.</p><p><b>Buy limit at the POC.</b></p>', 'go'],
   ['No trade', 'Anything else', '<p>Most days. Yesterday red, the morning nowhere near PDH, or a break above PDH with the volume still underneath it. We wait for tomorrow.</p>']])}
 ${replay('nyosell', '<b>Example</b> · A SELL day, hour by hour (made-up prices)')}
@@ -542,6 +543,10 @@ ${table(['BTC', 'Trades', 'Won', 'Average', 'Total at $50 risk'], [
   ['<b>Both</b>', '<b>331</b>', '', R('+0.10R', 'pos'), '<b>+$1,609 ≈ $35 a month</b>']])}
 ${table(['Year (BTC, both trades)', '2023', '2024', '2025', '2026 (Jan–Oct)'], [['At $50 risk', R('+$931', 'pos'), R('+$17', 'mix'), R('−$223', 'neg'), R('+$884', 'pos')]])}
 <p>The worst run from a high to a low was <b>−$695</b> (about 14 times the risk), and <b>17 of the 46 months lost money</b>. Small, real, and bumpy: one bad month says nothing, and one good week says nothing either.</p>
+<h2>Added 28 Nov 2026: accumulation days</h2>
+<p>A SELL day after a tight New York session with a thin top on the morning profile now buys the open instead (the read came from an ETH day, 23 Nov, that the SELL lost and a buy would have won). Same BTC test, Jan 2023 – 25 Nov 2026, fees in:</p>
+${table(['BTC, $50 risk', 'Old plan', 'With accumulation days'], [['Trades', '337', '337 (34 SELL days buy instead)'], ['Total', R('+34.8R = +$1,740', 'pos'), R('+48.1R = +$2,407', 'pos')], ['2025', R('−$223', 'neg'), R('+$518', 'pos')], ['Worst drop', '−$695', '−$530']])}
+<p>On those 34 days the old SELL lost −9.3R and the BUY made +4.0R (53% won); ETH went from +7.7R to +24.5R. Be careful with it: the rule came from one example and was tested on the same years, it is only about 10 days a year, and on BTC the two accumulation days in Oct 2026 both lost. Watch it on paper.</p>
 <h2>Other coins: this is a BTC plan</h2>
 ${table(['Coin', 'SELL a trade', 'BUY a trade', 'Both, 46 months'], [
   ['BTC', '+$3.3', '+$15.3', R('+$1,609', 'pos')], ['XRP', '+$1.8', '−$1.4', R('+$389', 'mix')], ['ETH', '−$0.2', '+$6.5', R('+$304', 'mix')], ['SOL', '+$0.2', '+$4.0', R('+$271', 'mix')],
