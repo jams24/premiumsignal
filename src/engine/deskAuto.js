@@ -14,8 +14,15 @@
 // stop, and the chart's days and hours (New York time). Turning auto trading off stops new trades; trades already placed keep
 // their plan (stop, target, the RD 30-minute cancel and 6-hour exit).
 // Tested: both setups lost after fees in our backtests (8 coins, Jan 2023 – Aug 2026, also on Wednesday–Friday New York hours).
+// NY open plan (our own strategy, the desk's 🗽 indicator): read once a weekday at 08:00 New York with the desk's own rules
+// (src/web/site/assets/desknyo.js CORE: the morning 00:00 UTC → 08:00 NY in 1-minute candles, yesterday's UTC day, the morning
+// POC). ▼ SELL day = market sell at the open, stop 1%, TP1–TP4 at 1/2/3/4%; ▲ BUY day = limit buy at the morning POC until
+// 10:30 NY, stop 0.2% under PDH / POC (at least 0.3%), TP1–TP4 at 1–4R, stop to entry once price is +0.5R up. Both use the
+// exit style "TPs only" (the stop until TP1, then to entry while TP2–TP4 close in steps); anything still open at 14:30 NY is
+// closed. One trade a weekday; the chart's "thin mornings too" off skips mornings under 80% of their usual volume.
 const SMC = require('../web/smcEngine');
 const RDE = require('../web/rdEngine');
+const NYO = require('../web/site/assets/desknyo.js');   // the NY open plan's rules (CORE), the code the chart draws with
 const simApi = require('../web/simApi');
 const siteDb = require('../web/site/db');
 const logger = require('../utils/logger');
@@ -31,12 +38,14 @@ const HOURS = {
   nyoc: { name: 'New York open + close 08–10, 15–17', ok: (t, n) => (n.min >= 480 && n.min < 600) || (n.min >= 900 && n.min < 1020) },
   opens: { name: 'London + New York opens 07–11, 13–17 UTC', ok: t => !!RDE.sessOf(t) },
 };
-const SETUPS = { aplus: 'A+', rd: 'RD' };
+const SETUPS = { aplus: 'A+', rd: 'RD', nyo: 'NY open plan' };
+const NYO_BE = 0.5, NYO_HIST_DAYS = 32;   // BUY: stop to entry at +0.5R · thin check: the 20 weekday mornings before today (1h candles)
 const MAX_CHARTS = 6, MAX_LOG = 150, MAX_BODY = 4096, CHUNK = 1440 * MIN, BACKOFF = 5 * MIN, CLOSE_TRIES = 5;
 const CFG_KEY = 'desk_auto', LOG_KEY = 'desk_auto_log';
 const DEFAULTS = { on: false, dayLoss: 25, maxOpen: 2, charts: [] };
 const CHART_DEFAULTS = { setup: 'aplus', tf: '5m', side: 'both', mode: 'paper', margin: 100, lev: 10, days: [3, 4, 5], hours: 'ny', maxDay: 3, on: true };
 const TESTED = 'Tested: A+ and RD ▲ / ▼ lost after fees in our backtests (8 coins, Jan 2023 – Aug 2026), also on Wednesday–Friday in New York hours.';
+const TESTED_NYO = 'NY open plan, tested before trading it: Binance BTC 1-minute candles, Jan 2023 – Nov 2026, fees in: ▼ SELL 294 trades +21.7R, ▲ BUY 43 trades +13.2R, positive in both halves (with the bot\'s 25% TP1 close the same, +35R). ETH and SOL made a little; BNB, DOGE and ADA lost: a BTC plan.';
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const coinOf = s => String(s).replace(/USDT$/, '');
@@ -85,7 +94,7 @@ function cleanChart(p, cur) {
   const ex = p.ex != null ? p.ex : c.ex;
   if (ex !== 'binance' && ex !== 'bybit') return { error: 'Pick Binance or Bybit.' };
   c.ex = ex;
-  if (p.setup != null) { if (!SETUPS[p.setup]) return { error: 'Pick A+ or RD.' }; c.setup = p.setup; }
+  if (p.setup != null) { if (!SETUPS[p.setup]) return { error: 'Pick A+, RD or the NY open plan.' }; c.setup = p.setup; }
   if (c.setup === 'aplus') {
     if (p.tf != null) { if (!TFS[p.tf]) return { error: 'A+ timeframe: 5m, 15m, 30m, 1H or 4H.' }; c.tf = p.tf; }
     if (!TFS[c.tf]) c.tf = '5m';
@@ -102,6 +111,13 @@ function cleanChart(p, cur) {
   }
   if (p.hours != null) { if (!HOURS[p.hours]) return { error: 'Pick the hours.' }; c.hours = p.hours; }
   if (p.maxDay != null) { const v = num(p.maxDay, 1, 20); if (v == null) return { error: 'Trades a day: 1 – 20.' }; c.maxDay = Math.round(v); }
+  if (c.setup === 'nyo') {   // the plan's own clock: one trade a weekday, 08:00–14:30 New York
+    if (p.thin != null) c.thin = p.thin !== false;
+    if (c.thin == null) c.thin = true;
+    c.days = c.days.filter(d => d >= 1 && d <= 5);
+    if (!c.days.length) return { error: 'The NY open plan trades Monday to Friday: pick at least one weekday.' };
+    c.hours = 'any'; c.maxDay = 1;
+  } else delete c.thin;
   if (p.on != null) c.on = p.on === true;
   c.id = [c.sym, c.ex, c.setup, c.tf].join('|');
   return { chart: c };
@@ -212,6 +228,7 @@ class DeskAuto {
 
   // the newest setup of this chart, read the chart's way → { sig, note } (sig: { key, dir, t, conf, entry, stop, target, R, ok })
   async read(ch, c, end) {
+    if (ch.setup === 'nyo') return this.nyoRead(ch, c, end);
     if (ch.setup === 'aplus') {
       const T = TFS[ch.tf], from = Math.floor((c.base - AP_DAYS * DAY) / T.ms) * T.ms;
       if (!c.hist[ch.tf]) {
@@ -240,6 +257,64 @@ class DeskAuto {
     const r = RDE.result(K, n, s), px = K[n - 1][4], alive = r.kind === 'wait' || r.kind === 'open';
     const ok = alive && (s.dir === 1 ? px > s.entry : px < s.entry);
     return { note, sig: { key: 'rd' + s.t, dir: s.dir, t: s.t, conf: s.conf, entry: s.entry, stop: s.stop, target: s.target, R: RDE.TGT, ok, why: !alive ? `price already reached the ${r.kind === 'stop' ? 'stop' : 'target'}` : ok ? '' : 'price already past the limit', px } };
+  }
+
+  // NY open plan: today's read at 08:00 New York, the desk's way (desknyo.js day(): the morning's 1-minute candles from 00:00
+  // UTC, yesterday's UTC day, the morning POC) → { sig, note }. One setup a day (key nyo + the UTC date, conf = 08:00 NY).
+  async nyoRead(ch, c, end) {
+    const d0 = Math.floor(end / DAY) * DAY;
+    if (!NYO.weekday(d0)) return { sig: null, note: 'weekend: no NY open plan today' };
+    const T = NYO.times(d0), nyM = Math.round((T.ny - T.b0) / MIN);
+    if (end >= T.end) return { sig: null, note: 'today’s plan is over (out by 14:30 New York); the next read is at 08:00 New York on a weekday' };
+    const G = NYO.grid(c.all.slice(firstAt(c.all, T.b0)), T.b0, T.end, end), me = Math.min(nyM, Math.floor((end - T.b0) / MIN));
+    const prev = c.all.slice(firstAt(c.all, d0 - DAY), firstAt(c.all, d0));
+    if (prev.length < 22 * 60) return { sig: null, note: 'yesterday’s candles are incomplete on this exchange: no read today' };
+    let h = -Infinity, l = Infinity; for (const k of prev) { if (k[2] > h) h = k[2]; if (k[3] < l) l = k[3]; }
+    const pd = { o: prev[0][1], h, l, c: prev[prev.length - 1][4] }, pre = NYO.range(G, 0, me);
+    if (!pre.n) return { sig: null, note: 'waiting for the morning (00:00 UTC → 08:00 New York)' };
+    const P = NYO.poc(G, 0, me, pre.l, pre.h), set = NYO.setOf(pd, pre, P);
+    const what = set === 'S1' ? 'a ▼ SELL day (green yesterday, ranging under PDH)' : set === 'L2' ? 'a ▲ BUY day (broke PDH and held, POC above it)' : 'no setup';
+    if (end < T.ny) return { sig: null, note: `reads at 08:00 New York · so far ${what} · PDH ${fp(pd.h)} · morning POC ${fp(P)}` };
+    if (set !== 'S1' && set !== 'L2') return { sig: null, note: `no trade today: ${set === 'S2' ? 'the morning broke PDL and its POC held there' : set === 'L1' ? 'the morning swept toward PDL and held' : 'neither a SELL nor a BUY morning'}` };
+    if (pre.n < 0.9 * nyM) return { sig: null, note: 'gaps in the morning candles on this exchange: no trade today' };
+    const last = c.all[c.all.length - 1][4], open = G.ok(nyM) ? G.O[nyM] : last;   // at 08:00 the open is the 07:59 close
+    const base = { key: 'nyo' + d0, t: T.ny, conf: T.ny, px: last, nyo: { set, pdh: pd.h, pdl: pd.l, poc: P, open, lim: T.lim, end: T.end } };
+    let thinWhy = '';
+    if (ch.thin === false) {
+      const ratio = await this.nyoRatio(ch, d0, G, nyM);
+      base.nyo.ratio = ratio;
+      if (ratio != null && ratio < NYO.THIN) thinWhy = `thin morning (volume ${ratio.toFixed(2)}× normal): this chart skips thin mornings`;
+    }
+    if (set === 'S1') {
+      const note = `▼ SELL day: sold the 08:00 open, stop 1%, TP1–TP4 at 1–4%, out by 14:30 New York`;
+      return { note, sig: { ...base, dir: -1, entry: last, stop: last * 1.01, target: last * 0.99, R: 4, ok: !thinWhy, why: thinWhy } };
+    }
+    let st = Math.min(pd.h, P) * (1 - 0.002); if (P - st < 0.003 * P) st = P * (1 - 0.003);
+    if (!(P < open)) return { note: `▲ BUY day, but no trade: the POC ${fp(P)} is not under the 08:00 open ${fp(open)}`, sig: { ...base, dir: 1, entry: P, stop: st, target: P + (P - st), R: 4, ok: false, why: `no trade: the morning POC ${fp(P)} is not under the 08:00 open ${fp(open)}` } };
+    const note = `▲ BUY day: limit at the morning POC ${fp(P)} until 10:30 New York, stop ${fp(st)}, TP1–TP4 at 1–4R, stop to entry at +0.5R, out by 14:30`;
+    return { note, sig: { ...base, dir: 1, entry: P, stop: st, target: P + (P - st), R: 4, ok: !thinWhy, why: thinWhy } };
+  }
+
+  // today's morning volume against the 20 weekday mornings before it (1h candles, cached for the day) → ratio or null
+  async nyoRatio(ch, d0, G, nyM) {
+    this.nyoHist = this.nyoHist || new Map();
+    const key = ch.sym + '|' + ch.ex + '|' + d0;
+    let avg = this.nyoHist.get(key);
+    if (avg === undefined) {
+      const h1 = await this.kl[ch.ex](ch.sym, '1h', d0 - NYO_HIST_DAYS * DAY, d0 - 1), mv = [];
+      for (let x = d0 - NYO_HIST_DAYS * DAY; x < d0; x += DAY) {
+        if (!NYO.weekday(x)) continue;
+        const Tx = NYO.times(x), mo = NYO.hourSpan(h1, x, Tx.ny, d0);
+        if (mo.n >= 0.9 * (Tx.ny - x) / HOUR) mv.push(mo.v);
+      }
+      const h20 = mv.slice(-20);
+      avg = h20.length === 20 ? h20.reduce((a, v) => a + v, 0) / 20 : null;
+      for (const k of [...this.nyoHist.keys()]) if (!k.endsWith('|' + d0)) this.nyoHist.delete(k);
+      this.nyoHist.set(key, avg);
+    }
+    if (!(avg > 0)) return null;
+    let v = 0; for (let m = 0; m < nyM; m++) if (G.ok(m)) v += G.V[m];
+    return v / avg;
   }
 
   // ---------------------------------------------------------------- the day so far (New York date): trades placed, and the
@@ -279,15 +354,19 @@ class DeskAuto {
     if (!T || !T.open) return skip('the bot is still starting');
     if (ch.mode === 'live' && !(await T.isOn())) return skip('web trading is off: send /webtrade on in Telegram');
 
-    const rd = ch.setup === 'rd';
-    const order = { symbol: coinOf(ch.sym), direction: sideWord(sig.dir), mode: ch.mode, margin: ch.margin, leverage: ch.lev, exchange: ch.ex, chartExchange: ch.ex,
-      slPrice: sig.stop, tp1Price: sig.target, exitStyle: 'hold', ...(rd ? { limitPrice: sig.entry } : {}) };
-    const p = this.log({ ...base, st: 'placing', kind: rd ? 'limit' : 'market', placedAt: this.now() });
-    logger.info(`[AUTO DESK] ${label(ch)} ${order.direction} ${ch.sym} on ${ch.ex} (${ch.mode}) ${rd ? 'limit ' + sig.entry : 'market'} · stop ${sig.stop} · target ${sig.target}`);
+    const rd = ch.setup === 'rd', nyo = ch.setup === 'nyo', limit = rd || (nyo && sig.dir === 1);
+    const order = { symbol: coinOf(ch.sym), direction: sideWord(sig.dir), mode: ch.mode, margin: ch.margin, leverage: ch.lev, exchange: ch.ex, chartExchange: ch.ex };
+    if (nyo) {   // TPs only: the stop until TP1, then to entry while TP2–TP4 close in steps (the plan's ladder)
+      const riskPct = Math.abs(sig.entry - sig.stop) / sig.entry * 100;
+      Object.assign(order, { exitStyle: 'tponly', ...(sig.dir === -1 ? { slPct: 1, tpPcts: [1, 2, 3, 4] } : { limitPrice: sig.entry, slPrice: sig.stop, tpPcts: [1, 2, 3, 4].map(k => k * riskPct) }) });
+    } else Object.assign(order, { slPrice: sig.stop, tp1Price: sig.target, exitStyle: 'hold', ...(rd ? { limitPrice: sig.entry } : {}) });
+    const p = this.log({ ...base, st: 'placing', kind: limit ? 'limit' : 'market', placedAt: this.now(), ...(nyo ? { nyo: sig.nyo } : {}) });
+    logger.info(`[AUTO DESK] ${label(ch)} ${order.direction} ${ch.sym} on ${ch.ex} (${ch.mode}) ${limit ? 'limit ' + sig.entry : 'market'} · stop ${sig.stop} · target ${sig.target}`);
     let r;
     try { r = await T.open(order, this.via(p)); } catch (e) { r = { error: e.message }; }
     if (r && r.ok) {
       if (r.kind === 'limit') { p.st = 'wait'; p.oid = r.id; } else { p.st = 'open'; p.tid = r.id; if (r.entry > 0) p.fill = r.entry; p.fillAt = this.now(); }
+      if (nyo && r.setup && r.setup.stopLoss > 0) p.stop = r.setup.stopLoss;   // the bot's own stop (1% from its entry for a SELL)
     } else if (r && r.open) {   // the bot keeps one trade per coin (yours, another chart's or the bot's own)
       p.st = 'skip'; p.why = `the bot already has a ${r.open.direction} open on ${coinOf(ch.sym)}`;
     } else {
@@ -312,7 +391,7 @@ class DeskAuto {
     if (p.st === 'wait') {
       const o = await T.order(p.oid);
       if (o) {
-        if (now >= p.conf + RD_FILL) {
+        if (now >= (p.setup === 'nyo' && p.nyo ? p.nyo.lim : p.conf + RD_FILL)) {   // RD: 30 minutes · NY open plan: 10:30 New York
           const r = await T.manage({ action: 'cancel', id: p.oid, auto: true }, this.via(p));
           if (r && r.ok) { p.st = 'done'; p.res = 'nofill'; p.endAt = now; return true; }
           p.note = (r && r.error) || 'cancel failed';   // filled meanwhile: found next minute
@@ -331,14 +410,23 @@ class DeskAuto {
       let ch = false;
       if (!p.fill && t.entry_price > 0) { p.fill = +t.entry_price; ch = true; }
       if (!p.fillAt || (p.kind === 'limit' && !p.filledAt)) { p.fillAt = msOf(t.created_at) || now; p.filledAt = true; ch = true; }
-      const why = t.hit_tp1 ? 'target' : p.setup === 'rd' && now >= p.fillAt + RD_HOLD ? 'time' : null;
+      const nyo = p.setup === 'nyo' && p.nyo;
+      // NY open plan: the bot runs the stop and TP1–TP4 (TPs only); this closes what is left at 14:30 New York, and moves a
+      // BUY's stop to entry once price has been +0.5R up (before TP1, which moves it there anyway)
+      let why = nyo ? (now >= p.nyo.end ? 'time' : null) : t.hit_tp1 ? 'target' : p.setup === 'rd' && now >= p.fillAt + RD_HOLD ? 'time' : null;
+      if (nyo && !why && p.dir === 1 && !p.be && !t.hit_tp1 && p.fill > 0 && p.stop > 0 && p.fill > p.stop) {
+        const be = await this.nyoBreakeven(p, now);
+        if (be === 'out') why = 'be';
+        else if (be) ch = true;
+      }
       if (why && (p.tries || 0) < CLOSE_TRIES) {
         p.closing = why;
         const r = await T.manage({ action: 'close', id: p.tid, auto: true }, this.via(p));
         if (!(r && r.ok)) {
           p.tries = (p.tries || 0) + 1;
           p.note = (r && r.error) || 'close failed';
-          if (p.tries >= CLOSE_TRIES) await this.deliver(`${this.via(p)}\n⚠️ Could not close the trade at the ${why === 'target' ? 'target' : '6-hour limit'} (${esc(p.note)}). The bot still runs its stop and TPs; close it by hand if you want it out.`);
+          const at = why === 'target' ? 'the target' : why === 'be' ? 'entry (+0.5R reached, then back)' : nyo ? '14:30 New York' : 'the 6-hour limit';
+          if (p.tries >= CLOSE_TRIES) await this.deliver(`${this.via(p)}\n⚠️ Could not close the trade at ${at} (${esc(p.note)}). The bot still runs its stop and TPs; close it by hand if you want it out.`);
         }
         return true;
       }
@@ -349,6 +437,25 @@ class DeskAuto {
     p.exit = t.exit_price != null ? +t.exit_price : null;
     p.res = p.closing || (/stop|sl/i.test(t.close_reason || '') ? 'stop' : /tp/i.test(t.close_reason || '') ? 'target' : /manual/i.test(t.close_reason || '') ? 'manual' : (t.close_reason || 'closed'));
     p.endAt = msOf(t.closed_at) || now;
+    return true;
+  }
+
+  // NY open plan BUY: once a closed 1-minute candle after the fill reached +0.5R, the stop goes to entry (as tested). Price
+  // already back at the entry → 'out' (the tested stop at entry would fire next minute). → true when something changed.
+  async nyoBreakeven(p, now) {
+    const T = this.T(), end = Math.floor(now / MIN) * MIN, trig = p.fill + NYO_BE * (p.fill - p.stop);
+    // the fill minute only checks the stop; once due, only the last minute's close is needed
+    const from = p.beDue ? end - MIN : Math.max(p.beFrom || 0, Math.floor(p.fillAt / MIN) * MIN + MIN);
+    if (from >= end) return false;
+    const ks = (await this.kl[p.ex](p.sym, '1m', from, end - 1)).filter(k => k[0] >= from && k[0] + MIN <= end);
+    if (!ks.length) return false;
+    p.beFrom = ks[ks.length - 1][0] + MIN;
+    if (!p.beDue) { if (!ks.some(k => k[2] >= trig)) return false; p.beDue = true; }
+    const px = ks[ks.length - 1][4];
+    if (!(px > p.fill * 1.0005)) { p.note = 'was +0.5R up, back at the entry: closing'; return 'out'; }
+    const r = await T.manage({ action: 'stop', id: p.tid, price: p.fill, auto: true }, this.via(p));
+    if (r && r.ok) { p.be = true; p.note = 'stop moved to entry at +0.5R'; }
+    else p.note = `stop to entry failed (${(r && r.error) || 'no answer'}): tries again next minute`;
     return true;
   }
 
@@ -375,8 +482,10 @@ class DeskAuto {
             const { sig, note } = await this.read(ch, c, end);
             m.note = note; m.at = this.now(); m.err = '';
             const conf = sig ? sig.conf : 0;
-            if (m.seen == null) m.seen = conf;   // the first read only remembers: setups already on the chart are not news
-            else if (sig && conf > m.seen) { m.seen = conf; if (await this.consider(ch, sig, end)) changed = true; }
+            if (m.seen == null) {   // the first read only remembers: setups already on the chart are not news
+              m.seen = conf;        // (except today's NY open read, within 2 minutes of 08:00: a restart then; the log stops doubles)
+              if (sig && ch.setup === 'nyo' && end - sig.conf <= LATE && await this.consider(ch, sig, end)) changed = true;
+            } else if (sig && conf > m.seen) { m.seen = conf; if (await this.consider(ch, sig, end)) changed = true; }
           } catch (e) {
             m.err = e.message;
             if (/too many|429|418|banned|rate limit/i.test(e.message)) { this.pause = this.now() + BACKOFF; logger.warn(`[AUTO DESK] rate limited, waiting 5 minutes: ${e.message}`); break; }
@@ -424,7 +533,7 @@ class DeskAuto {
       const T = this.T();
       let webTrading = null;
       try { webTrading = T && T.isOn ? await T.isOn() : null; } catch (e) { webTrading = null; }
-      json(200, { cfg: this.cfg, status: this.status(), webTrading, now: this.now(), tested: TESTED, max: MAX_CHARTS, hours: Object.fromEntries(Object.entries(HOURS).map(([k, v]) => [k, v.name])) });
+      json(200, { cfg: this.cfg, status: this.status(), webTrading, now: this.now(), tested: TESTED, testedNyo: TESTED_NYO, max: MAX_CHARTS, hours: Object.fromEntries(Object.entries(HOURS).map(([k, v]) => [k, v.name])) });
     } catch (e) { json(/too large|invalid json/i.test(e.message) ? 400 : 500, { error: e.message }); }
   }
 
@@ -480,14 +589,15 @@ class DeskAuto {
 
   chartLine(ch) {
     const days = ch.days.length === 7 ? 'every day' : ch.days.map(d => WD[d]).join(' ');
+    if (ch.setup === 'nyo') return `${coinOf(ch.sym)} ${ch.ex} · NY open plan · ${ch.side === 'both' ? 'SELL + BUY days' : ch.side === 'short' ? 'SELL days only' : 'BUY days only'} · ${ch.mode === 'live' ? 'LIVE' : 'paper'} $${ch.margin} × ${ch.lev} · ${days} · 08:00–14:30 New York${ch.thin === false ? ' · skips thin mornings' : ''}`;
     return `${coinOf(ch.sym)} ${ch.ex} · ${label(ch)} · ${ch.side === 'both' ? 'long + short' : ch.side + ' only'} · ${ch.mode === 'live' ? 'LIVE' : 'paper'} $${ch.margin} × ${ch.lev} · ${days} · ${HOURS[ch.hours].name}`;
   }
 
   summary() {
-    const on = this.cfg.charts.filter(c => c.on);
+    const on = this.cfg.charts.filter(c => c.on), tested = [...new Set(on.map(c => (c.setup === 'nyo' ? TESTED_NYO : TESTED)))];
     return (on.length ? on.map(c => '• ' + esc(this.chartLine(c))).join('\n') : 'No chart is switched on yet.') +
-      `\nLimits: ${this.cfg.maxOpen} open at a time${this.cfg.dayLoss > 0 ? `, stop for the day at −$${this.cfg.dayLoss}` : ''}.\n<i>${esc(TESTED)}</i>`;
+      `\nLimits: ${this.cfg.maxOpen} open at a time${this.cfg.dayLoss > 0 ? `, stop for the day at −$${this.cfg.dayLoss}` : ''}.\n<i>${esc((tested.length ? tested : [TESTED]).join(' '))}</i>`;
   }
 }
 
-module.exports = { DeskAuto, cleanChart, cleanCfg, ny, apOutcome, mergeTo, HOURS, TFS, DEFAULTS, CHART_DEFAULTS, MAX_CHARTS, LATE };
+module.exports = { DeskAuto, cleanChart, cleanCfg, ny, apOutcome, mergeTo, HOURS, TFS, DEFAULTS, CHART_DEFAULTS, MAX_CHARTS, LATE, TESTED_NYO };

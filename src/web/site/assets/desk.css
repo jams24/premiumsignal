@@ -1149,6 +1149,8 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .au-sel:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--ring); }
 .au-pos { margin-top: -4px; font: 500 11px var(--mono); color: var(--muted); }
 .au-plan { font-size: 11px; line-height: 1.5; color: var(--muted); }
+.au-chk { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--text); cursor: pointer; }
+.au-chk input { margin-top: 2px; flex: none; accent-color: var(--primary); } .au-chk span { min-width: 0; } .au-chk em { display: block; margin-top: 2px; font-style: normal; font-size: 11px; font-weight: 400; color: var(--muted); }
 .au-form .tk2-go:disabled { opacity: .5; pointer-events: none; }
 .au-msg { font-size: 11.5px; line-height: 1.45; } .au-msg.down { color: var(--down); }
 .au-empty { font-size: 11.5px; line-height: 1.5; color: var(--muted); }

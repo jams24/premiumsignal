@@ -3070,10 +3070,28 @@ class TelegramBot {
 
       const t = await getOpenTradeById(a.id);
       if (!t) return { error: 'That position is already closed.' };
-      if (t.mode !== 'live' && !(a.auto && a.action === 'close')) return { error: 'Only live positions are managed from the dashboard.' };
+      if (t.mode !== 'live' && !(a.auto && (a.action === 'close' || a.action === 'stop'))) return { error: 'Only live positions are managed from the dashboard.' };
       const executor = executorForSource(t.source);
       if (!executor) return { error: `No executor for source "${t.source}".` };
       const dir = t.direction === 'long' ? '🟢 LONG' : '🔴 SHORT';
+
+      // the desk auto-trader's own stop move (NY open plan BUY: stop → entry at +0.5R), paper or live. Tightening only, on the
+      // safe side of the price (no 0.3% gap: the planned move sits closer than that); live = the exchange first, then the DB
+      if (a.action === 'stop' && a.auto) {
+        const price = (await positionPrices([t])).get(`${t.exchange}:${t.symbol}`);
+        if (!price) return { error: 'No live price right now — try again.' };
+        const isLong = t.direction === 'long', sl = Number(a.price), old = parseFloat(t.stop_loss);
+        if (!(sl > 0) || !isFinite(sl)) return { error: 'That is not a valid price.' };
+        if (isLong ? !(sl < price * 0.9995) : !(sl > price * 1.0005)) return { error: `The stop must be ${isLong ? 'below' : 'above'} the price ($${fmtP(price)}).` };
+        if (old > 0 && (isLong ? sl < old : sl > old)) return { error: 'The auto-trader only tightens a stop.' };
+        if (t.mode === 'live') {
+          const ok = await executor.updateExchangeSL(t, sl);
+          if (ok !== true) return { error: `The exchange rejected the new stop — the old stop $${fmtP(old)} is still in place. Nothing changed.` };
+        }
+        await db.updateTradeStopLoss(t.id, sl);
+        return done(`🛡 <b>${escapeHtml(t.symbol)} stop moved</b>\nSL $${fmtP(old)} → <b>$${fmtP(sl)}</b>${Math.abs(sl / parseFloat(t.entry_price) - 1) < 1e-6 ? ' (entry)' : ''}`,
+          `auto stop ${t.symbol} #${t.id} ${old} → ${sl}`, t.id);
+      }
 
       if (a.action === 'close') {   // as mt_closeok
         const r = await executor.closeTradeNow(t, 'manual_close');
