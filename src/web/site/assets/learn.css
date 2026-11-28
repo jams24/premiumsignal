@@ -201,6 +201,10 @@
 .figure svg text.t-struct { font: 600 11.5px var(--mono); }
 .figure svg .m-sweep { fill: var(--primary); } .figure svg .m-bot { fill: var(--text); } .figure svg .m-stop { fill: var(--down); } .figure svg .m-tp { fill: var(--up); } .figure svg .m-struct { fill: var(--muted); }
 .figure svg circle { stroke: var(--panel); stroke-width: 2; }
+.figure svg .vp-r { fill: color-mix(in oklab, var(--muted) 22%, transparent); } .figure svg .vp-p { fill: color-mix(in oklab, var(--warn) 55%, transparent); }
+.figure svg .l-poc { stroke: var(--warn); stroke-width: 1.3; stroke-dasharray: 1 3; fill: none; } .figure svg text.t-poc { fill: var(--warn); font: 500 11px var(--mono); }
+.figure svg .l-ny { stroke: var(--primary); stroke-width: 1.3; stroke-dasharray: 4 3; fill: none; } .figure svg text.t-ny { fill: var(--primary); font: 600 11px var(--sans); }
+.figure svg .l-mor { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 4; fill: none; } .figure svg text.t-mor { fill: var(--text-2); font: 500 11px var(--sans); }
 
 /* ---------------------------------------------------------------- widgets */
 .wx { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: 0 20px 50px -30px rgba(0,0,0,.5); }

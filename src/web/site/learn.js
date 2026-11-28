@@ -20,6 +20,7 @@ const TRACKS = [
   { key: 'basics', title: 'Chart basics', icon: 'chart-candlestick', blurb: 'Candles, trends and the one rule that keeps you in the game: size every trade from its stop.' },
   { key: 'candles', title: 'Candlestick patterns', icon: 'layers', blurb: 'Hammers, engulfings, stars and soldiers: what each one says, how to enter, a trainer on real charts — and how 63,000 real trades from them did against random entries.' },
   { key: 'smc', title: 'Smart money concepts', icon: 'crosshair', blurb: 'Liquidity, sweeps, order blocks, premium and discount — watched candle by candle, then drilled. Ends with what our backtests found.' },
+  { key: 'nyo', title: 'Our strategy: the New York open', icon: 'clock', blurb: 'Our own BTC plan: read yesterday’s high and the morning’s volume profile, then sell the 08:00 open or buy the POC. Every rule, the timeframes, and the test with its wins and losses.' },
   { key: 'derivs', title: 'Derivatives & on-chain', icon: 'activity', blurb: 'Open interest, funding, squeezes, long/short ratios and whale wallet flows: the data behind a move.' },
   { key: 'desk', title: 'Desk notes', icon: 'shield', admin: true, blurb: 'Our bot’s own trades and test results. Visible to admins only.' },
 ];
@@ -421,11 +422,145 @@ ${table(['Setup', 'Market and period', 'Result'], [
   ['Zone retest, limit at the zone edge', '18 forex/metal/oil/index markets, 4H, 3 years', R('−0.04R (random −0.05R)', 'neg')],
   ['Same, gold only', 'Gold 4H 2023–26, PAXG 2022–24 unseen', R('+0.26R, +0.14R with tight spreads; −0.13R with perp fees', 'mix')],
   ['Inducement', 'Forex, metals, indices, 10 big coins, 207 perps; 15m–daily', R('−0.14R over 5,544 trades (random −0.17R)', 'neg')],
-  ['POI grade: order blocks with 4–5 of the five boxes', '10 big coins, 15m and 1H, Dec 2024 – Nov 2026, 71,263 touches', R('held 1R 53% vs 50% random (both coin groups), still −0.04 to −0.07R after fees', 'mix')]])}
+  ['POI grade: order blocks with 4–5 of the five boxes', '10 big coins, 15m and 1H, Dec 2024 – Nov 2026, 71,263 touches', R('held 1R 53% vs 50% random (both coin groups), still −0.04 to −0.07R after fees', 'mix')],
+  ['<a href="/learn/ny-open-plan">Our New York open plan</a> (PDH + morning POC)', 'BTC 1m, every weekday, Jan 2023 – Oct 2026', R('sell +0.07R × 288, buy +0.31R × 43; small coins lose', 'mix')]])}
 ${callout('info', 'So why learn it?', '<p>Because the language is useful — structure, liquidity and zones describe where traders are trapped and where stops sit. What the tests say is that drawing the shapes is not an edge on its own. Use the replay desk to find out, with your own rules, whether <i>your</i> version beats a coin flip before you risk money on it.</p>')}
 <p class="muted">R is the amount risked: −0.14R means losing 14 cents per dollar risked, on average. Tests include exchange fees and spreads.</p>`,
     keys: ['Most coded SMC rules lost after fees.', 'Gold on 4H with tight spreads was the one consistent exception.', 'Test your own rules on replay before trading them.'],
     quiz: [], practice: 'Pick one rule from this course, run it on 30 random replays and compare your average R with a coin flip.' },
+
+  // ---------------------------------------------------------------------------------------------------- our strategy: the New York open
+  { slug: 'ny-open-plan', track: 'nyo', title: 'The plan on one page', mins: 6, tags: ['Replay', 'Quiz'],
+    sum: 'Watch the morning, read it at 08:00 New York, then sell the open, buy the POC, or do nothing. Flat by 14:30.',
+    body: `<p>This is our own strategy, built and tested on this desk. It trades <b>Bitcoin</b>, once a day at most, around the <b>New York open</b>.
+The idea is simple: by the time New York arrives, the night has already shown its hand. Where the morning traded against <b>yesterday’s high</b>,
+and where its <b>volume</b> built up, tell us which way New York is more likely to push.</p>
+<h2>The clock</h2>
+${table(['Time (New York)', 'UTC in winter', 'UTC in summer', 'What happens'], [
+  ['Previous UTC day', '00:00 – 24:00', '00:00 – 24:00', 'Yesterday: its high (<b>PDH</b>), its low (PDL), green or red'],
+  ['Morning', '00:00 → 13:00', '00:00 → 12:00', 'We only watch: where price sits against PDH, where the volume builds'],
+  ['<b>08:00</b>', '<b>13:00</b>', '<b>12:00</b>', 'The read. SELL at the open, or put the BUY limit in'],
+  ['10:30', '15:30', '14:30', 'A BUY limit that has not filled is cancelled'],
+  ['14:30', '19:30', '18:30', 'Whatever is left is closed. We never hold overnight']])}
+<p class="muted">Summer = US daylight time, the 2nd Sunday of March to the 1st Sunday of November. 08:00 New York is the “New York open” line on the desk’s Sessions indicator.</p>
+<h2>The three possible reads</h2>
+${cards([['▼ SELL day', 'Ranged under yesterday’s high', '<p>Yesterday closed <b>green</b>. The morning pushed up <b>close to PDH</b> (within a quarter of yesterday’s range) but did not hold above it: at 08:00 it is under PDH. Buyers tried and stopped short.</p><p><b>Sell at the 08:00 open.</b></p>', 'no'],
+  ['▲ BUY day', 'Broke yesterday’s high and held it', '<p>The morning broke <b>above PDH</b>, is still above it at 08:00, and the morning’s <b>POC</b> (the price with the most volume) sits at or above PDH. The break had real volume behind it.</p><p><b>Buy limit at the POC.</b></p>', 'go'],
+  ['No trade', 'Anything else', '<p>Most days. Yesterday red, the morning nowhere near PDH, or a break above PDH with the volume still underneath it. We wait for tomorrow.</p>']])}
+${replay('nyosell', '<b>Example</b> · A SELL day, hour by hour (made-up prices)')}
+<h2>What a day looks like</h2>
+<ol class="steps"><li>After 00:00 UTC, mark yesterday’s high (PDH) and low, and note whether yesterday was green.</li>
+<li>Through the morning, watch where price trades against PDH and let the volume profile build (next lesson).</li>
+<li>At 07:59 New York, read it: SELL day, BUY day or nothing.</li>
+<li>SELL: sell at 08:00, stop 1% above. BUY: limit at the POC until 10:30, stop under PDH (<a href="/learn/ny-open-entries">entries lesson</a>).</li>
+<li>Take profit in four steps, move the stop to entry, and be flat by 14:30 New York.</li></ol>
+${callout('info', 'Why the New York open?', '<p>08:00 New York is when US traders, news and big orders arrive. The night before is usually quieter. On BTC, a morning that ran into yesterday’s high and failed leaned down into New York (57% of days reached −0.5% before +0.5%, against 51% on a normal day). A morning that broke the high on volume leaned up (63% against 48%). That lean is the whole edge: small, but there.</p>')}`,
+    keys: ['Watch 00:00 UTC → 08:00 New York; trade only after the read.', 'SELL: green yesterday, morning ranged under PDH. BUY: broke PDH, POC held above it.', 'One trade a day at most, flat by 14:30 New York.'],
+    quiz: [
+      { q: 'Yesterday closed green with a high of 60,000. The morning reached 59,900 and is at 59,500 at 07:59 New York. What does the plan do?', o: ['Sell at the 08:00 open', 'Buy limit at the POC', 'No trade'], a: 0, why: 'Green yesterday, the morning got close to PDH and is under it at 08:00: a SELL day.' },
+      { q: 'It is December. What time is 08:00 New York in UTC?', o: ['12:00', '13:00', '14:30'], a: 1, why: 'New York is UTC−5 in winter, so 08:00 there is 13:00 UTC. In summer (UTC−4) it is 12:00.' },
+      { q: 'A trade from this plan is still open at 14:30 New York. What happens?', o: ['Hold it overnight', 'Close what is left', 'Move the stop to entry and hold'], a: 1, why: 'The plan is a New York session trade. Everything is flat by 14:30 New York.' },
+    ],
+    practice: 'On the desk, turn on Indicators → 🗽 NY open plan on BTC, replay a morning from 00:00 UTC and write your read at 07:59 New York before the replay pauses at 08:00.' },
+
+  { slug: 'ny-open-volume', track: 'nyo', title: 'Volume: the profile, the POC and busy mornings', mins: 7, tags: ['Replay', 'Quiz'],
+    sum: 'Where the morning’s volume sits tells us if a break is real. How much volume it had tells us if the morning means anything.',
+    body: `<p>We read volume two ways: <b>where</b> it traded (the volume profile) and <b>how much</b> of it there was (busy or thin morning).</p>
+<h2>1 · Where: the morning volume profile</h2>
+<p>A normal volume bar tells you <i>when</i> trading happened. A <b>volume profile</b> turns it sideways and tells you <i>at what price</i>. It is drawn as bars on the left of the chart, one per price row.</p>
+<ol class="steps"><li>Take the morning only: 00:00 UTC to 08:00 New York.</li>
+<li>Split its high-to-low range into <b>50 rows</b>.</li>
+<li>For every 1-minute candle, spread its volume evenly over the rows between its low and its high.</li>
+<li>The fullest row is the <b>POC</b> (point of control): the price the morning traded most at, the price it agreed on.</li></ol>
+<p>On a BUY day the POC is the whole test. Price breaking above yesterday’s high on a few big candles leaves the POC <i>underneath</i>: most traders still bought lower, and the break can fall back. When the POC itself sits <b>at or above PDH</b> (we allow 0.2% under it), the morning traded most of its volume above the old high. That is acceptance, and it is also our entry price.</p>
+${replay('nyobuy', '<b>Example</b> · A BUY day: the break above PDH with the volume behind it (made-up prices)')}
+${table(['The morning at 07:59 New York', 'POC', 'Read'], [
+  ['Broke PDH, still above it', 'At or above PDH', '<b>▲ BUY</b> at the POC'],
+  ['Broke PDH, still above it', 'Well under PDH', 'No trade: the break has no volume behind it'],
+  ['Pushed close to PDH, back under it, yesterday green', 'Anywhere', '<b>▼ SELL</b> at the open'],
+  ['Broke PDH, back under it by 08:00, yesterday green', 'Anywhere', '▼ SELL (a failed break counts as ranging under PDH)']])}
+<h2>2 · How much: busy or thin morning</h2>
+<p>Add up all the volume traded in the morning and compare it with the average of the <b>20 weekday mornings before it</b>.
+Under <b>80%</b> of that average is a <b>thin</b> morning; anything else is normal or busy. A thin morning means few traders took part, so its levels and its POC carry less weight.</p>
+${table(['BTC, Jan 2023 – Oct 2026', 'Trades', 'Average a trade', 'At $50 risk'], [
+  ['▼ SELL, normal / busy morning', '135', R('+0.15R', 'pos'), '+$7.7 a trade'],
+  ['▼ SELL, thin morning', '146', R('0.00R', 'mix'), '$0 a trade']])}
+<p>On other coins, BUY trades on thin mornings lost more too. So thin mornings are not a disaster, they are just a coin flip that still costs fees and attention. The desk indicator shows thin-morning trades by default; untick <i>Thin-morning trades too</i> to see the plan without them.
+Four to five mornings in ten count as thin: a few huge days pull the average up.</p>
+${callout('muted', 'What volume did not do', '<p>We also tested “a thin, quiet morning means New York will range” and “green buying volume into the high means a pump”. Thin mornings did give quieter New York sessions (about 82% of the normal range) but broke the morning box <i>more</i> often, not less. Green volume added nothing. Neither is in the plan.</p>')}`,
+    keys: ['The profile shows at what price the morning traded; the fullest row is the POC.', 'A break above PDH counts only if the POC is at or above PDH.', 'Thin morning = under 80% of the last 20 weekday mornings’ average: SELL trades made about nothing on those.'],
+    quiz: [
+      { q: 'What is the POC?', o: ['The highest price of the morning', 'The price row where the morning traded the most volume', 'The 08:00 New York open price'], a: 1, why: 'Point of control: the fullest row of the volume profile.' },
+      { q: 'The morning broke PDH and is above it at 07:59, but the POC is well under PDH. What does the plan do?', o: ['Buy at the open', 'Buy limit at the POC', 'No trade'], a: 2, why: 'The break has no volume behind it: most of the morning still traded under the old high.' },
+      { q: 'The morning traded 70% of the average of the last 20 weekday mornings. It is…', o: ['A thin morning', 'A busy morning', 'Normal'], a: 0, why: 'Under 80% of the 20-day average counts as thin.' },
+    ],
+    practice: 'On the desk, tick Indicators → Volume profile next to the NY open plan, replay five BTC mornings and say where the POC sits against PDH before 08:00.' },
+
+  { slug: 'ny-open-entries', track: 'nyo', title: 'Entries, stops, targets and timeframes', mins: 7, tags: ['Quiz'],
+    sum: 'SELL at the open with a 1% stop, BUY a limit at the POC with the stop under PDH. Four take-profits, then flat at 14:30.',
+    body: `<h2>The two trades</h2>
+${table(['', '▼ SELL', '▲ BUY'], [
+  ['Entry', 'Market sell at the 08:00 New York open', 'Buy limit at the morning POC, waiting until 10:30 New York'],
+  ['No trade when…', '—', 'the POC is already above price at 08:00, or the limit never fills'],
+  ['Stop', '1% above the entry', '0.2% under PDH or the POC, whichever is lower; at least 0.3% under the entry'],
+  ['Take profit', 'TP1–TP4 at 1%, 2%, 3%, 4% below', 'TP1–TP4 at 1R, 2R, 3R, 4R above (R = entry − stop)'],
+  ['How much closes', 'A third at TP1, half of the rest at TP2, half again at TP3, the rest at TP4', 'The same'],
+  ['Stop to entry', 'At TP1', 'As soon as price is +0.5R'],
+  ['Time stop', 'Flat at 14:30 New York', 'Flat at 14:30 New York']])}
+<h2>Why these entries</h2>
+<p><b>SELL at the open, not later.</b> The lean on a SELL day is small and starts right at 08:00. Waiting for a 5-minute CHoCH, a fair value gap or a sweep gave a later, worse price and a tighter stop that fees eat: those versions lost or at best broke even.</p>
+<p><b>BUY at the POC, not at the open.</b> Buying the 08:00 open on a BUY day lost money: price is often stretched above the break. The POC is where the morning agreed to trade. When it fills, it is usually in the first half hour (median about 21 minutes), and the stop sits just under the old high, so a fill is cheap and the risk is small.</p>
+<p><b>Why stop to entry at TP1 on the SELL, but at +0.5R on the BUY?</b> We tested both. On the SELL, an early move to entry got 72 of 174 trades stopped at entry before they paid, turning +0.08R into −0.05R. On the BUY, the early move protected more than it cost (+0.31R a trade against +0.16R without it).</p>
+<h2>The timeframes we use</h2>
+${table(['Chart', 'What for'], [
+  ['<b>Daily</b> (UTC day)', 'Yesterday’s high (PDH) and low, and whether yesterday closed green'],
+  ['<b>1-minute</b>', 'Builds the morning volume profile and POC; the test checks the stop and every target minute by minute'],
+  ['<b>5m or 15m</b>', 'The chart to watch the morning on. The desk draws the plan’s trades on 4H or faster'],
+  ['<b>1H</b>', 'See the whole morning and the day before on one screen']])}
+<h2>Size from the stop</h2>
+<p>Pick what you lose if the stop is hit, for example <b>$50</b>. Then size = risk ÷ stop distance (<a href="/learn/position-size">lesson</a>).</p>
+${table(['Trade', 'Stop distance', 'Position at $50 risk', 'Margin at 20×'], [
+  ['▼ SELL', '1%', '$5,000', '$250'],
+  ['▲ BUY, tight', '0.3%', '$16,700', '$833'],
+  ['▲ BUY', '0.6%', '$8,300', '$417']])}
+<p class="muted">At 20× a liquidation sits roughly 4–5% away, well past these stops. Fees in the test: 0.05% for a market order or stop, 0.02% for a limit or take-profit. On a 0.3% stop the fees of a stopped trade are about a quarter of the risk, which is why we never use a stop tighter than that.</p>`,
+    keys: ['SELL: market at 08:00, stop 1%, TP 1/2/3/4%, stop to entry at TP1.', 'BUY: limit at the POC until 10:30, stop under PDH, TP 1–4R, stop to entry at +0.5R.', 'Read on the daily and 1-minute; watch on 5m/15m; size from the stop.'],
+    quiz: [
+      { q: 'You risk $50 on a SELL with the 1% stop. How big is the position?', o: ['$500', '$5,000', '$50,000'], a: 1, why: '$50 ÷ 1% = $5,000. At 20× that is $250 of margin.' },
+      { q: 'A SELL reaches TP1. What do you do?', o: ['Close everything', 'Close a third and move the stop to entry', 'Add to the position'], a: 1, why: 'A third closes at TP1 and the stop moves to entry, so the rest can no longer lose.' },
+      { q: 'It is 10:30 New York and the BUY limit at the POC has not filled. What now?', o: ['Buy at market', 'Cancel it: no trade today', 'Move the limit up to price'], a: 1, why: 'No fill by 10:30 means no trade. Chasing the price was the version that lost.' },
+    ],
+    practice: 'On the desk, use the long / short position tool to draw one SELL and one BUY from the rules above on past BTC days, then turn on the 🗽 NY open plan and compare.' },
+
+  { slug: 'ny-open-tested', track: 'nyo', title: 'What the test says, and practising it', mins: 6, tags: ['Evidence'],
+    sum: 'Every BTC weekday from Jan 2023 to Oct 2026 on 1-minute candles, fees in: a small edge, losing stretches, and BTC only.',
+    body: `<p>We wrote the rules down before running them, then played every weekday from <b>January 2023 to October 2026</b> (46 months) on Binance BTC 1-minute candles, with fees.
+Numbers are in R (the amount risked) and in dollars at <b>$50 risk</b> a trade.</p>
+${table(['BTC', 'Trades', 'Won', 'Average', 'Total at $50 risk'], [
+  ['▼ SELL', '288', '56%', R('+0.07R', 'pos'), '+$952'],
+  ['▲ BUY', '43 (of 121 BUY days; the rest never filled)', '44%', R('+0.31R', 'pos'), '+$657'],
+  ['<b>Both</b>', '<b>331</b>', '', R('+0.10R', 'pos'), '<b>+$1,609 ≈ $35 a month</b>']])}
+${table(['Year (BTC, both trades)', '2023', '2024', '2025', '2026 (Jan–Oct)'], [['At $50 risk', R('+$931', 'pos'), R('+$17', 'mix'), R('−$223', 'neg'), R('+$884', 'pos')]])}
+<p>The worst run from a high to a low was <b>−$695</b> (about 14 times the risk), and <b>17 of the 46 months lost money</b>. Small, real, and bumpy: one bad month says nothing, and one good week says nothing either.</p>
+<h2>Other coins: this is a BTC plan</h2>
+${table(['Coin', 'SELL a trade', 'BUY a trade', 'Both, 46 months'], [
+  ['BTC', '+$3.3', '+$15.3', R('+$1,609', 'pos')], ['XRP', '+$1.8', '−$1.4', R('+$389', 'mix')], ['ETH', '−$0.2', '+$6.5', R('+$304', 'mix')], ['SOL', '+$0.2', '+$4.0', R('+$271', 'mix')],
+  ['LINK', '+$2.2', '−$8.0', R('+$200', 'mix')], ['BNB', '+$0.2', '−$15.6', R('−$778', 'neg')], ['DOGE', '−$4.0', '−$10.5', R('−$1,473', 'neg')], ['ADA', '−$5.0', '−$10.9', R('−$1,681', 'neg')]])}
+<p class="muted">$50 risk a trade, after fees. ETH, SOL and XRP made a little with years that swing hard; the smaller coins lost. Trade it on BTC.</p>
+${callout('warn', 'Be honest with yourself about this result', `<p>We tried many versions of these ideas before this one: other times, entries, exits and the mirror reads (broke yesterday’s low → sell, held it → buy). Most lost. When you try enough versions, one or two look good by luck. On coins that were <i>not</i> used to build the rules, the simplest SELL version did not hold up.
+That is why we call it a plan to paper-trade first, not a proven edge. Not financial advice.</p>`)}
+<h2>Practise it on the desk</h2>
+<ol class="steps"><li>Open the desk on <b>BTCUSDT</b>, 5m or 15m. Indicators → <b>🗽 NY open plan</b>.</li>
+<li>Every past setup is drawn and played out: <b>NY SELL ✓ / ✗ / BE</b> and <b>NY BUY ✓ / ✗ / BE</b>, with the entry, the stop, the targets and where it closed. Faint circles mark BUY days with no fill.</li>
+<li>Hover a mark to read its story: the read, the POC, busy or thin, each take-profit and the result in R and dollars.</li>
+<li>The top line adds it all up for the last 30, 90, 180 days or a year at your own risk size, and shows today’s read live.</li>
+<li>In replay, the chart pauses at 08:00 New York on a setup day. Decide first, then press play.</li></ol>
+${callout('info', 'When we built the indicator', '<p>The last 90 days on Binance BTC (to 28 Nov 2026): 17 SELL trades, 13 won, +10.9R; 3 BUY trades, +4.0R; +$746 at $50 risk. September and October were part of the test above; November was not. The indicator uses the same code the test used, and both give the same 331 trades.</p>')}`,
+    keys: ['BTC 2023–2026, fees in: SELL +0.07R × 288, BUY +0.31R × 43, ≈ $35 a month at $50 risk.', 'Losing years and months happen: 2025 lost, worst drop −$695.', 'BTC only; paper-trade it with the desk indicator first.'],
+    quiz: [
+      { q: 'On which coin did the plan hold up?', o: ['BTC', 'DOGE and ADA', 'Every coin'], a: 0, why: 'BTC made money in 3 of 4 years. ETH, SOL and XRP made a little; BNB, DOGE and ADA lost.' },
+    ],
+    practice: 'Paper-trade the plan for a month: each weekday at 07:59 New York write your read, then compare with the indicator’s mark and its result.' },
 
   // ---------------------------------------------------------------------------------------------------- derivatives
   { slug: 'open-interest', track: 'derivs', title: 'Open interest', mins: 5, tags: ['Interactive', 'Quiz'],

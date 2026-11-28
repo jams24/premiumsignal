@@ -904,6 +904,8 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .ss-chip i { width: 8px; height: 8px; border-radius: 2px; opacity: .35; }
 .ss-chip.on { border-color: var(--line-strong); color: var(--text); background: var(--dk-hover); } .ss-chip.on i { opacity: 1; }
 .dk-pop label.ss-sub { padding: 4px 4px; font-size: 12px; color: var(--text-2); }
+.nyo-opts[hidden] { display: none; } .nyo-opts .dk-smcall { margin: 2px 6px 4px 30px; }
+.dk-pop label.nyo-risk { display: flex; align-items: center; gap: 6px; } .nyo-risk input { width: 72px; height: 24px; padding: 0 6px; border: 1px solid var(--dk-line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; font-family: var(--mono); }
 .ss-times { margin-top: 2px; font-size: 12px; }
 .ss-times summary { padding: 4px; color: var(--text-2); cursor: pointer; border-radius: 6px; } .ss-times summary:hover { background: var(--dk-hover); }
 .ss-grid { display: grid; grid-template-columns: minmax(0, 1fr) 52px 52px; gap: 5px 6px; align-items: center; margin: 4px 0; }

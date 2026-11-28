@@ -55,6 +55,18 @@
         else if (lp === 'below-left') txt(svg, x1 + 3, yB + 15, a.label, 't-zone');
       }
     }
+    // volume profile of candles i0..i1 (those shown so far): each candle's volume (vol[], or 1) spread evenly over the rows its
+    // high–low covers; the fullest row is the POC, drawn on as a dashed line to pocTo
+    for (const a of anns.filter(a => a.type === 'vp')) {
+      const i1 = Math.min(a.i1, n - 1); a._poc = null; if (i1 < a.i0) continue;
+      let vlo = Infinity, vhi = -Infinity; for (let i = a.i0; i <= i1; i++) { vlo = Math.min(vlo, C[i][2]); vhi = Math.max(vhi, C[i][1]); }
+      const R = a.rows || 14, w = (vhi - vlo) / R, v = new Array(R).fill(0); if (!(w > 0)) continue;
+      for (let i = a.i0; i <= i1; i++) { const q = a.vol ? a.vol[i - a.i0] || 0 : 1, x = Math.max(0, Math.min(R - 1, Math.floor((C[i][2] - vlo) / w))), y = Math.max(0, Math.min(R - 1, Math.floor((C[i][1] - vlo) / w))); for (let r = x; r <= y; r++) v[r] += q / (y - x + 1); }
+      let p = 0; for (let r = 1; r < R; r++) if (v[r] > v[p]) p = r;
+      const x0 = X(a.i0) - slot / 2, maxW = Math.max(24, (X(a.i1) - X(a.i0)) * 0.45);
+      for (let r = 0; r < R; r++) { if (!v[r]) continue; const yT = Y(vlo + (r + 1) * w), yB = Y(vlo + r * w); mk('rect', { x: x0, y: yT + 0.5, width: maxW * v[r] / v[p], height: Math.max(1, yB - yT - 1), class: r === p ? 'vp-p' : 'vp-r' }, svg); }
+      a._poc = vlo + (p + 0.5) * w;
+    }
     for (const a of anns.filter(a => a.type === 'box')) {
       const x1 = X(a.i0) - slot / 2, x2 = xEnd(a.i0, a.i1), w = Math.max(1, x2 - x1);
       const yE = Y(a.entry), yS = Y(a.stop), yT = Y(a.tp);
@@ -87,10 +99,22 @@
       mk('line', { x1, x2, y1: y, y2: y, class: 'l-' + a.cls }, svg);
       if (!a.label || (a.minW && W < a.minW)) continue;
       const lp = a.lp || 'mid', below = a.ly === 'below';
-      if (lp === 'mid') txt(svg, (x1 + x2) / 2, below ? y + 15 : y - 6, a.label, 't-' + a.cls, 'middle');
-      else if (lp === 'before') txt(svg, x1 - 5, y + 4, a.label, 't-' + a.cls, 'end');
-      else if (lp === 'after') txt(svg, x2 + 5, y + 4, a.label, 't-' + a.cls);
-      else if (lp === 'end') txt(svg, x2, below ? y + 15 : y - 6, a.label, 't-' + a.cls, 'end');
+      const lb = W < 560 && a.labelS ? a.labelS : a.label;   // labelS: the short label on a phone-width chart
+      if (lp === 'mid') txt(svg, (x1 + x2) / 2, below ? y + 15 : y - 6, lb, 't-' + a.cls, 'middle');
+      else if (lp === 'before') txt(svg, x1 - 5, y + 4, lb, 't-' + a.cls, 'end');
+      else if (lp === 'after') txt(svg, x2 + 5, y + 4, lb, 't-' + a.cls);
+      else if (lp === 'end') txt(svg, x2, below ? y + 15 : y - 6, lb, 't-' + a.cls, 'end');
+      else if (lp === 'start') txt(svg, x1, below ? y + 15 : y - 6, lb, 't-' + a.cls);
+    }
+    for (const a of anns.filter(a => a.type === 'vp' && a._poc != null && a.pocTo != null)) {   // the POC carried on to the right
+      const x1 = X(a.i0) - slot / 2, x2 = xEnd(a.i0, a.pocTo), y = Y(a._poc);
+      mk('line', { x1, x2, y1: y, y2: y, class: 'l-poc' }, svg);
+      if (W >= 420 && a.pocLabel !== false) txt(svg, x2 + 4, y + 4, `POC ${a._poc.toFixed(d)}`, 't-poc');
+    }
+    for (const a of anns.filter(a => a.type === 'vline')) {   // a time: the morning's start, 08:00 New York
+      const x = X(a.i) - slot / 2;
+      mk('line', { x1: x, x2: x, y1: padT - 8, y2: H - padB, class: 'l-' + (a.cls || 'ny') }, svg);
+      if (a.label && !(a.minW && W < a.minW)) txt(svg, x + 4, padT - 10 + (a.dy || 0), W < 560 && a.labelS ? a.labelS : a.label, 't-' + (a.cls || 'ny'));
     }
     for (const a of anns.filter(a => a.type === 'mark')) {
       const x = X(a.i), y = Y(a.y), above = a.pos !== 'below';
@@ -193,6 +217,66 @@
       { at: 14, t: 'It pokes into the supply zone and gets rejected: long upper wick, close back down. Short on the close.' },
       { at: 15, t: 'Stop above the whole zone: if price closes above it, the idea is wrong. Target below the last low.' },
       { at: 19, t: 'Target hit, about 1.9R.' },
+    ],
+  };
+  // our New York open plan: a SELL day and a BUY day, hourly candles in UTC (winter: 08:00 New York = 13:00 UTC)
+  const HRS = (a, n) => Array.from({ length: n }, (_, i) => String((a + i) % 24).padStart(2, '0') + ':00');
+  L.nyosell = {
+    aria: 'A green day tops at 104.0. Overnight the morning ranges just under that high with its volume centred near 103.3. At 08:00 New York the plan sells at 103.4; price falls through TP1 and TP2 and the rest is closed at 14:30 New York near 101.0',
+    candles: gen([101.2, 101.8, 102.4, 102.1, 102.9, 103.5, 103.2, 103.7, 103.4, 103.0, 103.3, 103.1,
+      103.3, 103.0, 102.8, 103.2, 103.5, 103.3, 103.1, 103.4, 103.6, 103.3, 103.5, 103.2, 103.4,
+      103.0, 102.2, 101.6, 101.1, 101.6, 101.3, 101.0], { seed: 7, H: { 7: 104.0, 20: 103.85 }, L: { 14: 102.55, 26: 102.1, 27: 101.25 } }),
+    times: HRS(12, 32), xEvery: 4, speed: 480, digits: 2,
+    ann: [
+      { type: 'line', y: 104.0, i0: 7, i1: 31, cls: 'liq', label: 'PDH · yesterday’s high 104.0', labelS: 'PDH 104.0', lp: 'end', at: 7 },
+      { type: 'vline', i: 12, cls: 'mor', label: 'Morning · 00:00 UTC', labelS: '00:00 UTC', at: 12 },
+      { type: 'vp', i0: 12, i1: 24, rows: 12, vol: [1.2, 0.9, 0.8, 1.1, 1.4, 1.3, 1.0, 1.3, 1.6, 1.2, 1.3, 1.0, 1.1], pocTo: 24, at: 13 },
+      { type: 'mark', i: 20, y: 103.85, label: 'Near PDH, no close above', cls: 'sweep', anchor: 'end', minW: 560, at: 20 },
+      { type: 'vline', i: 25, cls: 'ny', label: '08:00 New York', labelS: '08:00 NY', at: 24 },
+      { type: 'box', i0: 25, i1: 31, entry: 103.4, stop: 104.43, tp: 102.37, tp2: 101.33, entryLabel: 'Sell', tpLabel: 'TP1', tp2Label: 'TP2', at: 25 },
+      { type: 'line', y: 100.3, i0: 25, i1: 31, cls: 'tp', label: 'TP3 · TP4 below', lp: 'end', ly: 'below', at: 25 },
+      { type: 'mark', i: 26, y: 102.1, label: 'TP1: stop to entry', cls: 'tp', pos: 'below', minW: 560, at: 26 },
+      { type: 'mark', i: 27, y: 101.25, label: 'TP2', cls: 'tp', pos: 'below', minW: 560, at: 27 },
+      { type: 'mark', i: 31, y: 101.0, label: '14:30 NY: flat', cls: 'struct', pos: 'below', anchor: 'end', minW: 560, at: 31 },
+    ],
+    notes: [
+      { at: 7, t: 'Yesterday was a green day (it closed above its open). Its high, 104.0, is PDH: the level the whole plan reads from.' },
+      { at: 12, t: '00:00 UTC: the morning starts. Until 08:00 New York we only watch: where price trades against PDH, and where the volume builds.' },
+      { at: 16, t: 'The volume profile grows on the left: each candle adds its volume across its high–low. The fullest row is the POC, the price the morning agreed on.' },
+      { at: 20, t: 'The morning pushes up to 103.85, close to PDH (within a quarter of yesterday’s range), but never holds above it. Buyers tried and stopped short.' },
+      { at: 24, t: '07:59 New York. The read: green yesterday, the morning ranged under PDH and did not hold above it. A SELL day. The POC, about 103.36, sits inside the range, under PDH.' },
+      { at: 25, t: '08:00 New York: sell at the open, 103.4. Stop 1% above, 104.43. TP1 to TP4 at 1, 2, 3 and 4% below.' },
+      { at: 26, t: 'TP1, 102.37: a third of the position closes and the stop moves to entry. The rest can no longer lose.' },
+      { at: 27, t: 'TP2, 101.33: half of what is left closes.' },
+      { at: 31, t: '14:30 New York: the plan is flat. The last third closes near 101.0. About +1.7R after fees: +$85 at $50 risk.' },
+    ],
+  };
+  L.nyobuy = {
+    aria: 'Yesterday tops at 100.0. The morning breaks above it and holds, with most of its volume just above 100.0. At 08:00 New York a buy limit waits at the POC; price dips into it, fills, and climbs through TP1, TP2 and TP3 before the 14:30 close',
+    candles: gen([98.6, 99.1, 98.8, 99.4, 99.7, 99.3, 98.9, 99.2, 99.0, 98.7, 99.1, 99.3,
+      99.5, 99.8, 100.3, 100.7, 100.5, 100.6, 100.4, 100.7, 100.5, 100.8, 101.0, 100.9, 101.2,
+      100.9, 100.85, 101.4, 101.9, 102.2, 102.9, 102.7], { seed: 5, H: { 4: 100.0, 22: 101.3, 28: 102.0, 30: 103.0 }, L: { 16: 100.3, 18: 100.25, 26: 100.4 } }),
+    times: HRS(12, 32), xEvery: 4, speed: 480, digits: 2,
+    ann: [
+      { type: 'line', y: 100.0, i0: 4, i1: 31, cls: 'liq', label: 'PDH 100.0', lp: 'start', at: 4 },
+      { type: 'vline', i: 12, cls: 'mor', label: 'Morning · 00:00 UTC', labelS: '00:00 UTC', at: 12 },
+      { type: 'vp', i0: 12, i1: 24, rows: 12, vol: [0.8, 1.0, 1.6, 1.8, 1.7, 1.6, 1.8, 1.5, 1.4, 1.0, 0.9, 0.8, 0.7], pocTo: 26, pocLabel: false, at: 13 },
+      { type: 'mark', i: 14, y: 100.0, label: 'Breaks PDH', cls: 'struct', pos: 'below', anchor: 'start', at: 14 },
+      { type: 'vline', i: 25, cls: 'ny', label: '08:00 New York', labelS: '08:00 NY', at: 24 },
+      { type: 'box', i0: 26, i1: 31, entry: 100.55, stop: 99.8, tp: 101.3, tp2: 102.05, entryLabel: 'Buy limit · POC', tpLabel: 'TP1', tp2Label: 'TP2', at: 25 },
+      { type: 'line', y: 102.8, i0: 26, i1: 31, cls: 'tp', label: 'TP3 102.8', lp: 'end', at: 25 },
+      { type: 'mark', i: 26, y: 100.4, label: 'Filled at the POC', cls: 'sweep', pos: 'below', minW: 560, at: 26 },
+    ],
+    notes: [
+      { at: 4, t: 'Yesterday’s high, 100.0, is PDH.' },
+      { at: 14, t: 'The morning breaks above PDH and closes above it.' },
+      { at: 20, t: 'It stays above PDH, and most of the morning’s volume trades just above it: the POC, about 100.55, sits above PDH. Buyers backed the breakout with real volume.' },
+      { at: 24, t: '07:59 New York: broke PDH, still above it, POC at or above PDH. A BUY day. We do not chase the open: we wait at the POC.' },
+      { at: 25, t: '08:00 New York: price is 101.2, above the POC. A buy limit waits at 100.55 until 10:30 New York. Stop 0.2% under PDH: 99.80.' },
+      { at: 26, t: 'Price dips into the POC and the limit fills at 100.55.' },
+      { at: 27, t: 'Up +0.5R: the stop moves to entry. Then TP1, 101.30: a third closes.' },
+      { at: 29, t: 'TP2, 102.05: half of what is left closes.' },
+      { at: 31, t: 'TP3 at 102.80 filled on the way. 14:30 New York: the last part closes near 102.7. About +1.9R after fees.' },
     ],
   };
   // points of interest: a demand order block that ticks all five boxes, and price coming back to it
