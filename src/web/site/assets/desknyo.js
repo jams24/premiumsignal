@@ -280,7 +280,7 @@
       const c = st === 'win' ? RD.COL.up : st === 'loss' ? RD.COL.down : st === 'open' ? (up ? RD.COL.up : RD.COL.down) : (RD.COL.muted || '#8b93a7');
       return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
     });
-    for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? 'no trade · POC above open' : 'no trade · buy limit not filled' });
+    for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
     return out;
   });
 
