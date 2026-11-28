@@ -905,6 +905,11 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .ss-chip.on { border-color: var(--line-strong); color: var(--text); background: var(--dk-hover); } .ss-chip.on i { opacity: 1; }
 .dk-pop label.ss-sub { padding: 4px 4px; font-size: 12px; color: var(--text-2); }
 .nyo-opts[hidden] { display: none; } .nyo-opts .dk-smcall { margin: 2px 6px 4px 30px; }
+.nyo-trades { margin: 6px 4px 4px 22px; max-height: 260px; overflow-y: auto; border-top: 1px solid var(--dk-line); padding-top: 4px; } .nyo-trades:empty { display: none; }
+.nyo-th { padding: 2px 6px 4px; font-size: 11px; color: var(--muted); }
+.nyo-row { display: grid; grid-template-columns: max-content max-content 1fr; gap: 8px; white-space: nowrap; width: 100%; min-height: 26px; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 11.5px var(--mono); text-align: left; cursor: pointer; }
+.nyo-row span:last-child { text-align: right; } .nyo-row:hover { background: color-mix(in oklab, var(--text) 7%, transparent); color: var(--text); }
+.nyo-row.on { background: color-mix(in oklab, var(--primary) 18%, transparent); color: var(--text); } .nyo-row .up { color: var(--up); } .nyo-row .down { color: var(--down); }
 .dk-pop label.nyo-risk { display: flex; align-items: center; gap: 6px; } .nyo-risk input { width: 72px; height: 24px; padding: 0 6px; border: 1px solid var(--dk-line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; font-family: var(--mono); }
 .ss-times { margin-top: 2px; font-size: 12px; }
 .ss-times summary { padding: 4px; color: var(--text-2); cursor: pointer; border-radius: 6px; } .ss-times summary:hover { background: var(--dk-hover); }

@@ -151,7 +151,7 @@
 
   // ---------------------------------------------------------------- data: 1-hour candles + each setup day's 1-minute candles
   const D = { key: '', h1: [], h1a: 0, h1b: 0, k1: new Map(), res: new Map(), busy: false, again: false, err: '', gen: 0, need: 0, got: 0, list: [], today: null, seen: null, at: 0 };
-  function reset() { D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
+  function reset() { F.d0 = null; D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
   function addH1(ks) { const m = new Map(D.h1.map(k => [k[0], k])); for (const k of ks) m.set(k[0], k); D.h1 = [...m.values()].sort((a, b) => a[0] - b[0]); }
   // the weekdays in view and which need their minutes: SELL / BUY candidates (decided from the hours) and the clock's own day
   function plan(clock) {
@@ -229,7 +229,7 @@
       RD.toast(`🗽 NY open plan · ${u.coin(U.sym)} ${td.set === 'S1' ? '▼ SELL day: sell at the 08:00 open' : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' ? 'down' : 'up');
     }
     D.seen = sig;
-    redraw();
+    redraw(); paintList();
   }
   function redraw() { RD.req(); RD.refreshMarkers(); RD.legend(); }
 
@@ -240,13 +240,45 @@
   const state = r => { const x = r.trade.res; return !x.done ? 'open' : x.Ra > 0 ? 'win' : x.kind === 'be0' ? 'be' : 'loss'; };
   const SIGN = { win: '✓', loss: '✗', be: 'BE', open: '…' };
   const exitT = r => r.T.b0 + (r.trade.res.m + 1) * MIN;   // the close of the minute it ended (or the last minute in)
+  // ◀ ▶ and the list: one trade picked (F.d0), shown on the chart with its levels and its story in the legend
+  const F = { d0: null, listAt: 0 };
+  const allTrades = () => trades().slice().sort((a, b) => a.d0 - b.d0);
+  const focused = () => { if (F.d0 == null) return null; const L = allTrades(), i = L.findIndex(r => r.d0 === F.d0); return i < 0 ? null : { r: L[i], k: `trade ${i + 1} of ${L.length}` }; };
+  function focusTrade(r) {
+    if (!r) return; F.d0 = r.d0; redraw(); paintList();
+    if (!tfOk()) { RD.toast('NY open plan trades show on 4H charts and lower.'); return; }
+    if (!RD.showSpan) return;
+    RD.showSpan(r.T.b0 - 3 * HOUR, r.T.end + 2 * HOUR).then(ok => { if (!ok) RD.toast(`${dname(r.d0)} is too far back for the ${U.tf} chart: switch to 15m or higher to see it.`); redraw(); }).catch(() => {});
+  }
+  function stepTrade(dir) {
+    const L = allTrades(); if (!L.length) { RD.toast(`No NY open plan trades in the last ${P.days} days.`); return; }
+    const i = L.findIndex(r => r.d0 === F.d0);
+    focusTrade(L[i < 0 ? L.length - 1 : Math.max(0, Math.min(L.length - 1, i + dir))]);
+  }
+  function paintList() {   // the trade list in the Indicators menu (newest first); repainted only when it changes
+    const el = document.querySelector('[data-nyo-trades]'); if (!el) return;
+    const L = allTrades().reverse(), sig = L.map(r => r.d0 + state(r) + (r.trade.res.done ? r.trade.res.Ra.toFixed(2) : '')).join() + '|' + P.risk;
+    if (el.dataset.sig === sig) {   // the same rows: only the picked one changes (rows stay in place, so a click on one stays inside the menu)
+      el.querySelectorAll('[data-nyo-pick]').forEach(b => { const on = +b.dataset.nyoPick === F.d0; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      return;
+    }
+    el.dataset.sig = sig;
+    el.innerHTML = !L.length ? '' : `<div class="nyo-th">${L.length} trade${L.length === 1 ? '' : 's'} in ${P.days} days · click one to see it on the chart</div>` + L.map(r => {
+      const st = state(r), x = r.trade.res, up = r.trade.side === 1;
+      return `<button type="button" class="nyo-row${r.d0 === F.d0 ? ' on' : ''}" data-nyo-pick="${r.d0}" aria-pressed="${r.d0 === F.d0}"><span>${dname(r.d0)}</span><span class="${up ? 'up' : 'down'}">${up ? '▲ BUY' : '▼ SELL'}</span><span class="${st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}">${x.done ? `${SIGN[st]} ${sg(x.Ra, 1)}R ${usd(x.Ra)}` : 'running'}</span></button>`;
+    }).join('');
+  }
+  const navBtns = () => { const n = allTrades().length; if (!n || !tfOk()) return ''; const f = focused();
+    return `<button type="button" class="lg-btn" data-nyo-go="-1" title="Previous trade: shows it on the chart" aria-label="Previous NY open plan trade">◀</button><button type="button" class="lg-btn" data-nyo-go="1" title="Next trade" aria-label="Next NY open plan trade">▶</button><button type="button" class="lg-btn" data-nyo-go="list" title="Every trade in a list (Indicators menu): click one to see it">☰ ${f ? f.k : `${n} trade${n === 1 ? '' : 's'}`}</button>${f ? '<button type="button" class="lg-btn m" data-nyo-go="x" title="Stop showing this trade and go back to now" aria-label="Back to now">✕</button>' : ''}`; };
 
   // ---------------------------------------------------------------- marks on the candles
   X.marks.push(() => {
     if (!P.on || !tfOk()) return [];
     const out = trades().map(r => {
-      const up = r.trade.side === 1, c = up ? RD.COL.up : RD.COL.down, st = state(r);
-      return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: st === 'win' || st === 'open' ? c : u.hexA(c, 0.5), shape: up ? 'arrowUp' : 'arrowDown', text: `NY ${up ? 'BUY' : 'SELL'} ${SIGN[st]}` };
+      // the arrow points the trade's way; its colour is the result (green won, red lost, grey break-even)
+      const up = r.trade.side === 1, st = state(r), x = r.trade.res;
+      const c = st === 'win' ? RD.COL.up : st === 'loss' ? RD.COL.down : st === 'open' ? (up ? RD.COL.up : RD.COL.down) : (RD.COL.muted || '#8b93a7');
+      return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
     });
     for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? 'no trade · POC above open' : 'no trade · buy limit not filled' });
     return out;
@@ -278,12 +310,14 @@
   const POCC = () => (document.documentElement.dataset.theme === 'light' ? '#c026d3' : '#e879f9');
   X.draw.push((g, W, z) => {
     if (!P.on || !tfOk()) return;
-    const COL = RD.COL, items = layout(W), hov = hovered(items);
+    const COL = RD.COL, items = layout(W), hov = hovered(items) || items.find(b => b.r.d0 === F.d0) || null;
     if (z === 'bottom') {
+      const fo = F.d0 != null ? items.find(b => b.r.d0 === F.d0) : null;   // the picked trade's day, softly shaded
+      if (fo) { const xa = RD.t2x(fo.r.T.b0), xb = RD.t2x(fo.r.T.end); if (xa != null && xb != null) { g.fillStyle = u.hexA(COL.text, 0.045); g.fillRect(Math.max(0, xa), 0, Math.min(W, xb) - Math.max(0, xa), RD.box.clientHeight); } }
       for (const b of items) {
-        const st = state(b.r), a = st === 'win' || st === 'open' ? 1 : 0.55, w = b.x1 - b.x0, big = b === hov || b.open;
-        g.fillStyle = u.hexA(COL.down, (big ? 0.15 : 0.075) * a); g.fillRect(b.x0, Math.min(b.ye, b.ys), w, Math.abs(b.ys - b.ye));
-        g.fillStyle = u.hexA(COL.up, (big ? 0.18 : 0.1) * a); g.fillRect(b.x0, Math.min(b.ye, b.yt), w, Math.abs(b.yt - b.ye));
+        const w = b.x1 - b.x0, big = b === hov || b.open;
+        g.fillStyle = u.hexA(COL.down, big ? 0.2 : 0.11); g.fillRect(b.x0, Math.min(b.ye, b.ys), w, Math.abs(b.ys - b.ye));
+        g.fillStyle = u.hexA(COL.up, big ? 0.22 : 0.13); g.fillRect(b.x0, Math.min(b.ye, b.yt), w, Math.abs(b.yt - b.ye));
       }
       return;
     }
@@ -305,7 +339,7 @@
       }
     }
     for (const b of items) {
-      const r = b.r, t = r.trade, st = state(r), up = t.side === 1, big = b === hov || b.open, a = st === 'win' || st === 'open' ? 0.95 : 0.55, c = st === 'win' ? COL.up : st === 'loss' ? COL.down : COL.text;
+      const r = b.r, t = r.trade, st = state(r), up = t.side === 1, big = b === hov || b.open, a = 0.95, c = st === 'win' ? COL.up : st === 'loss' ? COL.down : COL.text;
       if (big) {   // the trade under the pointer (or the one still running): its levels, yesterday's high and the morning POC
         const xe = b.open ? W : b.x1;
         hline(g, b.x0, xe, b.ye, COL.text); hline(g, b.x0, xe, b.ys, COL.down);
@@ -336,7 +370,7 @@
       const x0 = Math.max(2, Math.min(W - w - 2, b.x1 + 6)), y = b.yx + ((up ? 1 : -1) * (st === 'win' ? -11 : 11));
       if (placed.some(p => !(x0 + w <= p.x || x0 >= p.x + p.w || y + 8 <= p.y - 8 || y - 8 >= p.y + 8))) continue;
       placed.push({ x: x0, y, w });
-      RD.label(g, tx, x0, y, st === 'win' ? COL.up : st === 'loss' ? u.hexA(COL.down, 0.85) : COL.muted || COL.text, 'left');
+      RD.label(g, tx, x0, y, '#ffffff', 'left', st === 'win' ? COL.up : st === 'loss' ? COL.down : (COL.muted || '#8b93a7'));   // a solid chip: easy to spot
     }
   });
 
@@ -401,15 +435,19 @@
     if (u.phone()) {   // phones: one short line each
       const sh = (k, a) => { const Q = T.filter(r => r.set === k); return Q.length ? `${a} ${Q.length} (<b class="up">${Q.filter(r => state(r) === 'win').length}✓</b>) ${sg(sum(Q), 1)}R` : `${a} 0`; };
       let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.buy ? sh('L2', '▲') : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
+      p += navBtns();
       const ts = todayTxt(true); if (ts && P.today) p += `<span class="dk-wstory">${ts}</span>`;
       const hp = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
       if (hp) p += `<span class="dk-wstory">${story(hp.r)}</span>`;
+      else { const f = focused(); if (f) p += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
       return p;
     }
     let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
+    s += navBtns();
     const tt = todayTxt(); if (tt && P.today) s += `<span class="dk-wstory">${tt}</span>`;
     const h = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
     if (h) s += `<span class="dk-wstory">${story(h.r)}</span>`;
+    else { const f = focused(); if (f) s += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
     return s;
   });
 
@@ -428,7 +466,9 @@
         <label class="dk-sub"><input type="checkbox" data-nyo="pause"${P.pause ? ' checked' : ''}> Pause the replay at 08:00 NY on a setup day</label>
         <div class="dk-smcall" role="group" aria-label="How far back"><span>Back</span>${SPANS.map(d => `<button type="button" data-nyo-days="${d}" class="${P.days === d ? 'on' : ''}" aria-pressed="${P.days === d}">${d === 365 ? '1y' : d + 'd'}</button>`).join('')}</div>
         <label class="dk-sub nyo-risk">Risk a trade $ <input type="number" min="1" step="1" inputmode="numeric" value="${P.risk}" data-nyo-risk aria-label="Risk per trade in dollars"></label>
+        <div class="nyo-trades" data-nyo-trades></div>
       </div>`;
+    paintList();
   }
   const changed = (reload) => { save(); D.res.clear(); if (reload) load(); else compute(); if (!D.key) redraw(); };
   box.addEventListener('change', e => {
@@ -442,11 +482,28 @@
     if (t.matches('[data-nyo-risk]')) { const v = Math.round(+t.value); if (v > 0 && v < 1e7) { P.risk = v; save(); RD.legend(); } else t.value = P.risk; }
   });
   box.addEventListener('click', e => {
+    const pk = e.target.closest('[data-nyo-pick]');
+    if (pk) { const r = allTrades().find(q => q.d0 === +pk.dataset.nyoPick); if (r) focusTrade(r); return; }
     const b = e.target.closest('[data-nyo-days]'); if (!b) return;
     P.days = +b.dataset.nyoDays; box.querySelectorAll('[data-nyo-days]').forEach(x => { const on = +x.dataset.nyoDays === P.days; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
     save(); if (P.on) load();
   });
   render();
+  // the legend's ◀ ▶ ✕ act on pointerdown (the legend can repaint between press and release); ☰ opens the menu on the click,
+  // after the desk's own click handler has closed any open menu
+  function openList() {
+    const p = document.querySelector('[data-indpop]'), a = document.querySelector('[data-act="ind"]'); if (!p) return;
+    const o = box.querySelector('[data-nyo-opts]'); if (o) o.hidden = false;
+    p.hidden = false; if (a) a.setAttribute('aria-expanded', 'true');
+    paintList(); const el = box.querySelector('[data-nyo-trades]'); if (el) { el.scrollIntoView({ block: 'nearest' }); const on = el.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' }); }
+  }
+  const goBtn = v => { if (v === 'x') { F.d0 = null; if (RD.showRecent) RD.showRecent(); redraw(); paintList(); } else if (v !== 'list') stepTrade(+v); };
+  document.addEventListener('pointerdown', e => { const b = e.target.closest('[data-nyo-go]'); if (!b) return; e.preventDefault(); if (b.dataset.nyoGo === 'list') F.listAt = Date.now(); else goBtn(b.dataset.nyoGo); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-nyo-go]');
+    if (b && e.detail === 0) { if (b.dataset.nyoGo === 'list') openList(); else goBtn(b.dataset.nyoGo); return; }   // keyboard
+    if (F.listAt && Date.now() - F.listAt < 2000) { F.listAt = 0; openList(); }
+  });
 
   // ---------------------------------------------------------------- keep up with the chart
   RD.on('sym', () => { reset(); load(); });
@@ -458,5 +515,5 @@
     if (!want() || R.on || document.hidden || D.busy || Date.now() - D.at < 25000) return;
     const r = D.today; if (r && (r.forming || (r.trade && !r.trade.res.done) || r.skip === 'waiting' || r.wait)) load();
   }, 5000);
-  window.__rdNyo = { P, D, CORE, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
+  window.__rdNyo = { P, D, F, CORE, focusTrade, stepTrade, allTrades, focused, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
 })();
