@@ -107,7 +107,7 @@
         const q = new URLSearchParams({ symbol: sym, interval: TF[iv].b, limit: String(Math.min(o.limit || 1000, 1500)) });
         if (o.start != null) q.set('startTime', String(o.start));
         if (o.end != null) q.set('endTime', String(o.end));
-        const d = await getJSON('https://fapi.binance.com/fapi/v1/klines?' + q);
+        const d = await getJSON('https://fapi.binance.com/fapi/v1/klines?' + q, 25000);
         return d.map(k => [k[0], +k[1], +k[2], +k[3], +k[4], +k[5], TF[iv].ms, +k[9]]);   // [6] length, [7] taker buy volume (order flow)
       },
       async symbols() {
@@ -136,7 +136,7 @@
         const q = new URLSearchParams({ category: 'linear', symbol: sym, interval: TF[iv].y, limit: String(lim) });
         if (o.start != null) { q.set('start', String(o.start)); q.set('end', String(o.end != null ? o.end : o.start + lim * TF[iv].ms - 1)); }
         else if (o.end != null) q.set('end', String(o.end));
-        const d = await getJSON('https://api.bybit.com/v5/market/kline?' + q);
+        const d = await getJSON('https://api.bybit.com/v5/market/kline?' + q, 25000);   // pages of 1,000 can take 5–18 s on a slow line
         if (d.retCode !== 0) throw new Error(d.retMsg || 'Bybit error');
         return d.result.list.map(k => [+k[0], +k[1], +k[2], +k[3], +k[4], +k[5]]).reverse();
       },
@@ -343,7 +343,7 @@
   // ------------------------------------------------------------------ state
   const S = { bars: [], key: '', gen: 0,   // key: exchange | coin | timeframe of the candles in bars (U changes first, the candles after they load)
     lastPx: null, marks: {}, rpx: {}, loadingOld: false, noOld: false, ws: null, wsT: null, fellBack: false };
-  const R = { on: false, clock: 0, buf: [], bufEnd: 0, res: '1m', playing: false, timer: null, busy: false, end: false, step: 'bar', speed: 800, gen: 0, fetching: null, back: [] };
+  const R = { on: false, ready: false, clock: 0, buf: [], bufEnd: 0, res: '1m', playing: false, timer: null, busy: false, end: false, step: 'bar', speed: 800, gen: 0, fetching: null, back: [], miss: 0 };   // ready: the rewind has loaded
   let RSI = null;   // the RSI pane (rsiMake, made after the order flow)
   const toC = b => ({ time: b[0] / 1000, open: b[1], high: b[2], low: b[3], close: b[4] });
   // average volume of the VMA candles ending at i (incl) or just before it (a spike is judged against the candles before it)
@@ -1065,6 +1065,7 @@
     const b = bucket(k[0], U.tf), last = lastBar();
     // feed candles are [t, o, h, l, c, v, length, taker buy]; chart bars [t, o, h, l, c, v, length, taker buy]
     if (last && last[0] === b) { last[2] = Math.max(last[2], k[2]); last[3] = Math.min(last[3], k[3]); last[4] = k[4]; last[5] += k[5]; last[7] = last[7] != null && k[7] != null ? last[7] + k[7] : null; return S.bars.length - 1; }
+    if (last && b < last[0]) return -1;   // older than the chart's last bar: never append out of order
     S.bars.push([b, k[1], k[2], k[3], k[4], k[5], TF[U.tf].ms, k[7] != null ? k[7] : null]); return S.bars.length - 1;
   }
   function saveR() { store.set('rd-replay-v1', R.on ? { sym: U.sym, ex: U.ex, clock: R.clock, step: R.step, speed: R.speed, sid: R.sid } : null); }
@@ -1089,7 +1090,7 @@
     await rebuildReplay();
   }
   async function rebuildReplay() {
-    const g = ++S.gen; R.gen = g; pausePlay();
+    const g = ++S.gen; R.gen = g; pausePlay(); R.ready = false;
     R.res = resOf(U.tf); R.buf = []; R.bufEnd = R.clock; R.end = false; R.fetching = null; R.back = [];
     stepLabel();
     loading(`Rewinding ${U.sym} to ${tnice(R.clock)}…`);
@@ -1103,43 +1104,55 @@
       for (const k of span) aggInto(k);
       if (!S.bars.length) throw new Error(`No candles for ${U.sym} before ${tnice(R.clock)} — it was probably not listed yet. Pick a later start.`);
       S.lastPx = lastBar()[4]; S.rpx[U.sym] = S.lastPx;
+      R.ready = true;
       applyMeta(); setAll(); showRecent(); hideMsg(); clockUI(); headUI(); tickUI(); saveR(); emit('load');
-      ensureBuf(R.clock + 60 * TF[U.tf].ms).catch(() => { /* step retries */ });
+      ensureBuf(R.clock + aheadMs()).catch(() => { /* step retries */ });
     } catch (e) { if (g === S.gen) loadFailed(e, rebuildReplay); }
   }
+  // the feed candles up to `until`. Resolves at once when the buffer already reaches it — a step never waits on a
+  // top-up fetch it doesn't need (it used to: every step behind a slow answer stalled, then failed with the buffer full).
   function ensureBuf(until) {
-    if (R.fetching) return R.fetching.then(() => (R.on && R.bufEnd < until && !R.end ? ensureBuf(until) : null));
+    if (!R.on || R.end || R.bufEnd >= until) return Promise.resolve();
+    if (R.fetching) return R.fetching.then(() => ensureBuf(until));
     const g = R.gen;
-    R.fetching = (async () => {
+    const p = (async () => {
       while (R.on && g === R.gen && R.bufEnd < until && !R.end) {
-        const rms = TF[R.res].ms, lim = floorTo(Date.now(), MIN);
-        const to = Math.min(ceilTo(R.bufEnd + 1, rms) + 700 * rms, lim);
-        if (to <= R.bufEnd) { R.end = true; break; }
-        const ks = await fetchSpan(U.sym, R.bufEnd, to, R.res);
+        // up to 3 pages at once: a slow exchange (seconds a page) still stays ahead of a fast replay
+        const rms = TF[R.res].ms, lim = floorTo(Date.now(), MIN), page = Math.max(200, (api().cap || 1000) - 10) * rms, spans = [];
+        for (let a = R.bufEnd; spans.length < 3 && a < until && a < lim;) { const b = Math.min(ceilTo(a + 1, rms) + page, lim); if (b <= a) break; spans.push([a, b]); a = b; }
+        if (!spans.length) { R.end = true; break; }
+        const parts = await Promise.all(spans.map(([a, b]) => fetchSpan(U.sym, a, b, R.res)));
         if (g !== R.gen) return;
-        for (const k of ks) if (k[0] >= R.bufEnd) R.buf.push(k);
-        R.bufEnd = to;
-        if (to >= lim) R.end = true;
+        for (const ks of parts) for (const k of ks) if (k[0] >= R.bufEnd) R.buf.push(k);
+        R.bufEnd = spans[spans.length - 1][1];
+        if (R.bufEnd >= lim) R.end = true;
       }
-    })().finally(() => { R.fetching = null; });
-    return R.fetching;
+    })().finally(() => { if (R.fetching === p) R.fetching = null; });   // a rebuilt replay's old fetch must not clear the new one
+    R.fetching = p;
+    return p;
   }
+  // how far ahead the buffer is kept: 60 chart candles (≤ 3,000 feed candles), topped up below half of that
+  const aheadMs = () => Math.min(60 * TF[U.tf].ms, 3000 * TF[R.res].ms);
+  function topUp() { if (!R.end && R.bufEnd - R.clock < aheadMs() / 2) ensureBuf(R.clock + aheadMs()).catch(() => { /* the next step retries */ }); }
+  // fetch errors are marked so a playing replay retries them; anything else stops it with the message
+  const netWait = p => p.catch(e => { e.net = true; throw e; });
   async function step() {
-    if (!R.on || R.busy) return;
+    if (!R.on || R.busy || !R.ready) return;   // still rewinding: a playing replay starts once the candles are in
     R.busy = true;
     const g = R.gen;
     try {
-      if (!R.buf.length && !R.end) await ensureBuf(R.clock + TF[R.res].ms);
+      if (!R.buf.length && !R.end) await netWait(ensureBuf(R.clock + TF[R.res].ms));
       if (g !== R.gen) return;
       const target = R.step === 'small' ? (R.buf.length ? R.buf[0][0] + R.buf[0][6] : R.clock + TF[R.res].ms) : nextB(R.clock, U.tf);
-      await ensureBuf(target);
+      await netWait(ensureBuf(target));
       if (g !== R.gen) return;
       const n0 = S.bars.length; let changed = Infinity;
       const lb = lastBar(), snap = { clock: R.clock, last: lb ? lb.slice() : null, took: [], lastPx: S.lastPx, paper: paperSnap() };
       while (R.buf.length && R.buf[0][0] < target) {
         const k = R.buf.shift(); snap.took.push(k);
         if (k[0] < R.clock) continue;
-        changed = Math.min(changed, aggInto(k));
+        const i = aggInto(k); if (i < 0) continue;
+        changed = Math.min(changed, i);
         S.lastPx = k[4]; S.rpx[U.sym] = k[4];
         R.clock = k[0] + k[6];
         P.candle(U.sym, k, 'replay');
@@ -1152,8 +1165,12 @@
         emaLast();
       } else if (R.end && !R.buf.length) { pausePlay(); toast("You've reached the present. Exit the replay to trade the live market."); }
       clockUI(); tickUI(); if (R.playing) saveRSoon(); else saveR();
-      if (R.buf.length < 300 && !R.end) ensureBuf(R.bufEnd + 1).catch(() => { /* next step retries */ });
-    } catch (e) { pausePlay(); toast('Could not load the next candles: ' + e.message, 'down'); } finally { R.busy = false; }
+      R.miss = 0; topUp();
+    } catch (e) {
+      // a slow or dropped answer: while playing, try again a few times before stopping (mobile data, a busy exchange)
+      if (e.net && R.playing && g === R.gen && (R.miss = (R.miss || 0) + 1) <= 3) { toast(`${api().name} is slow to answer — trying again (${R.miss} of 3)…`); await new Promise(r => setTimeout(r, 1500 * R.miss)); }
+      else { R.miss = 0; pausePlay(); toast('Could not load the next candles: ' + e.message + '. Press ▶ to try again.', 'down'); }
+    } finally { R.busy = false; }
   }
   // ---- one step back. Each forward step remembered what it changed (the feed candles it took, the candle it grew,
   // the open replay trades), so the chart goes back exactly as it was. Replay trades: a CLOSED trade is final — it stays
@@ -1185,7 +1202,7 @@
     return moved;
   }
   async function stepBack() {
-    if (!R.on) return;
+    if (!R.on || !R.ready) return;
     if (R.playing) pausePlay();
     if (R.busy) { if (!R.backWait) { R.backWait = true; setTimeout(() => { R.backWait = false; stepBack(); }, 60); } return; }
     const s = R.back.pop();
@@ -1225,7 +1242,7 @@
   function pausePlay() { R.playing = false; clearTimeout(R.timer); playUI(); if (R.on) saveR(); }
   function exitReplay() {
     pausePlay(); P.closeMode('replay', 'Replay ended');
-    R.on = false; R.gen++; R.buf = []; saveR(); modeUI(); R.sid = null; loadLive();
+    R.on = false; R.ready = false; R.gen++; R.buf = []; saveR(); modeUI(); R.sid = null; loadLive();
   }
 
   // ------------------------------------------------------------------ paper account (this browser only)
