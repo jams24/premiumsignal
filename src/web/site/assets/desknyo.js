@@ -248,7 +248,7 @@
       const up = r.trade.side === 1, c = up ? RD.COL.up : RD.COL.down, st = state(r);
       return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: st === 'win' || st === 'open' ? c : u.hexA(c, 0.5), shape: up ? 'arrowUp' : 'arrowDown', text: `NY ${up ? 'BUY' : 'SELL'} ${SIGN[st]}` };
     });
-    for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? 'NY BUY · POC above' : 'NY BUY · no fill' });
+    for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? 'no trade · POC above open' : 'no trade · buy limit not filled' });
     return out;
   });
 
