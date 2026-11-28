@@ -420,7 +420,9 @@
         } catch (e) { FLOW.ws = null; }
       }
       const end = H.replay() ? Math.min(floorTo(Date.now(), MIN) + ms, H.clock() + 300 * ms) : lastT + ms;
-      const need = FLOW.to < FLOW.from ? [[first, end]] : [[first, FLOW.from], [FLOW.to, end]].filter(r => r[0] < r[1]);
+      // empty or upside-down ranges are skipped: while a replay rewinds the chart still holds live candles (first > end), and
+      // fetching nothing then redrawing (ofSet → flowLoad) looped forever on settled promises and froze the tab
+      const need = (FLOW.to < FLOW.from ? [[first, end]] : [[first, FLOW.from], [FLOW.to, end]]).filter(r => r[0] < r[1]);
       if (!need.length) return;
       FLOW.busy = true;
       try {
