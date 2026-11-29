@@ -15,7 +15,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const { fp, pct, esc, coin, fv, ic, phone, hexA, nowT, fetchSpan, api, TF, RES, bucket, nextB, smcOpt, MIN, HOUR, tshort, WEEK,
-    fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } = RD.util;
+    fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA, volOK, fxVolTip, FXFUT } = RD.util;
   const U = RD.U, R = RD.R, S = RD.S, COL = RD.COL, chartEl = RD.chartEl, PAINT = RD.paint, TLF = RD.TLF;
   const btn = $('[data-act="cmp"]');
   const C = Object.assign({ on: false, sym: 'ETHUSDT', tf: '', smc: true, ind: null }, RD.store.get('rd-cmp-v1', {}),
@@ -143,7 +143,7 @@
   // average volume of the VMA candles ending at i (incl) or just before it (a spike is judged against the candles before it)
   const volAvg = (i, incl) => { const e = incl ? i : i - 1, s0 = e - VMA + 1; if (s0 < 0 || e >= C.bars.length) return null; let t = 0; for (let j = s0; j <= e; j++) t += C.bars[j][5]; return t / VMA; };
   const toV = (b, i) => { const a = I.volHi && i != null ? volAvg(i, false) : null; return { time: b[0] / 1000, value: b[5], color: RD.volColor(b[4] >= b[1], a != null && a > 0 && b[5] >= 2 * a) }; };
-  const vmaOn = () => I.vol && I.volMa && C.ex !== 'fx';
+  const vmaOn = () => I.vol && I.volMa && volOK(C.ex, C.sym);   // FX: the main USD pairs (their CME future's volume)
   // one candle changed (live tick, replay step): volume bar, average line, order flow
   function volUpd(i) {
     const b = C.bars[i]; if (!b) return;
@@ -183,8 +183,21 @@
   function stopWs() { if (C.ws) { C.ws.close(); C.ws = null; } }
   function startWs(g) {   // the shared live feed reconnects and catches up by itself (REST check behind the socket)
     stopWs();
-    let h; try { h = api(C.ex).stream(C.sym, ctf(), onK, { last: C.bars[C.bars.length - 1], gap: () => { if (g === C.gen && !R.on && C.on) load(); } }); } catch (e) { return; }
+    let h; try { h = api(C.ex).stream(C.sym, ctf(), onK, { last: C.bars[C.bars.length - 1], gap: () => { if (g === C.gen && !R.on && C.on) load(); }, fill: k => { if (g === C.gen) volFill(k); } }); } catch (e) { return; }
     C.ws = h;
+  }
+  // FX live: a passed candle whose CME volume came in late (the shared live feed sends the last half hour again)
+  let volFillT = null;
+  function volFill(k) {
+    if (R.on || !C.on || !volOK(C.ex, C.sym)) return;
+    const B = C.bars;
+    for (let i = B.length - 2; i >= 0 && i >= B.length - 64; i--) {
+      if (B[i][0] < k[0]) return; if (B[i][0] !== k[0]) continue;
+      if (B[i][5] === k[5]) return;
+      B[i][5] = k[5];
+      if (!volFillT) volFillT = setTimeout(() => { volFillT = null; setVol(); prim.req(); legendSoon(); }, 0);
+      return;
+    }
   }
   function onK(k) {
     if (R.on || !C.on) return;
@@ -342,7 +355,7 @@
     const one = f => { g.save(); try { f(); } catch (e) { console.error(e); } g.restore(); };
     if (z === 'bottom') {
       DRAWN = {};
-      if (I.vp && C.ex !== 'fx') one(() => { VPc.draw(g, W); DRAWN.vp = !!VPc.X; });
+      if (I.vp && volOK(C.ex, C.sym)) one(() => { VPc.draw(g, W); DRAWN.vp = !!VPc.X; }); else if (VPc.X) VPc.clear();
       if (I.sess && RD.sessPaint) one(() => RD.sessPaint(g, W, 'bottom', sctx()));
       if (I.fvg && C.F) one(() => { DRAWN.fvg = PAINT.fvg(g, W, { ms: TF[ctf()].ms, list: C.F.filter(f => !f.filled).slice(-8), t2x, p2y }); });
       if (smcAny() && C.A) one(() => { DRAWN.smc = PAINT.smc(g, W, { r: C.A, all: false, smc: I.smc, taken: U.smcTaken, choch: I.choch, bos: I.bos, eq: I.eq, liq: I.liq, zz: I.zz, ob: I.ob, poi: I.kpoi ? C.P : null, bars: C.bars, t2x, p2y }); });
@@ -389,7 +402,7 @@
         const nb = C.TL.filter(l => l.liveBrk != null).length, ht = C.TL.filter(l => l.htf).length;
         bits.push(`<span>Trend lines drawn <b>${esc(tshort(C.TL.at))}</b>${ht ? ` · +${ht} higher tf` : ''}${nb ? ` · ${nb} broken since` : ''} <button type="button" class="cmp-lb" data-cx="tlredraw" title="Draw the lines again from the latest closed candles">Redraw now</button></span>`);
       }
-      if (I.vol && C.ex !== 'fx') { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span>Vol <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
+      if (I.vol && volOK(C.ex, C.sym)) { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span${C.ex === 'fx' ? ` title="${esc(fxVolTip(C.sym))}"` : ''}>Vol${C.ex === 'fx' ? ` <em class="lg-fx">CME ${FXFUT[C.sym]}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
       if (I.of) { const h = OFc.legend(b); if (h) bits.push(h); }
       if (I.rsi && RSIc) { const h = RSIc.legend(b); if (h) bits.push(h); }
       if (I.bt) bits.push(BTc.legend());

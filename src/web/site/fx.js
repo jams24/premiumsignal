@@ -9,17 +9,22 @@
    Monday, months from the 1st);
    days older than 730 days come from Yahoo's daily bars with each close set to the next day's open. FX closes at the
    weekend: no candles then, like TradingView. Known gaps vs TradingView: Yahoo's week starts Monday 00:00 UTC (TradingView
-   has ~2 thin hours from Sunday 22:00), and TradingView's FX days end 17:00 New York, ours at 00:00 UTC. */
+   has ~2 thin hours from Sunday 22:00), and TradingView's FX days end 17:00 New York, ours at 00:00 UTC.
+   Volume: spot FX has no shared volume (Yahoo's is 0), so the main USD pairs carry the volume of their CME currency future
+   (6E = EUR/USD …; Yahoo's continuous front month, in contracts), summed on the same candle grid. Volume only: no buy / sell
+   split, so no order flow. The yen, Canadian dollar, Swiss franc and peso futures are quoted the other way round (USD per
+   unit), which doesn't matter for volume. No future (crosses, DXY on ICE): volume 0. CME's daily break (22:00–23:00 UTC in
+   winter) and its holidays have no volume. */
 const https = require('https');
 
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5, WEEK = 7 * DAY, WEEK_OFF = 4 * DAY;
 const UA = 'Mozilla/5.0';
 
-// [desk symbol, Yahoo symbol, name]
+// [desk symbol, Yahoo symbol, name, CME future (volume)]
 const LIST = [
-  ['EURUSD', 'EURUSD=X', 'Euro / US dollar'], ['GBPUSD', 'GBPUSD=X', 'British pound / US dollar'], ['USDJPY', 'JPY=X', 'US dollar / Japanese yen'],
-  ['AUDUSD', 'AUDUSD=X', 'Australian dollar / US dollar'], ['NZDUSD', 'NZDUSD=X', 'New Zealand dollar / US dollar'], ['USDCAD', 'CAD=X', 'US dollar / Canadian dollar'],
-  ['USDCHF', 'CHF=X', 'US dollar / Swiss franc'],
+  ['EURUSD', 'EURUSD=X', 'Euro / US dollar', '6E'], ['GBPUSD', 'GBPUSD=X', 'British pound / US dollar', '6B'], ['USDJPY', 'JPY=X', 'US dollar / Japanese yen', '6J'],
+  ['AUDUSD', 'AUDUSD=X', 'Australian dollar / US dollar', '6A'], ['NZDUSD', 'NZDUSD=X', 'New Zealand dollar / US dollar', '6N'], ['USDCAD', 'CAD=X', 'US dollar / Canadian dollar', '6C'],
+  ['USDCHF', 'CHF=X', 'US dollar / Swiss franc', '6S'],
   ['EURJPY', 'EURJPY=X', 'Euro / Japanese yen'], ['GBPJPY', 'GBPJPY=X', 'British pound / Japanese yen'], ['AUDJPY', 'AUDJPY=X', 'Australian dollar / Japanese yen'],
   ['CADJPY', 'CADJPY=X', 'Canadian dollar / Japanese yen'], ['CHFJPY', 'CHFJPY=X', 'Swiss franc / Japanese yen'], ['NZDJPY', 'NZDJPY=X', 'New Zealand dollar / Japanese yen'],
   ['EURGBP', 'EURGBP=X', 'Euro / British pound'], ['EURCHF', 'EURCHF=X', 'Euro / Swiss franc'], ['EURAUD', 'EURAUD=X', 'Euro / Australian dollar'],
@@ -27,12 +32,13 @@ const LIST = [
   ['GBPAUD', 'GBPAUD=X', 'British pound / Australian dollar'], ['GBPCAD', 'GBPCAD=X', 'British pound / Canadian dollar'], ['GBPNZD', 'GBPNZD=X', 'British pound / New Zealand dollar'],
   ['AUDCAD', 'AUDCAD=X', 'Australian dollar / Canadian dollar'], ['AUDNZD', 'AUDNZD=X', 'Australian dollar / New Zealand dollar'], ['AUDCHF', 'AUDCHF=X', 'Australian dollar / Swiss franc'],
   ['NZDCAD', 'NZDCAD=X', 'New Zealand dollar / Canadian dollar'], ['NZDCHF', 'NZDCHF=X', 'New Zealand dollar / Swiss franc'], ['CADCHF', 'CADCHF=X', 'Canadian dollar / Swiss franc'],
-  ['USDMXN', 'MXN=X', 'US dollar / Mexican peso'], ['USDZAR', 'ZAR=X', 'US dollar / South African rand'], ['USDTRY', 'TRY=X', 'US dollar / Turkish lira'],
+  ['USDMXN', 'MXN=X', 'US dollar / Mexican peso', '6M'], ['USDZAR', 'ZAR=X', 'US dollar / South African rand'], ['USDTRY', 'TRY=X', 'US dollar / Turkish lira'],
   ['USDCNH', 'CNH=X', 'US dollar / Chinese yuan (offshore)'], ['USDSGD', 'SGD=X', 'US dollar / Singapore dollar'], ['USDHKD', 'HKD=X', 'US dollar / Hong Kong dollar'],
   ['USDSEK', 'SEK=X', 'US dollar / Swedish krona'], ['USDNOK', 'NOK=X', 'US dollar / Norwegian krone'], ['USDPLN', 'PLN=X', 'US dollar / Polish zloty'],
   ['DXY', 'DX-Y.NYB', 'US dollar index'],
 ];
-const PAIRS = new Map(LIST.map(([s, y, name]) => [s, { s, y, name, d: /JPY$/.test(s) || s === 'DXY' ? 3 : 5 }]));
+const PAIRS = new Map(LIST.map(([s, y, name, fut]) => [s, { s, y, name, d: /JPY$/.test(s) || s === 'DXY' ? 3 : 5, fut: fut || null,
+  F: fut ? { s: fut, y: fut + '=F', d: 8, vol: true } : null }]));   // F: the future, read through the same calls (volume only)
 
 // desk timeframe → Yahoo interval, how far back Yahoo keeps it, and how candles are bucketed
 const IV = {
@@ -86,15 +92,18 @@ function getJSON(url) {
   }));
 }
 
-// raw candles [t, o, h, l, c] from Yahoo for [from, to] (ms), cleaned and put on whole buckets
+// raw candles [t, o, h, l, c, v] from Yahoo for [from, to] (ms), cleaned and put on whole buckets (v: the futures' volume, else 0)
 async function chart(P, yiv, from, to, ttl) {
-  const p1 = Math.floor(from / 1000), p2 = Math.ceil(to / 1000);
+  // futures volume: Yahoo gives the first intraday candle of a window volume 0 and a candle starting at its end a partial
+  // one, so the window is asked wider each side and the first intraday candle Yahoo sends is left out (daily bars are fine)
+  const pad = P.vol ? (yiv === '1d' ? 4 * DAY : 2 * IVMS[yiv]) : 0, skip = P.vol && yiv !== '1d' ? 1 : 0;
+  const p1 = Math.floor((from - pad) / 1000), p2 = Math.ceil((to + pad) / 1000);
   return remember(`c|${P.y}|${yiv}|${p1}|${p2}`, ttl, async () => {
     const j = await getJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(P.y)}?interval=${yiv}&period1=${p1}&period2=${p2}&includePrePost=false`);
     const r = j.chart && j.chart.result && j.chart.result[0];
     if (!r || !r.timestamp) return [];
     const q = r.indicators.quote[0], f = 10 ** P.d, rd = v => Math.round(v * f) / f, out = [];
-    for (let i = 0; i < r.timestamp.length; i++) {
+    for (let i = skip; i < r.timestamp.length; i++) {
       const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
       if (o == null || h == null || l == null || c == null || !(c > 0)) continue;
       let t = r.timestamp[i] * 1000;
@@ -103,9 +112,9 @@ async function chart(P, yiv, from, to, ttl) {
         const wd = new Date(t).getUTCDay(); if (wd === 6) t -= DAY; else if (wd === 0) t += DAY;
       } else t = Math.floor(t / IVMS[yiv]) * IVMS[yiv];
       if (t < from - (IVMS[yiv] || DAY) || t > to) continue;
-      out.push([t, rd(o), rd(Math.max(o, h, c)), rd(Math.min(o, l, c)), rd(c)]);
+      out.push([t, rd(o), rd(Math.max(o, h, c)), rd(Math.min(o, l, c)), rd(c), P.vol ? +(q.volume && q.volume[i]) || 0 : 0]);
     }
-    return merge(out, t => t);
+    return dedupe(out);
   });
 }
 const IVMS = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '60m': HOUR };
@@ -122,13 +131,23 @@ async function rawRange(P, yiv, from, to, live, ttl, keep) {
   if (from >= cut) return chart(P, yiv, Math.floor(from / Math.max(ms, MIN)) * Math.max(ms, MIN), end, ttl);
   const hFrom = Math.max(Math.floor(from / DAY) * DAY, Math.ceil((now - keep) / HOUR) * HOUR);
   const [a, b] = await Promise.all([chart(P, yiv, hFrom, cut, 6 * HOUR), chart(P, yiv, cut, end, ttl)]);
-  return merge(a.concat(b), t => t);
+  return dedupe(a.concat(b));
 }
+// candles into buckets (volume added up)
 function merge(rows, key) {
   const out = [];
   for (const r of rows.sort((a, b) => a[0] - b[0])) {
     const t = key(r[0]), l = out[out.length - 1];
-    if (l && l[0] === t) { l[2] = Math.max(l[2], r[2]); l[3] = Math.min(l[3], r[3]); l[4] = r[4]; } else out.push([t, r[1], r[2], r[3], r[4]]);
+    if (l && l[0] === t) { l[2] = Math.max(l[2], r[2]); l[3] = Math.min(l[3], r[3]); l[4] = r[4]; l[5] += r[5] || 0; } else out.push([t, r[1], r[2], r[3], r[4], r[5] || 0]);
+  }
+  return out;
+}
+// the same candle twice (two windows meeting, Yahoo's forming candle): one candle, the larger volume (not added twice)
+function dedupe(rows) {
+  const out = [];
+  for (const r of rows.sort((a, b) => a[0] - b[0])) {
+    const l = out[out.length - 1];
+    if (l && l[0] === r[0]) { l[2] = Math.max(l[2], r[2]); l[3] = Math.min(l[3], r[3]); l[4] = r[4]; l[5] = Math.max(l[5], r[5] || 0); } else out.push([r[0], r[1], r[2], r[3], r[4], r[5] || 0]);
   }
   return out;
 }
@@ -151,26 +170,34 @@ async function klines(sym, tf, o = {}) {
   // round the window so viewers share cache entries: live ones to the TTL, older ones to the candle
   const q = live ? Math.max(I.ms, MIN) : I.ms;
   const qFrom = Math.floor(from / q) * q, qTo = live ? Math.ceil(now / ttl) * ttl : Math.ceil(to / q) * q;
-  let rows;
-  if (tf === '1D' || tf === '1W' || tf === '1M') {
-    const hKeep = IV['1H'].keep, hFrom = Math.max(from, now - hKeep + DAY);
-    rows = hFrom < to ? merge(await rawRange(P, '60m', hFrom, to, live, ttl, hKeep), dayKey) : [];
-    if (from < hFrom) {   // older than Yahoo's 1h history: its daily bars, each close = the next day's open
-      const old = await chart(P, '1d', Math.floor(from / DAY) * DAY, Math.ceil(Math.min(to, hFrom) / DAY) * DAY, 6 * HOUR);
-      const first = rows.length ? rows[0][0] : Infinity;
-      const fixed = old.map((r, i) => { const n = old[i + 1]; const c = n ? n[1] : r[4]; return [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c]; });
-      rows = fixed.filter(r => r[0] < first).concat(rows);
+  const build = async P => {
+    let rows;
+    if (tf === '1D' || tf === '1W' || tf === '1M') {
+      const hKeep = IV['1H'].keep, hFrom = Math.max(from, now - hKeep + DAY);
+      rows = hFrom < to ? merge(await rawRange(P, '60m', hFrom, to, live, ttl, hKeep), dayKey) : [];
+      if (from < hFrom) {   // older than Yahoo's 1h history: its daily bars, each close = the next day's open
+        const old = await chart(P, '1d', Math.floor(from / DAY) * DAY, Math.ceil(Math.min(to, hFrom) / DAY) * DAY, 6 * HOUR);
+        const first = rows.length ? rows[0][0] : Infinity;
+        const fixed = old.map((r, i) => { const n = old[i + 1]; const c = n ? n[1] : r[4]; return [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c, r[5]]; });
+        rows = fixed.filter(r => r[0] < first).concat(rows);
+      }
+      if (tf === '1W') rows = merge(rows, weekKey);
+      if (tf === '1M') rows = merge(rows, monthKey);
+    } else {
+      rows = await rawRange(P, I.y, qFrom, live ? now : qTo, live, ttl, I.keep);
+      if (tf === '4H') rows = merge(rows, t => Math.floor(t / (4 * HOUR)) * 4 * HOUR);
+      if (tf === '30m') rows = merge(rows, t => Math.floor(t / (30 * MIN)) * 30 * MIN);
     }
-    if (tf === '1W') rows = merge(rows, weekKey);
-    if (tf === '1M') rows = merge(rows, monthKey);
-  } else {
-    rows = await rawRange(P, I.y, qFrom, live ? now : qTo, live, ttl, I.keep);
-    if (tf === '4H') rows = merge(rows, t => Math.floor(t / (4 * HOUR)) * 4 * HOUR);
-    if (tf === '30m') rows = merge(rows, t => Math.floor(t / (30 * MIN)) * 30 * MIN);
-  }
+    return rows;
+  };
+  // the pair's candles; the main USD pairs take their CME future's volume, candle by candle (a failed futures call:
+  // volume 0, the chart still loads — the desk fills the last half hour again on its live checks)
+  const [spot, fut] = await Promise.all([build(P), P.F ? build(P.F).catch(() => null) : null]);
+  let rows = spot.map(r => r.slice());   // the cache's rows stay as they are
+  if (fut) { const v = new Map(fut.map(r => [r[0], r[5]])); for (const r of rows) r[5] = v.get(r[0]) || 0; }
   rows = rows.filter(r => r[0] >= (fwd ? o.start : -Infinity) && r[0] <= to);
   rows = fwd ? rows.slice(0, limit) : rows.slice(-limit);
-  return rows.map(r => [r[0], r[1], r[2], r[3], r[4], 0]);   // FX has no shared volume
+  return rows.map(r => [r[0], r[1], r[2], r[3], r[4], r[5] || 0]);   // volume: the CME future's (contracts), 0 without one
 }
 
 // last price + change on the day for every pair (Yahoo's spark call, 20 symbols a request)
@@ -191,7 +218,7 @@ async function tickers() {
   });
 }
 
-const pairs = () => [...PAIRS.values()].map(P => ({ s: P.s, k: (1 / 10 ** P.d).toFixed(P.d), name: P.name }));
+const pairs = () => [...PAIRS.values()].map(P => ({ s: P.s, k: (1 / 10 ** P.d).toFixed(P.d), name: P.name, fut: P.fut }));
 
 // GET /api/site/fx/pairs · /api/site/fx/tickers · /api/site/fx/klines?s=USDJPY&tf=15m&limit=1000[&start=ms][&end=ms]
 async function route(res, url, json) {
