@@ -317,10 +317,12 @@
   // Each weekday at 08:00 New York (a replay stops there; live, the call opens at 07:00) you call the day. The plan's read for
   // that day stays hidden until your call is in (or the call closes at 08:05). Every call is played out the same way either
   // side: in at the 08:00 open, stop 1%, TP1–TP4 at 1 / 2 / 3 / 4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to
-  // the plan's own trade and a coin flip on the same days. The first call for a coin and day stands. Kept in this browser and,
-  // signed in, on the account (/api/site/nyocalls); Export gives every call with the morning's numbers.
-  const CK = 'rd-nyo-calls-v1', CWIN0 = 60 * MIN, CWIN1 = 5 * MIN;
-  const CL = { all: store.get(CK, null) || {}, res: new Map(), srv: null };   // all: { SYM: { d0: { side, at, mode, ex } } }
+  // the plan's own trade and a coin flip on the same days. The first call for a coin and day stands, except a misclick: for
+  // 30 s after a call (real time) it can be changed once, and the call keeps its first pick (was) so the list, the chart marks
+  // and Export show it was changed. Kept in this browser and, signed in, on the account (/api/site/nyocalls; the server
+  // allows the change only within 30 s of the first save); Export gives every call with the morning's numbers.
+  const CK = 'rd-nyo-calls-v1', CWIN0 = 60 * MIN, CWIN1 = 5 * MIN, UNDO = 30e3;
+  const CL = { all: store.get(CK, null) || {}, res: new Map(), srv: null, last: null, undoT: 0 };   // all: { SYM: { d0: { side, at, mode, ex, ct, was, chg, fix } } }
   const saveCalls = () => store.set(CK, CL.all);
   function callOf(d0) { const m = CL.all[U.sym]; return m ? m[d0] || null : null; }
   function openCall() {   // the day whose call is open on the clock: { d0, T, at08 }, or null
@@ -331,6 +333,33 @@
   }
   function hideDay(d0) { const oc = openCall(); return !!oc && oc.d0 === d0; }
   const callWord = s => (s > 0 ? '▲ Buy' : s < 0 ? '▼ Sell' : 'Skip');
+  const wasWord = s => (s > 0 ? 'buy' : s < 0 ? 'sell' : 'skip');
+  // a misclick: the call just made on this chart, still inside its 30 s (real time) and not changed yet → { d0, c }, or null
+  function undoCall() {
+    const L = CL.last; if (!L || L.sym !== U.sym) return null;
+    const c = callOf(L.d0); if (!c || c.was != null || !c.ct || Date.now() - c.ct >= UNDO) return null;
+    return { d0: L.d0, c };
+  }
+  function undoHint() {
+    const uc = undoCall(); if (!uc) return;
+    RD.hint(`🎯 You called <b>${callWord(uc.c.side)}</b> for ${dname(uc.d0)} · misclick? You have 30 s to change it (it’s marked as changed)`,
+      [...[1, -1, 0].filter(s => s !== uc.c.side).map(s => [`Change to ${callWord(s)}`, () => changeCall(s)]), ['Keep', () => { CL.last = null; undoClose(); }]]);
+  }
+  function undoClose() {
+    clearTimeout(CL.undoT); CL.undoT = 0;
+    const hel = document.querySelector('[data-hint]'); if (hel && !hel.hidden && /misclick\?/.test(hel.textContent)) RD.hint();
+    RD.legend();
+  }
+  function changeCall(side) {
+    const uc = undoCall();
+    if (!uc) { RD.toast('A call can only be changed in the 30 s after you make it.'); undoClose(); return; }
+    if (side === uc.c.side) return;
+    const c = uc.c; c.was = c.side; c.side = side; c.chg = Date.now(); saveCalls(); CL.last = null;
+    pushCalls([Object.assign({ sym: U.sym, d0: uc.d0 }, c)]);
+    CL.res.delete(uc.d0); undoClose();
+    RD.toast(`🎯 ${dname(uc.d0)}: changed to ${callWord(side)} (was ${callWord(c.was)}) · it shows as changed in your calls`, side > 0 ? 'up' : side < 0 ? 'down' : undefined);
+    if (D.k1.has(uc.d0)) compute(); else load();
+  }
   function planWord(r) {
     if (!r || r.forming) return 'reads at 08:00';
     if (r.set === 'S1') return r.flip ? '▲ BUY at the open (accumulation day)' : `▼ SELL at the open${r.ranged ? ' (accumulation day)' : ''}`;
@@ -340,12 +369,14 @@
   function makeCall(side) {
     const oc = openCall();
     if (!oc) { RD.toast(P.calls ? 'Calls are open from 07:00 to 08:05 New York on weekdays (a replay stops at 08:00 for them).' : 'Turn on 🎯 My calls in Indicators → NY open plan.'); return; }
-    const c = { side, at: u.nowT(), mode: R.on ? 'replay' : 'live', ex: U.ex };
+    const c = { side, at: u.nowT(), mode: R.on ? 'replay' : 'live', ex: U.ex, ct: Date.now() };
     (CL.all[U.sym] = CL.all[U.sym] || {})[oc.d0] = c; saveCalls();
     pushCalls([Object.assign({ sym: U.sym, d0: oc.d0 }, c)]);
     const hel = document.querySelector('[data-hint]'); if (hel && !hel.hidden && /your call\?/.test(hel.textContent)) RD.hint();
     const td = D.today && D.today.d0 === oc.d0 ? D.today : null;
     RD.toast(`🎯 ${dname(oc.d0)}: you ${callWord(side)} · the plan: ${planWord(td)}`, side > 0 ? 'up' : side < 0 ? 'down' : undefined);
+    CL.last = { sym: U.sym, d0: oc.d0 }; undoHint();
+    clearTimeout(CL.undoT); CL.undoT = setTimeout(() => { CL.last = null; undoClose(); }, UNDO + 50);
     if (D.k1.has(oc.d0)) compute(); else load();
   }
   // the prompt in the desk's hint bar at 08:00 (a replay pauses there); another tool using the bar goes first
@@ -386,10 +417,10 @@
     const col = RD.COL.pri || RD.COL.primary || '#3b82f6', m = CL.all[U.sym] || {}, clock = u.nowT(), from = dayOf(clock) - P.days * DAY, out = [];
     const sc = new Map(callRows().map(q => [q.d0, q]));
     for (const k in m) {
-      const d0 = +k, c = m[k], t = times(d0).ny; if (d0 < from || t > clock) continue;
-      if (!c.side) { out.push({ t, position: 'aboveBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.8), shape: 'square', text: 'YOU skip' }); continue; }
+      const d0 = +k, c = m[k], t = times(d0).ny, chg = c.was != null ? ' (changed)' : ''; if (d0 < from || t > clock) continue;
+      if (!c.side) { out.push({ t, position: 'aboveBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.8), shape: 'square', text: 'YOU skip' + chg }); continue; }
       const q = sc.get(d0), x = q && q.x.you, st = !x || !x.done ? '…' : `${x.Ra > 0 ? '✓' : '✗'} ${sg(x.Ra, 1)}R`;
-      out.push({ t, position: c.side > 0 ? 'belowBar' : 'aboveBar', color: col, shape: 'circle', size: 1.3, text: `YOU ${c.side > 0 ? 'BUY' : 'SELL'} ${st}` });
+      out.push({ t, position: c.side > 0 ? 'belowBar' : 'aboveBar', color: col, shape: 'circle', size: 1.3, text: `YOU ${c.side > 0 ? 'BUY' : 'SELL'}${chg} ${st}` });
     }
     return out;
   }
@@ -398,27 +429,30 @@
     const oc = openCall(), btn = (s, t) => `<button type="button" class="lg-btn" data-nyo-call="${s}">${t}</button>`;
     let s = '';
     if (oc) s += `<span class="dk-wstory">🎯 <b>Your call</b> for ${dname(oc.d0)}${oc.at08 ? ' · it’s 08:00 New York' : ` · 08:00 NY in ${span(oc.T.ny - u.nowT())}`}: ${btn(1, '▲ Buy')} ${btn(-1, '▼ Sell')} ${btn(0, 'Skip')}${short ? '' : ' · the plan’s read for today shows after you call'}</span>`;
+    const uc = undoCall();
+    if (uc) s += `<span class="dk-wstory">🎯 You called <b>${callWord(uc.c.side)}</b>${short ? '' : ` for ${dname(uc.d0)}`} · misclick? ${[1, -1, 0].filter(v => v !== uc.c.side).map(v => `<button type="button" class="lg-btn" data-nyo-chg="${v}">${callWord(v)}</button>`).join(' ')}${short ? '' : ' (30 s to change it, marked as changed)'}</span>`;
     const S = callRows().filter(q => q.done), sum = f => S.reduce((a, q) => a + f(q), 0);
     if (S.length) {
-      const k = S.filter(q => !q.side).length, w = S.filter(q => q.side && q.you > 0).length, l = S.filter(q => q.side && q.you < 0).length, Y = sum(q => q.you);
-      s += `<span class="dk-wstory">🎯 Your calls ${S.length}${short ? '' : ` in ${P.days}d`}: ${S.length - k} traded (<b class="up">${w} ✓</b> ${l} ✗)${k ? ` · ${k} skipped` : ''} · <b class="${Y >= 0 ? 'up' : 'down'}">you ${sg(Y, 1)}R</b> · plan ${sg(sum(q => q.plan), 1)}R · coin flip ${sg(sum(q => q.coin), 1)}R${short ? '' : ' on the same days'}</span>`;
+      const k = S.filter(q => !q.side).length, w = S.filter(q => q.side && q.you > 0).length, l = S.filter(q => q.side && q.you < 0).length, Y = sum(q => q.you), ch = S.filter(q => q.c.was != null).length;
+      s += `<span class="dk-wstory">🎯 Your calls ${S.length}${short ? '' : ` in ${P.days}d`}: ${S.length - k} traded (<b class="up">${w} ✓</b> ${l} ✗)${k ? ` · ${k} skipped` : ''}${ch ? ` · ${ch} changed` : ''} · <b class="${Y >= 0 ? 'up' : 'down'}">you ${sg(Y, 1)}R</b> · plan ${sg(sum(q => q.plan), 1)}R · coin flip ${sg(sum(q => q.coin), 1)}R${short ? '' : ' on the same days'}</span>`;
     } else if (!oc) s += `<span class="dk-wstory">🎯 Your calls: none yet${R.on ? ' · the replay stops at 08:00 NY on weekdays for your call' : ' · open 07:00–08:05 NY on weekdays'}</span>`;
     return s;
   }
   function paintCalls() {   // the calls list in the Indicators menu (newest first), with Export
     const el = document.querySelector('[data-nyo-calllist]'); if (!el) return;
     if (!P.calls) { el.innerHTML = ''; el.dataset.sig = ''; return; }
-    const L = callRows().sort((a, b) => b.d0 - a.d0), sig = L.map(q => `${q.d0}:${q.side}:${q.done ? q.you.toFixed(2) + q.plan.toFixed(2) : ''}`).join() + '|' + U.sym + P.days;
+    const L = callRows().sort((a, b) => b.d0 - a.d0), sig = L.map(q => `${q.d0}:${q.side}:${q.c.was == null ? '' : q.c.was}:${q.done ? q.you.toFixed(2) + q.plan.toFixed(2) : ''}`).join() + '|' + U.sym + P.days;
     if (el.dataset.sig === sig) return; el.dataset.sig = sig;
     const D2 = L.filter(q => q.done), sum = f => D2.reduce((a, q) => a + f(q), 0);
     el.innerHTML = `<div class="nyo-th"><span>🎯 Your calls on ${esc(u.coin(U.sym))}: ${L.length} in ${P.days} days${D2.length ? ` · you ${sg(sum(q => q.you), 1)}R · plan ${sg(sum(q => q.plan), 1)}R` : ''}</span><button type="button" class="nyo-exp" data-nyo-export${D2.length ? '' : ' disabled'} title="Every finished call with the morning's numbers, as a file">Export</button></div>` +
-      L.map(q => `<button type="button" class="nyo-row" data-nyo-cpick="${q.d0}"><span>${dname(q.d0)}</span><span class="${q.side > 0 ? 'up' : q.side < 0 ? 'down' : ''}">you ${q.side > 0 ? '▲ BUY' : q.side < 0 ? '▼ SELL' : 'skip'}</span><span class="${q.done && q.you > 0 ? 'up' : q.done && q.you < 0 ? 'down' : ''}">${!q.done ? 'running' : q.side ? sg(q.you, 1) + 'R' : '—'} · plan ${!q.r.trade ? 'no trade' : q.plan == null ? '…' : sg(q.plan, 1) + 'R'}</span></button>`).join('');
+      L.map(q => `<button type="button" class="nyo-row" data-nyo-cpick="${q.d0}"><span>${dname(q.d0)}</span><span class="${q.side > 0 ? 'up' : q.side < 0 ? 'down' : ''}"${q.c.was != null ? ` title="Changed from ${wasWord(q.c.was)}${q.c.fix ? ': ' + esc(q.c.fix) : ''}"` : ''}>you ${q.side > 0 ? '▲ BUY' : q.side < 0 ? '▼ SELL' : 'skip'}${q.c.was != null ? ` (was ${wasWord(q.c.was)})` : ''}</span><span class="${q.done && q.you > 0 ? 'up' : q.done && q.you < 0 ? 'down' : ''}">${!q.done ? 'running' : q.side ? sg(q.you, 1) + 'R' : '—'} · plan ${!q.r.trade ? 'no trade' : q.plan == null ? '…' : sg(q.plan, 1) + 'R'}</span></button>`).join('');
   }
   function exportCalls() {
     const rows = callRows().filter(q => q.done).sort((a, b) => a.d0 - b.d0).map(q => {
       const r = q.r, n = v => (v == null || !isFinite(v) ? null : +(+v).toFixed(4));
       return { day: new Date(q.d0).toISOString().slice(0, 10), coin: U.sym, exchange: U.ex, mode: q.c.mode, called_at_ny: q.c.at ? nyHM(q.c.at) : null,
-        call: q.side > 0 ? 'buy' : q.side < 0 ? 'sell' : 'skip', you_R: n(q.you), accumulation_day: !!r.ranged, accumulation_buy_R: r.acc && r.acc.res && r.acc.res.done ? n(r.acc.res.Ra) : null, plan_read: r.set === 'S1' ? (r.flip ? 'buy_accumulation' : 'sell') : r.set === 'L2' ? (r.trade ? 'buy' : 'buy_no_trade') : 'none', plan_R: n(q.plan),
+        call: q.side > 0 ? 'buy' : q.side < 0 ? 'sell' : 'skip', changed_from: q.c.was != null ? wasWord(q.c.was) : null,
+        changed_after_s: q.c.was != null && q.c.chg && (q.c.ct || (q.c.mode === 'live' && q.c.at)) ? Math.round((q.c.chg - (q.c.ct || q.c.at)) / 1000) : null, change_note: q.c.fix || null, you_R: n(q.you), accumulation_day: !!r.ranged, accumulation_buy_R: r.acc && r.acc.res && r.acc.res.done ? n(r.acc.res.Ra) : null, plan_read: r.set === 'S1' ? (r.flip ? 'buy_accumulation' : 'sell') : r.set === 'L2' ? (r.trade ? 'buy' : 'buy_no_trade') : 'none', plan_R: n(q.plan),
         buy_at_open_R: n(q.x.buy.Ra), sell_at_open_R: n(q.x.sell.Ra), open_0800: n(q.x.open), yesterday: r.up ? 'green' : 'red', pdh: n(r.pdh), pdl: n(r.pdl),
         morning_high: n(r.pre && r.pre.h), morning_low: n(r.pre && r.pre.l), close_0759: n(r.pre && r.pre.c), morning_poc_1m: n(r.poc), morning_volume_vs_normal: n(r.ratio) };
     });
@@ -437,7 +471,11 @@
     for (const x of d.calls || []) {
       if (!x || typeof x.sym !== 'string' || !Number.isFinite(+x.d0) || ![1, 0, -1].includes(+x.side)) continue;
       have.add(x.sym + '|' + x.d0); const m = CL.all[x.sym] = CL.all[x.sym] || {}, o = m[x.d0];
-      if (!o || o.side !== +x.side) { m[x.d0] = { side: +x.side, at: +x.at || 0, mode: x.mode, ex: x.ex }; add++; }   // the account's first call stands
+      const was = x.was == null || ![1, 0, -1].includes(+x.was) ? null : +x.was;   // the account's call stands (its first pick, or a misclick fix)
+      if (!o || o.side !== +x.side || (o.was == null ? null : o.was) !== was || (o.fix || '') !== (x.fix || '')) {
+        m[x.d0] = Object.assign({ side: +x.side, at: +x.at || 0, mode: x.mode, ex: x.ex }, o && o.ct ? { ct: o.ct } : {}, was != null ? { was, chg: +x.chg || 0 } : {}, x.fix ? { fix: String(x.fix).slice(0, 160) } : {});
+        add++;
+      }
     }
     const up = []; for (const s in CL.all) for (const k in CL.all[s]) if (!have.has(s + '|' + k)) up.push(Object.assign({ sym: s, d0: +k }, CL.all[s][k]));
     if (add) { saveCalls(); CL.res.clear(); if (D.key) load(); }
@@ -653,7 +691,7 @@
         <label class="dk-sub" title="Thin = the morning traded under 80% of its usual volume (the average of the 20 weekday mornings before it). In our BTC test SELL trades made about nothing on thin mornings and +0.15R a trade on the rest."><input type="checkbox" data-nyo="thin"${P.thin ? ' checked' : ''}> Thin-morning trades too</label>
         <label class="dk-sub" title="Yesterday’s high / low, the morning POC and the 08:00 New York line for the day on the clock, and the read in the top line"><input type="checkbox" data-nyo="today"${P.today ? ' checked' : ''}> Today’s levels and read</label>
         <label class="dk-sub"><input type="checkbox" data-nyo="pause"${P.pause ? ' checked' : ''}> Pause the replay at 08:00 NY on a setup day</label>
-        <label class="dk-sub" title="Test your own read without hindsight. On every weekday at 08:00 New York the replay stops and asks: Buy, Sell or Skip? (live: the call opens at 07:00, closes 08:05). The plan’s read for that day shows only after you call. Each call is played out like the plan: in at the 08:00 open, stop 1%, TP1–TP4 at 1–4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to the plan’s trade and a coin flip on the same days. The first call for a day stands. Saved to your account; Export gives every call with the morning’s numbers."><input type="checkbox" data-nyo-callson${P.calls ? ' checked' : ''}> 🎯 My calls: I call Buy / Sell / Skip at 08:00 NY, then see the plan</label>
+        <label class="dk-sub" title="Test your own read without hindsight. On every weekday at 08:00 New York the replay stops and asks: Buy, Sell or Skip? (live: the call opens at 07:00, closes 08:05). The plan’s read for that day shows only after you call. Each call is played out like the plan: in at the 08:00 open, stop 1%, TP1–TP4 at 1–4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to the plan’s trade and a coin flip on the same days. The first call for a day stands (a misclick can be changed within 30 s; it shows as changed). Saved to your account; Export gives every call with the morning’s numbers."><input type="checkbox" data-nyo-callson${P.calls ? ' checked' : ''}> 🎯 My calls: I call Buy / Sell / Skip at 08:00 NY, then see the plan</label>
         <div class="dk-smcall" role="group" aria-label="How far back"><span>Back</span>${SPANS.map(d => `<button type="button" data-nyo-days="${d}" class="${P.days === d ? 'on' : ''}" aria-pressed="${P.days === d}">${d === 365 ? '1y' : d + 'd'}</button>`).join('')}</div>
         <label class="dk-sub nyo-risk">Risk a trade $ <input type="number" min="1" step="1" inputmode="numeric" value="${P.risk}" data-nyo-risk aria-label="Risk per trade in dollars"></label>
         <div class="nyo-trades" data-nyo-trades></div>
@@ -700,10 +738,12 @@
   const goBtn = v => { if (v === 'x') { F.d0 = null; if (RD.showRecent) RD.showRecent(); redraw(); paintList(); } else if (v !== 'list') stepTrade(+v); };
   document.addEventListener('pointerdown', e => {
     const c = e.target.closest('.dk-legend [data-nyo-call]'); if (c) { e.preventDefault(); makeCall(+c.dataset.nyoCall); return; }
+    const g = e.target.closest('.dk-legend [data-nyo-chg]'); if (g) { e.preventDefault(); changeCall(+g.dataset.nyoChg); return; }
     const b = e.target.closest('[data-nyo-go]'); if (!b) return; e.preventDefault(); if (b.dataset.nyoGo === 'list') F.listAt = Date.now(); else goBtn(b.dataset.nyoGo);
   });
   document.addEventListener('click', e => {
     const c = e.target.closest('.dk-legend [data-nyo-call]'); if (c) { if (e.detail === 0) makeCall(+c.dataset.nyoCall); return; }   // keyboard
+    const g = e.target.closest('.dk-legend [data-nyo-chg]'); if (g) { if (e.detail === 0) changeCall(+g.dataset.nyoChg); return; }
     const b = e.target.closest('[data-nyo-go]');
     if (b && e.detail === 0) { if (b.dataset.nyoGo === 'list') openList(); else goBtn(b.dataset.nyoGo); return; }   // keyboard
     if (F.listAt && Date.now() - F.listAt < 2000) { F.listAt = 0; openList(); }
@@ -722,5 +762,5 @@
     if (!want() || R.on || document.hidden || D.busy || Date.now() - D.at < 25000) return;
     const r = D.today; if (r && (r.forming || (r.trade && !r.trade.res.done) || r.skip === 'waiting' || r.wait)) load();
   }, 5000);
-  window.__rdNyo = { P, D, F, CL, openCall, makeCall, callRows, promptTick, callsLoad, CORE, focusTrade, stepTrade, allTrades, focused, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
+  window.__rdNyo = { P, D, F, CL, openCall, makeCall, undoCall, changeCall, callRows, promptTick, callsLoad, CORE, focusTrade, stepTrade, allTrades, focused, compute, load, trades, layout, hovered, story, todayTxt, state, TESTED };
 })();
