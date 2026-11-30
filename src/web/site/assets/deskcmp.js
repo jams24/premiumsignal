@@ -49,7 +49,7 @@
     ['ema20', 'EMA 20'], ['ema50', 'EMA 50'], ['ema200', 'EMA 200'],
     ['hilo', 'High / low of the candles in view'],
     ['pdhl', 'Previous day high / low (PDH / PDL)', 'Yesterday\'s high and low (UTC days) of this chart\'s coin. In a replay: the day before the replay clock. Not shown on 1W / 1M.'],
-    ['pdhlAll', 'Earlier days too (each day\'s own PDH / PDL)', 'Every earlier day on the chart gets its own PDH / PDL (the day before\'s high / low) across that day, fainter than today\'s.', 'sub'],
+    ['pdhlAll', 'All days (untick: today only)', 'Ticked: every earlier day on the chart gets its own PDH / PDL (the day before\'s high / low) across that day, fainter than today\'s.', 'sub'],
     ['sess', 'Sessions (Asia, London, New York)', 'Session open / close lines with the main chart\'s session settings (Indicators → Sessions: which sessions, their times, shading). Shown on 1m–4H.'],
     ['ob', 'Order blocks (OB)', 'The last candle against the move that broke structure: blue bull, pink bear. 15 candles long like the FVG boxes, shorter when tapped (dashed) or broken. Overlapping ones drawn as one. Closed candles only.'],
     ['kpoi', 'POI: graded order blocks', 'The untouched order blocks nearest the price (two each side), each graded out of 5 with this chart\'s next slower timeframe (trend, premium / discount, FVG, took liquidity, inducement). Hover the grade in the legend for the ticks.'],

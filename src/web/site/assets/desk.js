@@ -3136,6 +3136,8 @@
     $$('[data-act="btsz"]').forEach(b => { const on = b.dataset.v === String(U.btMin || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-act="vpm"]').forEach(b => { const on = b.dataset.v === (U.vpMode === 'day' ? 'day' : 'vis'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-btopts]').forEach(e => { e.hidden = !U.bt; }); $$('[data-vpopts]').forEach(e => { e.hidden = !U.vp; });
+    $$('[data-act="pdd"]').forEach(b => { const on = b.dataset.v === (U.pdhlAll ? 'all' : 'today'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $$('[data-pdopts]').forEach(e => { e.hidden = !U.pdhl; });
     $$('[data-act="candles"]').forEach(b => { const on = b.dataset.v === (U.candles === 'mono' ? 'mono' : 'color'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     document.title = (X.titlePre || '') + `${coin(U.sym)} ${S.lastPx ? fp(S.lastPx) : ''} · ${R.on ? 'Replay' : 'Desk'} · ReplayDesk`;
     $$('.wl-row').forEach(r => r.classList.toggle('on', r.dataset.s === U.sym));
@@ -3350,6 +3352,7 @@
       else if (act === 'ind') { const p = $('[data-indpop]'); p.hidden = !p.hidden; a.setAttribute('aria-expanded', String(!p.hidden)); }
       else if (act === 'more') { const p = $('[data-morepop]'); p.hidden = !p.hidden; a.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) moreUI(); }
       else if (act === 'btsz') { U.btMin = a.dataset.v || 'auto'; saveUI(); headUI(); prim.req(); legend(); }
+      else if (act === 'pdd') { U.pdhlAll = a.dataset.v === 'all'; saveUI(); headUI(); pdCheck(); prim.req(); legend(); }
       else if (act === 'vpm') { U.vpMode = a.dataset.v === 'day' ? 'day' : 'vis'; saveUI(); headUI(); prim.req(); legend(); }
       else if (act === 'candles') { U.candles = a.dataset.v === 'mono' ? 'mono' : 'color'; saveUI(); headUI(); applyTheme(); }
       else if (act === 'ofbin') { symList('binance').then(l => { if (l.some(s => s.s === U.sym)) setSymbol(U.sym, 'binance'); else toast(mktName(U.sym) + ' is not listed on Binance futures, so there is no order flow for it here.'); }, () => setSymbol(U.sym, 'binance')); }
@@ -3412,7 +3415,7 @@
     else if (i.dataset.ind === 'of' || i.dataset.ind === 'cvd' || i.dataset.ind === 'ofAbs') { ofSet(); setMarkers(); } else if (i.dataset.ind === 'rsi') { RSI.set(); legend(); }
     else if (i.dataset.ind === 'bt') btSet();
     else if (i.dataset.ind === 'vp') prim.req();
-    else if (i.dataset.ind === 'pdhl' || i.dataset.ind === 'pdhlAll') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
+    else if (i.dataset.ind === 'pdhl') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
     legend();
   }));
   $('[data-speed]').addEventListener('change', e => { R.speed = +e.target.value; saveR(); });
