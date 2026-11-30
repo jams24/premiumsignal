@@ -404,7 +404,7 @@
         const nb = C.TL.filter(l => l.liveBrk != null).length, ht = C.TL.filter(l => l.htf).length;
         bits.push(`<span>Trend lines drawn <b>${esc(tshort(C.TL.at))}</b>${ht ? ` · +${ht} higher tf` : ''}${nb ? ` · ${nb} broken since` : ''} <button type="button" class="cmp-lb" data-cx="tlredraw" title="Draw the lines again from the latest closed candles">Redraw now</button></span>`);
       }
-      if (I.vol && volOK(C.ex, C.sym)) { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span${C.ex === 'fx' ? ` title="${esc(fxVolTip(C.sym))}"` : ''}>Vol${C.ex === 'fx' ? ` <em class="lg-fx">CME ${FXFUT[C.sym]}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
+      if (I.vol && volOK(C.ex, C.sym)) { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span${C.ex === 'fx' ? ` title="${esc(fxVolTip(C.sym))}"` : ''}>Vol${C.ex === 'fx' ? ` <em class="lg-fx">CME ${FXFUT[C.sym] || (RD.util.FXIDX || {})[C.sym]}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
       if (I.of) { const h = OFc.legend(b); if (h) bits.push(h); }
       if (I.rsi && RSIc) { const h = RSIc.legend(b); if (h) bits.push(h); }
       if (I.bt) bits.push(BTc.legend());

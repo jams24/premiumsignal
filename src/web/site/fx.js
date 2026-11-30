@@ -38,7 +38,14 @@ const LIST = [
   ['DXY', 'DX-Y.NYB', 'US dollar index'],
 ];
 const PAIRS = new Map(LIST.map(([s, y, name, fut]) => [s, { s, y, name, d: /JPY$/.test(s) || s === 'DXY' ? 3 : 5, fut: fut || null,
-  F: fut ? { s: fut, y: fut + '=F', d: 8, vol: true } : null }]));   // F: the future, read through the same calls (volume only)
+  F: fut ? { s: fut, y: fut + '=F', d: 8, vol: true } : null, cat: 'Forex' }]));   // F: the future, read through the same calls (volume only)
+// Index futures on the same feed (added 30 Nov 2026): NAS100 = CME E-mini Nasdaq-100 (NQ=F, Yahoo's continuous front month),
+// the closest free stand-in for a broker's "US100 cash" CFD: it trades ~23 h a weekday like the CFD and carries real CME
+// volume (its own, so the volume profile works). Differences: it sits a little above the cash index (fair value, shrinking
+// to expiry) and jumps when Yahoo rolls to the next quarter's contract; Yahoo's CME data is ~10 minutes behind, so it is for
+// replay, backtests and levels, not live timing (QQQUSDT on Binance / Bybit is live and moves with it). Yahoo's daily futures
+// bars close at the settlement, so the FX fix for old daily bars (close = next day's open) is not used here (idx).
+PAIRS.set('NAS100', { s: 'NAS100', y: 'NQ=F', name: 'Nasdaq 100 (US100, NDX) · CME futures NQ, ~10 min delayed', d: 2, k: '0.25', fut: 'NQ', F: null, vol: true, idx: true, cat: 'Index' });
 
 // desk timeframe → Yahoo interval, how far back Yahoo keeps it, and how candles are bucketed
 const IV = {
@@ -178,7 +185,7 @@ async function klines(sym, tf, o = {}) {
       if (from < hFrom) {   // older than Yahoo's 1h history: its daily bars, each close = the next day's open
         const old = await chart(P, '1d', Math.floor(from / DAY) * DAY, Math.ceil(Math.min(to, hFrom) / DAY) * DAY, 6 * HOUR);
         const first = rows.length ? rows[0][0] : Infinity;
-        const fixed = old.map((r, i) => { const n = old[i + 1]; const c = n ? n[1] : r[4]; return [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c, r[5]]; });
+        const fixed = old.map((r, i) => { const n = old[i + 1]; const c = n && !P.idx ? n[1] : r[4]; return [r[0], r[1], Math.max(r[2], c), Math.min(r[3], c), c, r[5]]; });
         rows = fixed.filter(r => r[0] < first).concat(rows);
       }
       if (tf === '1W') rows = merge(rows, weekKey);
@@ -218,7 +225,7 @@ async function tickers() {
   });
 }
 
-const pairs = () => [...PAIRS.values()].map(P => ({ s: P.s, k: (1 / 10 ** P.d).toFixed(P.d), name: P.name, fut: P.fut }));
+const pairs = () => [...PAIRS.values()].map(P => ({ s: P.s, k: P.k || (1 / 10 ** P.d).toFixed(P.d), name: P.name, fut: P.fut, cat: P.cat, idx: !!P.idx }));
 
 // GET /api/site/fx/pairs · /api/site/fx/tickers · /api/site/fx/klines?s=USDJPY&tf=15m&limit=1000[&start=ms][&end=ms]
 async function route(res, url, json) {

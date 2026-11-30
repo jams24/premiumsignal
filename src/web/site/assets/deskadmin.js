@@ -412,6 +412,7 @@
   const refPx = () => (T.entry !== 'market' ? val('limit') : RD.S.lastPx);
   function check() {
     const e = refPx(), errs = [], short = T.side === 'short', where = T.entry === 'stop' ? 'stop entry' : T.entry === 'limit' ? 'limit' : 'price now';
+    if (RD.U.ex === 'fx' && RD.util.FXIDX && RD.util.FXIDX[RD.U.sym]) { errs.push('This chart is CME Nasdaq-100 futures data, about 10 minutes behind (price only). To trade the Nasdaq 100 live, open QQQUSDT from the search (Binance or Bybit): it moves with it, at about 1/41 of the price.'); return errs; }
     if (RD.U.ex === 'fx') { errs.push('This chart is interbank FX (price only). To trade the pair, open its Bybit row from the search: that perpetual is a separate market and its price can sit ~20 pips away.'); return errs; }
     const lim = val('limit'), stop = val('stop'), tp = val('tp'), m = val('margin'), lev = val('lev');
     if (T.entry === 'limit' && !(lim > 0)) errs.push('Set the limit price — type it or pick it on the chart.');
