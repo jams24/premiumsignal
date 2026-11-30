@@ -22,7 +22,7 @@
     { bars: [], gen: 0, ws: null, wsT: null, hist: [], fine: [], fi: 0, b0: 0, bufEnd: 0, fetching: null, res: '1m', clock: 0, A: null, F: null, TL: null, tlsn: null, pd: null, ema: {},
       key: '', prec: 2, driver: 'main', hover: null, hp: null, err: '', P: null, rd: null });
   // this chart's own indicator ticks (older saves had one SMC switch: it becomes SMC + CHoCH + BOS)
-  const I = Object.assign({ vol: true, ema20: false, ema50: false, ema200: false, hilo: false, pdhl: false, sess: false, fvg: false, tline: false, tlineHtf: true, smc: false, choch: false, bos: false, eq: false, liq: false, zz: false, volMa: true, volHi: true, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, vp: false, kpoi: false, poi: false, ob: false },
+  const I = Object.assign({ vol: true, ema20: false, ema50: false, ema200: false, hilo: false, pdhl: false, pdhlAll: true, sess: false, fvg: false, tline: false, tlineHtf: true, smc: false, choch: false, bos: false, eq: false, liq: false, zz: false, volMa: true, volHi: true, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, vp: false, kpoi: false, poi: false, ob: false },
     C.ind && typeof C.ind === 'object' ? C.ind : { smc: C.smc !== false, choch: C.smc !== false, bos: C.smc !== false });
   if (C.ind && typeof C.ind === 'object' && !('eq' in C.ind)) I.eq = !!I.smc;   // saved before EQH / EQL had a tick: SMC drew them
   C.ind = I;
@@ -49,6 +49,7 @@
     ['ema20', 'EMA 20'], ['ema50', 'EMA 50'], ['ema200', 'EMA 200'],
     ['hilo', 'High / low of the candles in view'],
     ['pdhl', 'Previous day high / low (PDH / PDL)', 'Yesterday\'s high and low (UTC days) of this chart\'s coin. In a replay: the day before the replay clock. Not shown on 1W / 1M.'],
+    ['pdhlAll', 'Earlier days too (each day\'s own PDH / PDL)', 'Every earlier day on the chart gets its own PDH / PDL (the day before\'s high / low) across that day, fainter than today\'s.', 'sub'],
     ['sess', 'Sessions (Asia, London, New York)', 'Session open / close lines with the main chart\'s session settings (Indicators → Sessions: which sessions, their times, shading). Shown on 1m–4H.'],
     ['ob', 'Order blocks (OB)', 'The last candle against the move that broke structure: blue bull, pink bear. 15 candles long like the FVG boxes, shorter when tapped (dashed) or broken. Overlapping ones drawn as one. Closed candles only.'],
     ['kpoi', 'POI: graded order blocks', 'The untouched order blocks nearest the price (two each side), each graded out of 5 with this chart\'s next slower timeframe (trend, premium / discount, FVG, took liquidity, inducement). Hover the grade in the legend for the ticks.'],
@@ -323,14 +324,15 @@
   function pdCheck() {
     if (!C.on || !pdOK() || !C.sym) return;
     const d0 = bucket(nowT(), '1D'), key = C.ex + '|' + C.sym + '|' + d0;
-    if ((C.pd && C.pd.key === key) || PDB === key || (PDF.key === key && Date.now() - PDF.at < 30e3)) return;
-    PDB = key;
-    api(C.ex).klines(C.sym, '1D', { end: d0 - 1, limit: 3 }).then(k => {
-      if (PDB !== key) return; PDB = '';
-      const p = (k || []).filter(c => c[0] < d0).pop();
-      C.pd = p ? { key, t: p[0], h: p[2], l: p[3] } : { key, none: true };
-      prim.req(); legend();
-    }).catch(() => { if (PDB === key) { PDB = ''; PDF = { key, at: Date.now() }; } });
+    const DAYMS = TF['1D'].ms, n = !I.pdhlAll || !C.bars.length ? 3 : Math.max(3, Math.min(1000, Math.ceil((d0 - bucket(C.bars[0][0], '1D')) / DAYMS) + 3)), busy = key + '|' + n;
+    if ((C.pd && C.pd.key === key && C.pd.n >= n) || PDB === busy || (PDF.key === key && Date.now() - PDF.at < 30e3)) return;
+    PDB = busy;
+    api(C.ex).klines(C.sym, '1D', { end: d0 - 1, limit: n }).then(k => {
+      if (PDB !== busy) return; PDB = '';
+      const ks = (k || []).filter(c => c[0] < d0), p = ks[ks.length - 1];   // + each earlier day's own levels (the day before's high / low)
+      C.pd = p ? { key, n, d0, t: p[0], h: p[2], l: p[3], past: ks.slice(1).map((c, i) => ({ t: c[0], h: ks[i][2], l: ks[i][3] })) } : { key, n, none: true };
+      prim.req(); legend(); pdCheck();
+    }).catch(() => { if (PDB === busy) { PDB = ''; PDF = { key, at: Date.now() }; } });
   }
   const pdNow = () => (pdOK() && C.pd && !C.pd.none && C.pd.key === pdKey() ? C.pd : null);
   function marks() {
@@ -364,7 +366,7 @@
       if (I.hilo) one(() => { PAINT.hilo(g, W, { bars: C.bars, ts: ch.timeScale(), p2y, fp: fpc, covers: () => PAINT.covers(box, [$('.cmp-bar', pane), pickEl, ipop, sumEl], [lgEl]) }); DRAWN.hilo = true; });
       if (I.sess && RD.sessPaint) one(() => { DRAWN.sess = RD.sessPaint(g, W, 'top', sctx()); });
       if (I.tline && C.TL) one(() => { DRAWN.tl = PAINT.tl(g, W, { ts: ch.timeScale(), bars: C.bars, lines: C.TL, t2l, p2y, fp: fpc }); });
-      const pd = pdNow(); if (pd) one(() => { PAINT.pd(g, W, { pd, t2x, p2y, fp: fpc }); DRAWN.pd = true; });
+      const pd = pdNow(); if (pd) one(() => { PAINT.pd(g, W, { pd, all: I.pdhlAll, t2x, p2y, fp: fpc }); DRAWN.pd = true; });
       if (I.bt && C.ex !== 'fx') one(() => { BTc.draw(g); DRAWN.bt = BTc.hits.length; }); else if (BTc.hits.length) BTc.clearHits();
       if (I.poi && C.rd) one(() => C.rd.draw(g, W, 'top'));
     }
@@ -506,7 +508,7 @@
     else if (k === 'ind') indPop(ipop.hidden);
     else if (k === 'indmain') {   // the main chart's ticks, copied once (each chart keeps its own after that)
       const ss = window.__rdSess && window.__rdSess.P;
-      Object.assign(I, { vol: !!U.vol, ema20: !!U.ema20, ema50: !!U.ema50, ema200: !!U.ema200, hilo: !!U.hilo, pdhl: !!U.pdhl, sess: !!(ss && ss.on), fvg: !!U.smcFvg, tline: !!U.tline, tlineHtf: U.tlineHtf !== false, smc: !!U.smc, choch: !!U.choch, bos: !!U.bos, eq: !!U.eq, liq: !!U.liq, zz: !!U.zz, ob: !!U.ob,
+      Object.assign(I, { vol: !!U.vol, ema20: !!U.ema20, ema50: !!U.ema50, ema200: !!U.ema200, hilo: !!U.hilo, pdhl: !!U.pdhl, pdhlAll: U.pdhlAll !== false, sess: !!(ss && ss.on), fvg: !!U.smcFvg, tline: !!U.tline, tlineHtf: U.tlineHtf !== false, smc: !!U.smc, choch: !!U.choch, bos: !!U.bos, eq: !!U.eq, liq: !!U.liq, zz: !!U.zz, ob: !!U.ob,
         volMa: U.volMa !== false, volHi: U.volHi !== false, of: !!U.of, cvd: U.cvd !== false, ofAbs: !!U.ofAbs, rsi: !!U.rsi, bt: !!U.bt, vp: !!U.vp, kpoi: !!U.kpoi, poi: !!U.poi });
       save(); setVol(); setEMAs(); if (BTc) BTc.set(); indRun(); syncBar(); legend();
     }

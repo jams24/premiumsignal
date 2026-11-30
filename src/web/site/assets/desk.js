@@ -43,7 +43,7 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } },
   };
-  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', pdhl: false, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
+  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
     magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
   if (!TF[U.tf]) U.tf = '15m';
   // frozen trend lines, per exchange | coin | timeframe: { at (when drawn: the clock), tf, last (newest candle used), atr, lines }
@@ -2105,26 +2105,49 @@
   }
   // previous day high / low: yesterday's daily candle of this market (UTC days; FX skips the weekend), fetched once a day
   // per market. In a replay "yesterday" is the day before the replay clock, a day that has fully closed: no peeking.
-  let PDAY = null, PDK = '', PDBUSY = '', PDFAIL = { key: '', at: 0 };
+  // Earlier days (pdhlAll): enough daily candles to reach back past the first loaded candle, so every day on the chart
+  // carries its own PDH / PDL (the day before's high / low) across that day, like TradingView's previous-day lines.
+  let PDAY = null, PDK = '', PDN = 0, PDBUSY = '', PDFAIL = { key: '', at: 0 };
+  const pdWant = (all, bars, d0) => !all || !bars.length ? 3 : Math.max(3, Math.min(1000, Math.ceil((d0 - bucket(bars[0][0], '1D')) / DAY) + 3));
+  // the daily candles before d0 → yesterday ({ t, h, l }) + each earlier day's own levels ({ t: that day, h / l: the day before's })
+  function pdFrom(k, d0, key) {
+    const ks = (k || []).filter(c => c[0] < d0), p = ks[ks.length - 1];
+    return p ? { key, d0, t: p[0], h: p[2], l: p[3], past: ks.slice(1).map((c, i) => ({ t: c[0], h: ks[i][2], l: ks[i][3] })) } : null;
+  }
   function pdCheck() {
-    if (!U.pdhl || TF[U.tf].ms >= WEEK || U.tf === '1M') { if (PDAY || PDK) { PDAY = null; PDK = ''; prim.req(); legend(); } return; }
-    const d0 = bucket(nowT(), '1D'), key = U.ex + '|' + U.sym + '|' + d0;
-    if (key === PDK || key === PDBUSY || (PDFAIL.key === key && Date.now() - PDFAIL.at < 30e3)) return;
+    if (!U.pdhl || TF[U.tf].ms >= WEEK || U.tf === '1M') { if (PDAY || PDK) { PDAY = null; PDK = ''; PDN = 0; prim.req(); legend(); } return; }
+    const d0 = bucket(nowT(), '1D'), key = U.ex + '|' + U.sym + '|' + d0, n = pdWant(U.pdhlAll, S.bars, d0), busy = key + '|' + n;
+    if ((key === PDK && PDN >= n) || busy === PDBUSY || (PDFAIL.key === key && Date.now() - PDFAIL.at < 30e3)) return;
     if (PDAY && PDAY.key !== key) { PDAY = null; prim.req(); legend(); }
-    PDBUSY = key;
-    api().klines(U.sym, '1D', { end: d0 - 1, limit: 3 }).then(k => {
-      if (PDBUSY !== key) return; PDBUSY = '';
-      const p = (k || []).filter(c => c[0] < d0).pop();
+    PDBUSY = busy;
+    api().klines(U.sym, '1D', { end: d0 - 1, limit: n }).then(k => {
+      if (PDBUSY !== busy) return; PDBUSY = '';
       const now = U.ex + '|' + U.sym + '|' + bucket(nowT(), '1D');
       if (now !== key) return pdCheck();   // the market or the day changed while this was loading
-      PDK = key; PDAY = p ? { key, t: p[0], h: p[2], l: p[3] } : null; prim.req(); legend();
-    }).catch(() => { if (PDBUSY === key) { PDBUSY = ''; PDFAIL = { key, at: Date.now() }; } });
+      PDK = key; PDN = n; PDAY = pdFrom(k, d0, key); prim.req(); legend();
+      pdCheck();   // more candles loaded (scrolled back) while this was on its way
+    }).catch(() => { if (PDBUSY === busy) { PDBUSY = ''; PDFAIL = { key, at: Date.now() }; } });
   }
-  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, t2x, p2y, fp }); }
+  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, all: U.pdhlAll, t2x, p2y, fp }); }
   function paintPD(g, W, o) {
-    const pd = o.pd, t2x = o.t2x, p2y = o.p2y, fp = o.fp;
-    const xa = t2x(pd.t), x0 = xa == null ? 0 : Math.max(0, xa); if (x0 >= W) return;
+    const pd = o.pd, t2x = o.t2x, p2y = o.p2y, fp = o.fp, past = !!(o.all && pd.past && pd.past.length);
     g.font = '600 10px "Geist Mono", ui-monospace, monospace';
+    if (past) {   // earlier days: thinner and fainter, each across its own day, tagged at the day's end when there is room
+      g.lineWidth = 1; g.textAlign = 'right'; g.textBaseline = 'middle';
+      for (const q of pd.past) {
+        const xa = t2x(q.t), xb = t2x(Math.min(q.t + DAY, pd.d0)); if (xa == null || xb == null || xb <= 0 || xa >= W) continue;
+        const x0 = Math.max(0, xa), x1 = Math.min(W, xb), w = x1 - x0;
+        for (const [p, name] of [[q.h, 'PDH'], [q.l, 'PDL']]) {
+          const y = p2y(p); if (y == null) continue;
+          g.strokeStyle = hexA(COL.pri, 0.5); g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+          const txt = w >= 130 ? name + ' ' + fp(p) : w >= 44 ? name : '';
+          if (txt) { g.fillStyle = hexA(COL.pri, 0.8); g.fillText(txt, x1 - 4, y + (name === 'PDH' ? -7 : 7)); }
+        }
+      }
+      g.textAlign = 'left';
+    }
+    // today's: from yesterday's open to now — or, with the earlier days drawn, from today's open (each day its own pair)
+    const xa = t2x(past ? pd.d0 : pd.t), x0 = xa == null ? 0 : Math.max(0, xa); if (x0 >= W) return;
     for (const [p, name] of [[pd.h, 'PDH'], [pd.l, 'PDL']]) {
       const y = p2y(p); if (y == null) continue;
       g.strokeStyle = hexA(COL.pri, 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
@@ -3389,7 +3412,7 @@
     else if (i.dataset.ind === 'of' || i.dataset.ind === 'cvd' || i.dataset.ind === 'ofAbs') { ofSet(); setMarkers(); } else if (i.dataset.ind === 'rsi') { RSI.set(); legend(); }
     else if (i.dataset.ind === 'bt') btSet();
     else if (i.dataset.ind === 'vp') prim.req();
-    else if (i.dataset.ind === 'pdhl') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
+    else if (i.dataset.ind === 'pdhl' || i.dataset.ind === 'pdhlAll') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
     legend();
   }));
   $('[data-speed]').addEventListener('change', e => { R.speed = +e.target.value; saveR(); });
