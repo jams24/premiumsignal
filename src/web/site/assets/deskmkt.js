@@ -535,21 +535,36 @@
       return { sum, cls: nextRed && nextRed.t - now < HOUR ? 'hot' : '', html };
     },
     al() {
-      const mine = AL.list.filter(a => !a.fired && a.sym === U.sym && a.ex === U.ex), other = AL.list.filter(a => !a.fired && !(a.sym === U.sym && a.ex === U.ex)), fired = AL.list.filter(a => a.fired).slice(-8).reverse();
-      const px = S.lastPx;
-      const sum = mine.length || other.length ? `${mine.length + other.length} active` : 'None';
-      const item = a => `<div class="mk-al"><span class="mk-aldir ${a.dir === 1 ? 'up' : 'down'}">${a.dir === 1 ? '▲' : '▼'}</span><div><b class="mono">${fp(a.p)}</b><em>${a.sym === U.sym && a.ex === U.ex ? (px ? pct((a.p / px - 1) * 100) + ' from now' : '') : esc(u.coin(a.sym)) + ' · ' + esc(u.api(a.ex).name)}${a.note ? ' · ' + esc(a.note) : ''}</em></div>
-        ${a.sym === U.sym && a.ex === U.ex ? '' : `<button type="button" class="mk-a" data-mk-algo="${a.id}">Open</button>`}<button type="button" class="mk-x" data-mk-aldel="${a.id}" aria-label="Delete the alert">${u.ic('x')}</button></div>`;
+      // the panel repaints when an alert is set, fires or the sound wakes up: keep what is typed in the form, and the cursor
+      const f0 = pane.querySelector('[data-mk-add]'), ins0 = f0 ? [...f0.querySelectorAll('input')] : [], ae = document.activeElement;
+      const snap = { v: ins0.map(i => i.value), fi: ins0.indexOf(ae), s: ins0.includes(ae) ? ae.selectionStart : null };
+      const after = b => {
+        const g = b.querySelector('[data-mk-add]'); if (!g) return; const ins = [...g.querySelectorAll('input')];
+        ins.forEach((i, j) => { if (snap.v[j] != null && i.value !== snap.v[j]) i.value = snap.v[j]; });
+        const t = ins[snap.fi]; if (t && document.activeElement !== t) { t.focus(); try { if (snap.s != null) t.setSelectionRange(snap.s, snap.s); } catch (e) { /* number box */ } }
+      };
+      const all = waiting(), mine = all.filter(onChart), other = all.filter(a => !onChart(a)), fired = AL.list.filter(a => a.fired).slice(-8).reverse();
+      const px = R.on ? null : S.lastPx;
+      const sum = all.length ? `${all.length} active` : 'None';
+      const nowOf = a => (onChart(a) ? px : AL.px[a.ex + '|' + a.sym]);
+      const item = a => { const n = nowOf(a);
+        return `<div class="mk-al"><span class="mk-aldir ${a.dir === 1 ? 'up' : 'down'}" title="${a.dir === 1 ? 'Rises to' : 'Falls to'}">${a.dir === 1 ? '▲' : '▼'}</span><div><b class="mono">${fpx(a.p, a)}</b><em>${onChart(a) ? '' : esc(u.coin(a.sym)) + ' · ' + esc(u.api(a.ex).name) + ' · '}${a.dir === 1 ? 'rises to' : 'falls to'}${n ? ' · ' + pct((a.p / n - 1) * 100) + ' from now' : ''}${a.note ? ' · ' + esc(a.note) : ''}</em></div>
+        ${onChart(a) ? '' : `<button type="button" class="mk-a" data-mk-algo="${a.id}">Open</button>`}<button type="button" class="mk-x" data-mk-aldel="${a.id}" aria-label="Delete the alert">${u.ic('x')}</button></div>`; };
+      const deaf = all.length && AL.sound && !quiet() && !audioOK();
       return {
-        sum, cls: mine.length || other.length ? 'warnt' : '',
-        html: `<form class="mk-add" data-mk-add><input class="mono" data-mk-alp inputmode="decimal" autocomplete="off" placeholder="${px ? fp(px) : 'price'}" aria-label="Alert price"><input data-mk-aln maxlength="40" placeholder="note (optional)" aria-label="Note"><button type="submit" class="mk-btn">${u.ic('bell')} Add</button></form>
-          <p class="mk-p m">Or right-click / long-press the chart → Chart: <b>Alert</b>. Drag an alert line to move it. Alerts watch the live price${R.on ? ' (not the replay)' : ''} while this page is open.</p>
+        sum, cls: all.length ? 'warnt' : '', after,
+        html: `<form class="mk-add" data-mk-add><input data-mk-alc autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="${esc(coin())}" aria-label="Coin (empty: this chart’s)" title="Any coin: SOL, ETH, PEPE, EURUSD, NAS100… Empty: this chart’s (${esc(coin())})."><input class="mono" data-mk-alp inputmode="decimal" autocomplete="off" placeholder="${px ? fp(px) : 'price'}" aria-label="Alert price"><button type="submit" class="mk-btn">${u.ic('bell')} Add</button><input class="mk-aln" data-mk-aln maxlength="40" placeholder="note (optional)" aria-label="Note"></form>
+          <p class="mk-p m">Above the price now = <b>rises to</b>, below = <b>falls to</b>. Any coin: type it in the first box (empty = ${esc(coin())}). Or right-click / long-press the chart → <b>Alert</b>, or press <b>A</b>. Drag a line to move it.</p>
+          ${deaf ? '<p class="mk-p mk-deaf">🔇 Click anywhere on the page once so alerts can sound: browsers block sound until then.</p>' : ''}
           ${mine.length ? `<p class="mk-day">${esc(coin())}</p>` + mine.map(item).join('') : ''}
           ${other.length ? `<p class="mk-day">Other coins</p>` + other.map(item).join('') : ''}
-          ${!mine.length && !other.length ? '<p class="mk-p m">No alerts yet.</p>' : ''}
-          ${fired.length ? `<p class="mk-day">Triggered <button type="button" class="mk-a" data-mk-alclear>Clear</button></p>` + fired.map(a => `<div class="mk-al done"><span class="mk-aldir">✓</span><div><b class="mono">${fp(a.p)}</b><em>${esc(u.coin(a.sym))} · ${ago(a.fired)}${a.note ? ' · ' + esc(a.note) : ''}</em></div></div>`).join('') : ''}
+          ${!all.length ? '<p class="mk-p m">No alerts yet.</p>' : ''}
+          ${fired.length ? `<p class="mk-day">Triggered <button type="button" class="mk-a" data-mk-alclear>Clear</button></p>` + fired.map(a => `<div class="mk-al done"><span class="mk-aldir">✓</span><div><b class="mono">${fpx(a.p, a)}</b><em>${esc(u.coin(a.sym))} ${a.dir === 1 ? 'rose to it' : 'fell to it'} · ${ago(a.fired)}${a.note ? ' · ' + esc(a.note) : ''}</em></div></div>`).join('') : ''}
           <div class="mk-tools"><label class="mk-sw"><input type="checkbox" data-mk-snd${AL.sound ? ' checked' : ''}><span></span>Sound</label>
-          <label class="mk-sw"><input type="checkbox" data-mk-ntf${AL.notify && notifyOK() ? ' checked' : ''}><span></span>Browser notification</label></div>`,
+          <label class="mk-sw${AL.sound ? '' : ' off'}" title="On: an alert rings until you press Stop alarm (or Esc, or the bell in the top bar, from any tab), 10 minutes at most. Off: one short beep."><input type="checkbox" data-mk-ring${AL.ring ? ' checked' : ''}${AL.sound ? '' : ' disabled'}><span></span>Ring until I stop it</label>
+          <label class="mk-sw" title="A notification from the browser when the desk tab is in the background or another window is in front"><input type="checkbox" data-mk-ntf${AL.notify && notifyOK() ? ' checked' : ''}><span></span>Browser notification</label>
+          <button type="button" class="mk-a" data-mk-altest${AL.sound && !quiet() ? '' : ' disabled'}>Test the sound</button></div>
+          <p class="mk-p m">Checked while a desk tab is open, in the background too (every live price for this chart’s coin, other coins every 10 s on their 1-minute candles, so a quick wick counts). With every desk tab closed nothing is checked.</p>`,
       };
     },
     tr() {
@@ -768,11 +783,76 @@
   }
 
   // ---------------------------------------------------------------- alerts (this browser)
-  const AL = { list: store.get('rd-alerts-v1', null) || [], sound: store.get('rd-al-sound', true) !== false, notify: !!store.get('rd-al-notify', false), polling: false };
+  // An alert: { id, sym, ex, p, dir (1: rises to, −1: falls to: from the live price when it was set), note, at, fired, hit (the price then) }.
+  // The chart's coin is checked on every live price (its stream keeps running in a background tab; the screen's repaint does not).
+  // Other coins — and the chart's own in a replay or while its stream is quiet — every 10 s on their 1-minute candles since the last
+  // check, so a wick through the level counts too; a hidden tab may slow that to once a minute, the candles still catch it.
+  // All desk tabs share the list (localStorage): each change reads it first, and a change in one tab repaints the others.
+  const AL = { list: store.get('rd-alerts-v1', null) || [], sound: store.get('rd-al-sound', true) !== false, ring: store.get('rd-al-ring', true) !== false,
+    notify: !!store.get('rd-al-notify', false), polling: false, chk: {}, live: 0, px: {} };   // chk: alert id → candle checked up to · live: last live price · px: coin → last price
+  const fresh = () => { AL.list = store.get('rd-alerts-v1', null) || []; };
   const saveAl = () => { AL.list = AL.list.slice(-60); store.set('rd-alerts-v1', AL.list); };
+  const waiting = () => AL.list.filter(a => !a.fired);
+  const onChart = a => a.sym === U.sym && a.ex === U.ex;
+  // prices: the chart's own coin at its tick size, other coins by their size (a 0.00001 coin on a BTC chart is not "0.0")
+  const fpx = (v, a) => (a && !onChart(a) ? (+v).toLocaleString('en-US', { maximumFractionDigits: v >= 1000 ? 2 : v >= 1 ? 4 : 8 }) : fp(v));
+  const utc = t => new Date(t).toISOString().slice(11, 16);
   const notifyOK = () => 'Notification' in window && Notification.permission === 'granted';
   let actx = null;
   const quiet = () => !!(RD.sound && RD.sound.muted());   // the bell in the top bar: every sound on this site muted
+  const audioOK = () => !!actx && actx.state === 'running';
+  // browsers play sound only after a click (or key) on the page: the first one wakes it, and it stays ready
+  function unlockAudio(e) {   // e: a click / key — also in the Alerts section before the first alert (Safari needs it inside the click)
+    const inAl = !!(e && e.target && e.target.closest && e.target.closest('[data-mk="al"]'));
+    if (!AL.sound || quiet() || (!waiting().length && !AR.on && !inAl)) return;
+    try {
+      if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.onstatechange = () => { RD.legend(); paintSec('al'); }; }
+      if (actx.state !== 'running') actx.resume().catch(() => {});
+      if (AR.on && !AR.src) ringSound();   // it went off before the first click
+    } catch (e) { /* no audio */ }
+  }
+  document.addEventListener('pointerdown', unlockAudio, true);
+  document.addEventListener('keydown', unlockAudio, true);
+  // the alarm: one looping sound played by the audio system, so a hidden tab's slowed timers cannot break it up. It rings until you
+  // stop it (Stop alarm, Esc, the bell in the top bar, from any tab) or for 10 minutes; then the card stays, quiet, until dismissed.
+  const AR = { on: false, src: null, el: null, hits: [], cap: 0 };
+  function ringBuf() {
+    const sr = actx.sampleRate, notes = [988, 1319, 988, 1319], n = Math.round(sr * 0.13), b = actx.createBuffer(1, n * notes.length + Math.round(sr * 0.9), sr), d = b.getChannelData(0);
+    notes.forEach((f, i) => { for (let j = 0; j < n; j++) d[i * n + j] = 0.35 * Math.min(1, j / (sr * 0.008)) * Math.min(1, (n - j) / (sr * 0.04)) * Math.sin(2 * Math.PI * f * j / sr); });
+    return b;
+  }
+  function stopSound() { if (!AR.src) return; try { AR.src.stop(); AR.src.disconnect(); } catch (e) { /* already stopped */ } AR.src = null; }
+  function ringSound() {
+    stopSound(); if (!AR.on || quiet()) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const s = actx.createBufferSource(); s.buffer = ringBuf(); s.loop = true; s.connect(actx.destination); s.start(); AR.src = s;
+      if (actx.state !== 'running') actx.resume().catch(() => {});
+    } catch (e) { AR.src = null; }
+  }
+  function stopRing() { AR.on = false; clearTimeout(AR.cap); stopSound(); AR.hits = []; if (AR.el) AR.el.hidden = true; if (RD.sound) RD.sound.ringing(null); }
+  const userStop = () => { if (AR.on && RD.sound) RD.sound.stopAll(); else stopRing(); };   // pressed by you: stops in every tab
+  function card() {
+    if (!AR.hits.length) { if (AR.el) AR.el.hidden = true; return; }
+    if (!AR.el) {
+      const el = document.createElement('div'); el.setAttribute('role', 'alert'); el.dataset.alAlarm = '';
+      el.innerHTML = '<span class="dk-alarm-bell" aria-hidden="true">🔔</span><div class="dk-alarm-txt"><b></b><span></span></div><button type="button" class="dk-alarm-open" hidden>Open chart</button><button type="button" class="dk-alarm-stop"></button>';
+      el.querySelector('.dk-alarm-stop').addEventListener('click', userStop);
+      el.querySelector('.dk-alarm-open').addEventListener('click', () => { const h = AR.hits[AR.hits.length - 1]; userStop(); if (h) RD.setSymbol(h.sym, h.ex); });
+      document.body.appendChild(el); AR.el = el;
+    }
+    const h = AR.hits[AR.hits.length - 1], more = AR.hits.length - 1;
+    AR.el.className = 'dk-alarm dk-alarm-px ' + (h.dir === 1 ? 'up' : 'down') + (AR.on ? '' : ' quiet');
+    AR.el.querySelector('b').textContent = h.title + (more ? ` · +${more} more` : '');
+    AR.el.querySelector('.dk-alarm-txt span').textContent = h.body;
+    AR.el.querySelector('.dk-alarm-open').hidden = h.sym === U.sym && h.ex === U.ex;
+    AR.el.querySelector('.dk-alarm-stop').textContent = AR.on ? 'Stop alarm' : 'Dismiss';
+    AR.el.hidden = false;
+    const other = [...document.querySelectorAll('.dk-alarm')].find(e => e !== AR.el && !e.hidden);   // the A+ alarm too: go under it
+    AR.el.style.top = other ? Math.round(other.getBoundingClientRect().bottom + 8) + 'px' : '';
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && AR.el && !AR.el.hidden) { e.preventDefault(); e.stopPropagation(); userStop(); } }, true);
+  if (RD.sound) { RD.sound.onStop(stopRing); RD.sound.onMute(m => { if (m) stopSound(); else if (AR.on && !AR.src) ringSound(); }); }
   function beep(kind, what) {
     if (!AL.sound || quiet()) return;
     if (what && RD.sound) RD.sound.played(what);
@@ -785,45 +865,109 @@
         o.connect(g).connect(actx.destination); o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.15); });
     } catch (e) { /* no audio */ }
   }
-  function notify(title, text) {
-    if (!AL.notify || !notifyOK() || !document.hidden) return;   // the page shows a toast when you are looking at it
-    try { const n = new Notification(title, { body: text, tag: 'rd-' + title, icon: '/icon.svg', silent: quiet() }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) { /* not allowed */ }
+  function notify(title, text, sticky, open) {
+    if (!AL.notify || !notifyOK() || !(document.hidden || !document.hasFocus())) return;   // looking at the page: the card and the sound are enough
+    try { const n = new Notification(title, { body: text, tag: 'rd-' + title, icon: '/icon.svg', requireInteraction: !!sticky, silent: quiet() });
+      n.onclick = () => { window.focus(); n.close(); if (sticky) userStop(); if (open) open(); }; } catch (e) { /* not allowed */ }
   }
-  function addAlert(p, note) {
-    const px = S.lastPx; if (!(p > 0) || !px) return false;
-    if (Math.abs(p / px - 1) < 1e-4) { RD.toast('That is the price now — pick a level above or below it.', 'down'); return false; }
-    AL.list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sym: U.sym, ex: U.ex, p, dir: p > px ? 1 : -1, note: String(note || '').slice(0, 40), at: Date.now(), fired: 0 });
-    saveAl(); RD.syncLines(); paintSec('al');
-    RD.toast(`🔔 Alert set: ${coin()} ${p > px ? 'rises to' : 'falls to'} ${fp(p)}.`, 'up');
+  const livePx = (sym, ex) => (!R.on && sym === U.sym && ex === U.ex && S.lastPx ? S.lastPx : null);
+  // o: { sym, ex } (default: this chart's coin). "Rises to" or "falls to" comes from the live price now (in a replay too).
+  async function addAlert(p, note, o) {
+    o = Object.assign({ sym: U.sym, ex: U.ex }, o || {});
+    let px = o.px || livePx(o.sym, o.ex);
+    if (!px) { try { px = (await u.api(o.ex).ticker(o.sym)).px; } catch (e) { px = null; } }
+    if (!(p > 0)) { RD.toast('Type a price for the alert.', 'down'); return false; }
+    if (!(px > 0)) { RD.toast(`No live price for ${u.coin(o.sym)} right now. Try again in a moment.`, 'down'); return false; }
+    const a = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sym: o.sym, ex: o.ex, p, dir: p > px ? 1 : -1, note: String(note || '').slice(0, 40), at: Date.now(), fired: 0 };
+    if (Math.abs(p / px - 1) < 1e-4) { RD.toast(`That is ${u.coin(o.sym)}’s price now (${fpx(px, a)}). Pick a level above or below it.`, 'down'); return false; }
+    fresh(); AL.list.push(a); AL.px[a.ex + '|' + a.sym] = px; saveAl(); RD.syncLines(); paintSec('al');
+    unlockAudio();   // set with a click or Enter: that wakes the sound now
+    const how = !AL.sound || quiet() ? ' Sound is off: you get the card' + (AL.notify ? ' and a notification.' : '.') : AL.ring ? ' It rings until you stop it.' : ' One beep.';
+    RD.toast(`🔔 Alert set: ${u.coin(a.sym)} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fpx(p, a)} (now ${fpx(px, a)}, ${pct((p / px - 1) * 100)}).${how}${AL.sound && !quiet() && !audioOK() ? ' Click the page once so it can sound.' : ''}`, 'up');
     return true;
   }
-  function fire(a, px) {
-    a.fired = Date.now(); saveAl(); RD.syncLines(); paintSec('al');
-    const msg = `${u.coin(a.sym)} ${a.dir === 1 ? 'rose to' : 'fell to'} ${fp(a.p)} (now ${fp(px)})${a.note ? ' · ' + a.note : ''}`;
-    RD.toast('🔔 ' + msg, a.dir === 1 ? 'up' : 'down'); beep('alert', '🔔 Price alert: ' + msg); notify('Price alert', msg);
+  function fire(a, px, wick) {
+    fresh(); const b = AL.list.find(x => x.id === a.id); if (!b || b.fired) return;   // deleted, or another tab got there first
+    b.fired = Date.now(); b.hit = px; saveAl(); RD.syncLines(); paintSec('al');
+    const title = `${u.coin(b.sym)} ${b.dir === 1 ? 'rose to' : 'fell to'} ${fpx(b.p, b)}`;
+    const body = `${utc(b.fired)} UTC · now ${fpx(px, b)}${wick ? ' (touched it on a wick)' : ''}${onChart(b) ? '' : ' · ' + u.api(b.ex).name}${b.note ? ' · ' + b.note : ''}`;
+    if (RD.sound && !RD.sound.claim('al' + b.id)) { RD.toast('🔔 ' + title, b.dir === 1 ? 'up' : 'down'); return; }   // another desk tab sounds it
+    const rings = AL.sound && AL.ring && !quiet();
+    AR.hits.push({ sym: b.sym, ex: b.ex, dir: b.dir, title, body }); AR.hits = AR.hits.slice(-6);   // the card has its own bell
+    if (rings) {
+      AR.on = true; if (!AR.src) ringSound();
+      clearTimeout(AR.cap); AR.cap = setTimeout(() => { AR.on = false; stopSound(); if (RD.sound) RD.sound.ringing(null); card(); }, 10 * MIN);
+      if (RD.sound) RD.sound.ringing('🔔 ' + title);
+    } else if (AL.sound && !quiet()) beep('alert');
+    card();
+    if (AL.sound && !quiet() && RD.sound) RD.sound.played('🔔 Price alert: ' + title, rings);
+    notify('🔔 ' + title, body, rings, onChart(b) ? null : () => RD.setSymbol(b.sym, b.ex));
   }
-  function checkAt(sym, ex, px) {
+  // hi / lo: the highest / lowest price since the last check (1-minute candles), so a wick through the level counts
+  function checkAt(sym, ex, px, hi = px, lo = px) {
     if (!(px > 0)) return;
-    for (const a of AL.list) if (!a.fired && a.sym === sym && a.ex === ex && (a.dir === 1 ? px >= a.p : px <= a.p)) fire(a, px);
+    AL.px[ex + '|' + sym] = px;
+    for (const a of waiting()) if (a.sym === sym && a.ex === ex && (a.dir === 1 ? hi >= a.p : lo <= a.p)) fire(a, px, a.dir === 1 ? px < a.p : px > a.p);
   }
-  async function pollAlerts() {   // coins other than the live chart's (and the chart's own during a replay): their ticker
-    if (AL.polling || document.hidden) return;
-    const want = new Set(AL.list.filter(a => !a.fired && (R.on || a.sym !== U.sym || a.ex !== U.ex)).map(a => a.ex + '|' + a.sym));
-    if (!want.size) return;
+  const ceilMin = t => Math.ceil(t / MIN) * MIN;
+  async function pollAlerts() {
+    if (AL.polling) return;
+    const quietFeed = R.on || Date.now() - AL.live > 30e3;   // the chart's coin: its live prices, unless in a replay or they stopped coming
+    const by = new Map();
+    for (const a of waiting()) { if (!quietFeed && onChart(a)) continue; const k = a.ex + '|' + a.sym; if (!by.has(k)) by.set(k, []); by.get(k).push(a); }
+    if (!by.size) return;
     AL.polling = true;
-    try { await Promise.allSettled([...want].map(async k => { const [ex, sym] = k.split('|'); const t = await u.api(ex).ticker(sym); checkAt(sym, ex, t.px); })); }
-    finally { AL.polling = false; }
+    try {
+      await Promise.allSettled([...by].map(async ([k, as]) => {
+        const [ex, sym] = k.split('|'), A = u.api(ex), now = Date.now();
+        const st = a => AL.chk[a.id] || Math.max(ceilMin(a.at), now - HOUR);   // candles that opened after the alert was set (an hour at most)
+        const [ks, t] = await Promise.all([A.klines(sym, '1m', { start: Math.min(...as.map(st)), limit: 70 }).catch(() => []), A.ticker(sym).catch(() => null)]);
+        const lastK = ks.reduce((m, c) => (!m || c[0] > m[0] ? c : m), null);
+        const px = t && t.px > 0 ? t.px : lastK ? lastK[4] : null; if (!(px > 0)) return;
+        AL.px[k] = px;
+        for (const a of as) {
+          const s0 = st(a); let hi = px, lo = px;
+          for (const c of ks) if (c[0] >= s0) { if (c[2] > hi) hi = c[2]; if (c[3] < lo) lo = c[3]; }
+          if (a.dir === 1 ? hi >= a.p : lo <= a.p) fire(a, px, a.dir === 1 ? px < a.p : px > a.p);
+          else if (lastK && lastK[0] >= s0) AL.chk[a.id] = lastK[0];   // next time from the newest candle (still open: read again)
+        }
+      }));
+    } finally { AL.polling = false; }
   }
-  X.lines.push(() => AL.list.filter(a => !a.fired && a.sym === U.sym && a.ex === U.ex).map(a => ({
+  X.lines.push(() => AL.list.filter(a => !a.fired && onChart(a)).map(a => ({
     key: 'al' + a.id, price: a.p, color: '#f5b301', style: RD.LS.Dashed, w: 1, title: '🔔 ' + fp(a.p),
-    tip: () => `<b>🔔 Alert</b> when ${coin()} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fp(a.p)}${a.note ? '<br>' + esc(a.note) : ''}<br><small>Drag to move it · delete it in Market → Alerts</small>`,
-    drag: { commit: v => { a.p = v; a.dir = S.lastPx && v < S.lastPx ? -1 : 1; saveAl(); paintSec('al'); RD.syncLines(); RD.toast(`🔔 Alert moved to ${fp(v)}.`); } },
+    tip: () => `<b>🔔 Alert</b> when ${coin()} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fp(a.p)}${a.note ? '<br>' + esc(a.note) : ''}<br><small>Drag to move it · delete it in Market → Alerts (key A)</small>`,
+    drag: { commit: v => { fresh(); const b = AL.list.find(x => x.id === a.id); if (!b || b.fired) { RD.syncLines(); return; }
+      const now = livePx(b.sym, b.ex) || AL.px[b.ex + '|' + b.sym] || S.lastPx; b.p = v; b.dir = now && v < now ? -1 : 1; delete AL.chk[b.id];
+      saveAl(); paintSec('al'); RD.syncLines(); RD.toast(`🔔 Alert moved: ${coin()} ${b.dir === 1 ? 'rises to' : 'falls to'} ${fp(v)}.`); } },
   })));
-  if (X.chartChips) X.chartChips.push(v => ['🔔 Alert', () => addAlert(v)]);
+  if (X.chartChips) X.chartChips.push(v => ['🔔 Alert', () => addAlert(u.rt ? u.rt(v) : v)]);
+  RD.on('px', k => { AL.live = Date.now(); if (!R.on) checkAt(U.sym, U.ex, k[4]); });
+  window.addEventListener('storage', e => { if (e.key === 'rd-alerts-v1') { fresh(); RD.syncLines(); paintSec('al'); } });   // set / moved / fired in another tab
+  // A (desk keyboard): Market → Alerts, the price box ready
+  function openAlerts() {
+    if (!M.open.al) { M.open.al = true; saveOpen(); }
+    if (u.phone()) RD.openSheet('mkt'); else RD.sideTab('mkt');
+    openUI(); delete body('al').dataset.html; paintSec('al');
+    const s = pane.querySelector('[data-mk="al"]'); if (s) s.scrollIntoView({ block: 'nearest' });
+    setTimeout(() => { const i = pane.querySelector('[data-mk-alp]'); if (i) i.focus(); }, 60);
+  }
+  RD.on('alertkey', openAlerts);
+  // coin box: "SOL", "sol", "SOLUSDT", "EURUSD", "NAS100" → the market and its live price (this chart's exchange first)
+  async function findCoin(txt) {
+    const q = String(txt || '').trim().toUpperCase().replace(/[\s/:._-]/g, '');
+    if (!q || q === U.sym || q + 'USDT' === U.sym || q === u.coin(U.sym).toUpperCase()) return { sym: U.sym, ex: U.ex };
+    const order = [...new Set(U.ex === 'fx' ? ['fx', 'binance', 'bybit'] : [U.ex, 'binance', 'bybit', 'fx'])];
+    for (const ex of order) {
+      const sym = ex === 'fx' ? q.replace(/USDT$/, '') : /USDT$/.test(q) ? q : q + 'USDT';
+      try { const t = await u.api(ex).ticker(sym); if (t && t.px > 0) return { sym, ex, px: t.px }; } catch (e) { /* not listed there */ }
+    }
+    return null;
+  }
 
   if (RD.sound) {   // listed once for every desk tab (a setting of this browser); "off" reaches each open tab
-    RD.sound.source('price', { all: true, btn: 'Sound off', label: () => { const n = AL.list.filter(a => !a.fired).length; return AL.sound && n ? `Price alerts: ${n} waiting, with a sound` : ''; },
-      off: () => { AL.sound = false; store.set('rd-al-sound', false); const b = document.querySelector('[data-mk-snd]'); if (b) b.checked = false; } });
+    RD.sound.source('price', { all: true, btn: 'Sound off', label: () => { const n = waiting().length; return AL.sound && n ? `Price alerts: ${n} waiting, ${AL.ring ? 'each rings until you stop it' : 'a beep each'}` : ''; },
+      off: () => { AL.sound = false; store.set('rd-al-sound', false); stopSound(); paintSec('al'); } });
     RD.sound.source('news', { all: true, label: () => (M.warn ? 'Red news warning, 15 minutes before each red event' : ''),
       off: () => { M.warn = false; store.set('rd-mk-warn', false); const b = document.querySelector('[data-mk-warn]'); if (b) b.checked = false; } });
   }
@@ -845,8 +989,10 @@
   let lgT = 0;
   function legendSoon() { if (!lgT) lgT = setTimeout(() => { lgT = 0; if (RD.legend) RD.legend(); }, 50); }
   if (X.legend) X.legend.push(() => {
-    if (R.on) return '';   // a replay chart is in the past: today's funding / news would mislead
-    const parts = [], ov = M.d.ov, now = Date.now();
+    // price alerts waiting, with a sound, before the first click on the page: the browser would block it
+    const deaf = waiting().length && AL.sound && !quiet() && !audioOK() ? '<span class="down" title="Browsers play sound only after a click or key on the page">🔇 Click the page once so price alerts can sound</span>' : '';
+    if (R.on) return deaf;   // a replay chart is in the past: today's funding / news would mislead
+    const parts = deaf ? [deaf] : [], ov = M.d.ov, now = Date.now();
     if (ov && ov.key === keyNow() && ov.fund && isFinite(ov.fund.rate)) parts.push(`<span>Funding <b class="${tone(ov.fund.rate)}">${fr4(ov.fund.rate)}</b>${ov.fund.next ? ' · ' + inT(ov.fund.next) : ''}</span>`);
     const nr = M.news && M.news.events.find(e => e.impact === 'High' && e.t > now && e.t - now < 6 * HOUR);
     if (nr) parts.push(`<span class="${nr.t - now < HOUR ? 'down' : ''}">📰 ${esc(nr.cur)} ${esc(short(nr.title))} in ${inT(nr.t)}</span>`);
@@ -885,9 +1031,15 @@
     const ed = e.target.closest('[data-mk-eqd]'); if (ed && !ed.disabled) { M.eqDays = +ed.dataset.mkEqd; store.set('rd-mk-eqdays', M.eqDays); M.err.eq = ''; paintSec('eq'); loadSec('eq', true); return; }
     if (e.target.closest('[data-mk-calopen]')) { calOpen(); return; }
     const im = e.target.closest('[data-mk-imp]'); if (im) { M.imp = im.dataset.mkImp; store.set('rd-mk-imp', M.imp); paintSec('nw'); return; }
-    const del = e.target.closest('[data-mk-aldel]'); if (del) { AL.list = AL.list.filter(a => a.id !== del.dataset.mkAldel); saveAl(); RD.syncLines(); paintSec('al'); return; }
+    const del = e.target.closest('[data-mk-aldel]'); if (del) { fresh(); AL.list = AL.list.filter(a => a.id !== del.dataset.mkAldel); saveAl(); RD.syncLines(); paintSec('al'); RD.legend(); return; }
     const go = e.target.closest('[data-mk-algo]'); if (go) { const a = AL.list.find(x => x.id === go.dataset.mkAlgo); if (a) RD.setSymbol(a.sym, a.ex); return; }
-    if (e.target.closest('[data-mk-alclear]')) { AL.list = AL.list.filter(a => !a.fired); saveAl(); paintSec('al'); }
+    if (e.target.closest('[data-mk-alclear]')) { fresh(); AL.list = AL.list.filter(a => !a.fired); saveAl(); paintSec('al'); return; }
+    if (e.target.closest('[data-mk-altest]')) {   // what an alert sounds like (and wakes the sound): the alarm for 3 s, or the beep
+      if (!AL.sound || quiet()) return;
+      try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (er) { return; }
+      if (AL.ring && !AR.on) { AR.on = true; ringSound(); setTimeout(() => { if (!AR.hits.length) { AR.on = false; stopSound(); } }, 3000); } else if (!AL.ring) beep('alert');
+      return;
+    }
   });
   pane.addEventListener('change', async e => {
     const t = e.target;
@@ -895,7 +1047,8 @@
     else if (t.matches('[data-mk-hlcoin]')) { M.hlCoin = t.checked; store.set('rd-mk-hlcoin', M.hlCoin); paintSec('nw'); }
     else if (t.matches('[data-mk-zrmk]')) { M.zrMarks = t.checked; store.set('rd-mk-zrmk', M.zrMarks); if (M.zrMarks && !M.d.zr) loadSec('zr', true); if (RD.setMarkers) RD.setMarkers(); }
     else if (t.matches('[data-mk-eqmk]')) { M.eqMarks = t.checked; store.set('rd-mk-eqmk', M.eqMarks); if (M.eqMarks && !M.d.eq) loadSec('eq', true); if (RD.setMarkers) RD.setMarkers(); }
-    else if (t.matches('[data-mk-snd]')) { AL.sound = t.checked; store.set('rd-al-sound', AL.sound); if (AL.sound) beep('alert'); }
+    else if (t.matches('[data-mk-snd]')) { AL.sound = t.checked; store.set('rd-al-sound', AL.sound); if (AL.sound) { unlockAudio(); beep('alert'); } else { stopSound(); if (AR.on) { AR.on = false; if (RD.sound) RD.sound.ringing(null); card(); } } paintSec('al'); RD.legend(); if (RD.sound) RD.sound.changed(); }
+    else if (t.matches('[data-mk-ring]')) { AL.ring = t.checked; store.set('rd-al-ring', AL.ring); if (RD.sound) RD.sound.changed(); }
     else if (t.matches('[data-mk-ntf]')) { AL.notify = t.checked; store.set('rd-al-notify', AL.notify); if (AL.notify) { const ok = await askNotify(); if (!ok) { AL.notify = false; store.set('rd-al-notify', false); t.checked = false; RD.toast('The browser blocked notifications for this site. Allow them in the site settings to use this.', 'down'); } } }
   });
   function setWarn(on) {
@@ -912,10 +1065,21 @@
   pane.addEventListener('submit', e => {
     if (!e.target.matches('[data-mk-add]')) return;
     e.preventDefault();
-    const pi = $('[data-mk-alp]', e.target), ni = $('[data-mk-aln]', e.target), v = u.num(pi.value || '') ;
-    const p = v == null ? S.lastPx : v;
-    if (!(p > 0)) { RD.toast('Type a price for the alert.', 'down'); pi.focus(); return; }
-    if (addAlert(u.rt ? u.rt(p) : p, ni.value)) { pi.value = ''; ni.value = ''; }
+    const f = e.target, pi = $('[data-mk-alp]', f), ni = $('[data-mk-aln]', f), ci = $('[data-mk-alc]', f);
+    let ctxt = ci ? ci.value : '', ptxt = pi.value || '';
+    const two = ptxt.trim().match(/^([A-Za-z][A-Za-z0-9/._-]*)\s+([\d.,]+)$/);   // "SOL 75" typed in the price box
+    if (two && !ctxt.trim()) { ctxt = two[1]; ptxt = two[2]; }
+    const v = u.num(ptxt);
+    if (!(v > 0)) { RD.toast('Type a price for the alert.', 'down'); pi.focus(); return; }
+    if (f.dataset.busy) return; f.dataset.busy = '1';
+    (async () => {
+      try {
+        const o = await findCoin(ctxt);
+        if (!o) { RD.toast(`No market called “${ctxt.trim()}” on Binance, Bybit or FX. Try SOL, ETH, EURUSD, NAS100…`, 'down'); if (ci) ci.focus(); return; }
+        const p = o.sym === U.sym && o.ex === U.ex && u.rt ? u.rt(v) : v;
+        if (await addAlert(p, ni.value, o)) { const g = pane.querySelector('[data-mk-add]'); if (g) { g.querySelectorAll('input').forEach(i => { i.value = ''; }); const pb = g.querySelector('[data-mk-alp]'); if (pb) pb.focus(); } }   // the repaint made a new form
+      } finally { delete f.dataset.busy; }
+    })();
   });
 
   function reset() {
@@ -929,7 +1093,6 @@
   RD.on('load', () => { if (M.key !== keyNow()) reset(); openUI(); });
   RD.on('mode', () => { openUI(); paintSec('al'); });
   RD.on('pane', t => { if (t === 'mkt') { openUI(); paintAll(); refresh(); } });
-  RD.on('tick', () => { if (!R.on && S.lastPx) checkAt(U.sym, U.ex, S.lastPx); });
 
   function cdTick(root) { for (const el of root.querySelectorAll('[data-cd]')) { const t = +el.dataset.cd; el.textContent = t > Date.now() ? inT(t) : 'now'; } }
   // countdowns tick every second (only the ones on screen)
@@ -942,11 +1105,11 @@
   // the legend's funding glance: Overview once a minute while the panel is closed (live chart only)
   const glance = () => { if (!document.hidden && !visible() && !R.on && (!M.at.ov || Date.now() - M.at.ov > 60e3)) loadSec('ov', true); };
   setInterval(glance, 10000);
-  setInterval(pollAlerts, 15000);
+  setInterval(pollAlerts, 10000);   // runs in a background tab too (maybe slowed to once a minute: the 1-minute candles cover the gap)
   setInterval(() => { if (M.warn || (X.legend && !visible())) loadNews(false); }, 60000);
   M.key = keyNow(); openUI(); paintAll(); setTimeout(glance, 1500);
   if (M.zrMarks) setTimeout(() => loadSec('zr'), 2000);
   if (M.eqMarks) setTimeout(() => loadSec('eq'), 2500);
   if (M.warn) loadNews(false); else setTimeout(() => loadNews(false), 4000);   // the legend's red-news glance
-  window.__rdMkt = { M, AL, refresh, loadSec, loadNews, calOpen, calPaint, addAlert, checkAt, pollAlerts, P };   // for tests
+  window.__rdMkt = { M, AL, AR, refresh, loadSec, loadNews, calOpen, calPaint, addAlert, checkAt, pollAlerts, findCoin, openAlerts, stopRing, audioOK, P };   // for tests
 })();

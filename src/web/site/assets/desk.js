@@ -1054,6 +1054,7 @@
     else if (k[0] > last[0]) { S.bars.push(k); smcSchedule(); }
     else return;
     S.lastPx = k[4]; S.marks[U.sym] = k[4];
+    emit('px', k);   // every live price, also in a background tab (the screen's repaint below waits for the tab to show): price alerts
     cs.update(toC(k)); volUpd(S.bars.length - 1); emaLast();
     if (prev != null && prev !== k[4]) P.seg(U.sym, prev, k[4], Date.now(), 'live', true);
     tickUI();
@@ -3464,6 +3465,7 @@
     else if (k === 'ArrowLeft' && R.on) { e.preventDefault(); stepBack(); }
     else if ((k === 'Delete' || k === 'Backspace') && SEL) { e.preventDefault(); removeSel(); }
     else if (k === 'd' || k === 'D') setLg();   // Details: All → Short → Off
+    else if (k === 'a' || k === 'A') { e.preventDefault(); emit('alertkey'); }   // Market → Alerts, the price box ready (deskmkt.js)
     else { const map = { p: 'pen', t: 'trend', z: 'zig', h: 'hline', r: 'ray', b: 'rect', f: 'fib', m: 'measure', l: 'long', s: 'short' }; if (map[k.toLowerCase()]) setTool(map[k.toLowerCase()]); }
   });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) root.classList.remove('full'); });

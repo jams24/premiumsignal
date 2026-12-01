@@ -880,7 +880,11 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .mk-hl { display: grid; }
 .mk-hli { display: grid; gap: 2px; padding: 7px 0; border-top: 1px dashed var(--dk-line); color: var(--text); text-decoration: none; line-height: 1.4; }
 .mk-hli:hover span { color: var(--primary); } .mk-hli em { font-style: normal; font-size: 11px; color: var(--muted); }
-.mk-add { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; gap: 6px; margin: 4px 0 2px; }
+.mk-add { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto; gap: 6px; margin: 4px 0 2px; }
+.mk-add [data-mk-alc] { text-transform: uppercase; } .mk-add [data-mk-alc]::placeholder { text-transform: none; }
+.mk-add .mk-aln { grid-column: 1 / -1; }
+.mk-deaf { color: var(--warn); }
+.mk-sw.off { opacity: .5; cursor: default; }
 .mk-add input { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--dk-line); border-radius: 8px; background: var(--dk-bg); color: var(--text); font-size: 12.5px; }
 .mk-add input:focus { outline: none; border-color: var(--primary); }
 .mk-btn { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 600; }
