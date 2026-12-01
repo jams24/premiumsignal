@@ -44,7 +44,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } },
   };
   const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
-    magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
+    lg: 'all', magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
   if (!TF[U.tf]) U.tf = '15m';
   // frozen trend lines, per exchange | coin | timeframe: { at (when drawn: the clock), tf, last (newest candle used), atr, lines }
   const TLF = { live: store.get('rd-tl-v1', {}), replay: {} };
@@ -3087,6 +3087,13 @@
   // ------------------------------------------------------------------ legend, header, replay controls
   const LG = $('[data-legend]');
   let hoverBar = null;
+  // Details: how much of this text sits over the chart. All · Short (one line of numbers) · Off (the market and its prices). An open 🎯 call
+  // (class lg-keep) stays in view in every mode: it has a deadline.
+  const LGW = { all: 'All', short: 'Short', off: 'Off' }, LGN = { all: 'short', short: 'off', off: 'all' };
+  const LGTIP = 'Details: what this text over the chart shows. All: everything. Short: one line of numbers (plan totals, trade stories and their buttons only in All). Off: just the market and its prices. Click to switch All → Short → Off, or press D. Also under Indicators → Details. An open 🎯 call always shows.';
+  const lgMode = () => (U.lg === 'short' || U.lg === 'off' ? U.lg : 'all');
+  function setLg(v) { U.lg = LGW[v] ? v : LGN[lgMode()]; saveUI(); headUI(); legend(); }
+  LG.addEventListener('pointerdown', e => { if (e.button === 0 && e.target.closest('[data-act="lgm"]')) { e.preventDefault(); setLg(); } });   // on the press: the legend repaints on every tick
   function legend() {
     const b = hoverBar || lastBar(); if (!b) { LG.innerHTML = ''; return; }
     const ch = b[4] - b[1], up = ch >= 0, cl = up ? 'up' : 'down';
@@ -3100,7 +3107,8 @@
     if (U.bt) l2 += btLegend();
     if (U.vp) l2 += vpLegend();
     for (const k in EMAS) if (U[k]) { const a = emaArr(EMAS[k][0]); const i = a.findIndex(p => p.time === b[0] / 1000); if (i >= 0) l2 += `<span style="color:${EMAS[k][1]}">EMA ${EMAS[k][0]} ${fp(a[i].value)}</span>`; }
-    for (const f of X.legend) { try { const h = f(); if (h) l2 += h; } catch (e) { console.error(e); } }
+    const pre = l2; let ext = ''; l2 = '';   // pre: the indicators above · ext: the add-ons (plans, sessions, news...) · l2 from here: the levels below
+    for (const f of X.legend) { try { const h = f(); if (h) ext += h; } catch (e) { console.error(e); } }
     if (U.tline && TLS) { const Ln = S.bars.length - 1, hold = TLS.filter(l => !l.htf && l.brkT == null && l.liveBrk == null).map(l => { const L1 = t2l(l.t1), L2 = t2l(l.t2); if (L1 == null || L2 == null || L2 === L1) return '';
         const v = l.p1 + (l.p2 - l.p1) * (Ln - L1) / (L2 - L1); return `<b class="${l.side === 'L' ? 'up' : 'down'}" title="${l.htf ? l.htf + ' ' : ''}${l.side === 'L' ? 'support' : 'resistance'} line, ${l.nT} touches when drawn">${l.htf ? l.htf + ' ' : ''}${l.p2 < l.p1 ? '↘' : '↗'} ${fp(v)}</b>`; }).filter(Boolean);
       const nb = TLS.filter(l => l.liveBrk != null).length, ht = {}; for (const l of TLS) if (l.htf) ht[l.htf] = (ht[l.htf] || 0) + 1;
@@ -3124,7 +3132,17 @@
     }
     if (smcAny() && SMCR) l2 += `<span>SMC trend <b class="${SMCR.trend === 1 ? 'up' : SMCR.trend === -1 ? 'down' : ''}">${SMCR.trend === 1 ? 'up' : SMCR.trend === -1 ? 'down' : '—'}</b></span>` +
       `<button type="button" class="lg-btn" data-act="smcall" data-v="${U.smcAll ? 0 : 1}" title="${U.smcAll ? 'SMC is labelling every loaded candle. Click to show only the newest structure.' : 'SMC is labelling the newest structure only. Click to label the whole chart.'}">${U.smcAll ? 'All · show recent' : 'Recent · show all'}</button>`;
-    LG.innerHTML = `<div class="l1"><b>${esc(mktName(U.sym))} · ${U.tf} · ${U.ex === 'fx' && FXIDX[U.sym] ? 'CME' : api().name}${U.ex === 'fx' && FXIDX[U.sym] ? ` <em class="lg-fx" title="${esc(IDXTIP)}">futures · ~10 min delayed</em>` : U.ex === 'fx' ? ' <em class="lg-fx" title="Interbank prices (the market TradingView’s FX charts show), via our server, ~10 s refresh. Chart and paper trades only.' + (FXFUT[U.sym] ? ' Volume: the ' + FXFUT[U.sym] + ' CME future’s.' : ' No volume (no busy CME future for this pair).') + '">interbank</em>' : ''}</b><span class="ohlc"><span><em>O</em>${fp(b[1])}</span><span><em>H</em>${fp(b[2])}</span><span><em>L</em>${fp(b[3])}</span><span class="${cl}"><em>C</em>${fp(b[4])}</span><span class="${cl}">${up ? '+' : '−'}${fp(Math.abs(ch))} (${pct(ch / b[1] * 100)})</span></span></div>${l2 ? `<div class="l2">${l2}</div>` : ''}`;
+    const m = lgMode(); let keep = '';
+    if (m !== 'all' && ext.includes('lg-keep')) {   // an open 🎯 call: its own line, out of the clipped one
+      const T = document.createElement('template'); T.innerHTML = ext;
+      for (const el of [...T.content.querySelectorAll('.lg-keep')]) { keep += el.outerHTML; el.replaceWith(''); }
+      ext = T.innerHTML;
+    }
+    const main = m === 'all' ? pre + ext + l2 : m === 'short' ? pre + l2 + ext : '';   // Short: the levels before the add-ons, so they make the one line
+    LG.classList.toggle('lg-short', m === 'short');
+    const det = `<button type="button" class="lg-btn lg-det${m === 'all' ? '' : ' on'}" data-act="lgm" title="${LGTIP}" aria-label="Details: ${LGW[m]}. Switch to ${LGW[LGN[m]]}">👁 ${LGW[m]}</button>`;
+    LG.innerHTML = `<div class="l1"><b>${esc(mktName(U.sym))} · ${U.tf} · ${U.ex === 'fx' && FXIDX[U.sym] ? 'CME' : api().name}${U.ex === 'fx' && FXIDX[U.sym] ? ` <em class="lg-fx" title="${esc(IDXTIP)}">futures · ~10 min delayed</em>` : U.ex === 'fx' ? ' <em class="lg-fx" title="Interbank prices (the market TradingView’s FX charts show), via our server, ~10 s refresh. Chart and paper trades only.' + (FXFUT[U.sym] ? ' Volume: the ' + FXFUT[U.sym] + ' CME future’s.' : ' No volume (no busy CME future for this pair).') + '">interbank</em>' : ''}</b><span class="ohlc"><span><em>O</em>${fp(b[1])}</span><span><em>H</em>${fp(b[2])}</span><span><em>L</em>${fp(b[3])}</span><span class="${cl}"><em>C</em>${fp(b[4])}</span><span class="${cl}">${up ? '+' : '−'}${fp(Math.abs(ch))} (${pct(ch / b[1] * 100)})</span></span>${det}</div>${main ? `<div class="l2">${main}</div>` : ''}${keep ? `<div class="l3">${keep}</div>` : ''}`;
+    if (m === 'short') { const e2 = LG.querySelector('.l2'); if (e2) e2.classList.toggle('cut', e2.scrollWidth > e2.clientWidth + 1); }   // fade the cut end
   }
   chart.subscribeCrosshairMove(p => {
     hoverPt = p && p.point ? { x: p.point.x, y: p.point.y } : null;
@@ -3144,6 +3162,7 @@
     $$('[data-act="pdd"]').forEach(b => { const on = b.dataset.v === (U.pdhlAll ? 'all' : 'today'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-pdopts]').forEach(e => { e.hidden = !U.pdhl; });
     $$('[data-act="candles"]').forEach(b => { const on = b.dataset.v === (U.candles === 'mono' ? 'mono' : 'color'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $$('[data-act="lgm"][data-v]').forEach(b => { const on = b.dataset.v === lgMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     document.title = (X.titlePre || '') + `${coin(U.sym)} ${S.lastPx ? fp(S.lastPx) : ''} · ${R.on ? 'Replay' : 'Desk'} · ReplayDesk`;
     $$('.wl-row').forEach(r => r.classList.toggle('on', r.dataset.s === U.sym));
   }
@@ -3358,6 +3377,7 @@
       else if (act === 'more') { const p = $('[data-morepop]'); p.hidden = !p.hidden; a.setAttribute('aria-expanded', String(!p.hidden)); if (!p.hidden) moreUI(); }
       else if (act === 'btsz') { U.btMin = a.dataset.v || 'auto'; saveUI(); headUI(); prim.req(); legend(); }
       else if (act === 'pdd') { U.pdhlAll = a.dataset.v === 'all'; saveUI(); headUI(); pdCheck(); prim.req(); legend(); }
+      else if (act === 'lgm') { if (!a.closest('[data-legend]') || e.detail === 0) setLg(a.dataset.v); }   // the legend's button acts on the press (keyboard: here)
       else if (act === 'vpm') { U.vpMode = a.dataset.v === 'day' ? 'day' : 'vis'; saveUI(); headUI(); prim.req(); legend(); }
       else if (act === 'candles') { U.candles = a.dataset.v === 'mono' ? 'mono' : 'color'; saveUI(); headUI(); applyTheme(); }
       else if (act === 'ofbin') { symList('binance').then(l => { if (l.some(s => s.s === U.sym)) setSymbol(U.sym, 'binance'); else toast(mktName(U.sym) + ' is not listed on Binance futures, so there is no order flow for it here.'); }, () => setSymbol(U.sym, 'binance')); }
@@ -3443,6 +3463,7 @@
     else if (k === 'ArrowRight' && R.on) { e.preventDefault(); pausePlay(); step(); }
     else if (k === 'ArrowLeft' && R.on) { e.preventDefault(); stepBack(); }
     else if ((k === 'Delete' || k === 'Backspace') && SEL) { e.preventDefault(); removeSel(); }
+    else if (k === 'd' || k === 'D') setLg();   // Details: All → Short → Off
     else { const map = { p: 'pen', t: 'trend', z: 'zig', h: 'hline', r: 'ray', b: 'rect', f: 'fib', m: 'measure', l: 'long', s: 'short' }; if (map[k.toLowerCase()]) setTool(map[k.toLowerCase()]); }
   });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) root.classList.remove('full'); });

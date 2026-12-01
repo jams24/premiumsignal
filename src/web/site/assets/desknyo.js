@@ -428,9 +428,9 @@
     if (!P.calls) return '';
     const oc = openCall(), btn = (s, t) => `<button type="button" class="lg-btn" data-nyo-call="${s}">${t}</button>`;
     let s = '';
-    if (oc) s += `<span class="dk-wstory">🎯 <b>Your call</b> for ${dname(oc.d0)}${oc.at08 ? ' · it’s 08:00 New York' : ` · 08:00 NY in ${span(oc.T.ny - u.nowT())}`}: ${btn(1, '▲ Buy')} ${btn(-1, '▼ Sell')} ${btn(0, 'Skip')}${short ? '' : ' · the plan’s read for today shows after you call'}</span>`;
+    if (oc) s += `<span class="dk-wstory lg-keep">🎯 <b>Your call</b> for ${dname(oc.d0)}${oc.at08 ? ' · it’s 08:00 New York' : ` · 08:00 NY in ${span(oc.T.ny - u.nowT())}`}: ${btn(1, '▲ Buy')} ${btn(-1, '▼ Sell')} ${btn(0, 'Skip')}${short ? '' : ' · the plan’s read for today shows after you call'}</span>`;
     const uc = undoCall();
-    if (uc) s += `<span class="dk-wstory">🎯 You called <b>${callWord(uc.c.side)}</b>${short ? '' : ` for ${dname(uc.d0)}`} · misclick? ${[1, -1, 0].filter(v => v !== uc.c.side).map(v => `<button type="button" class="lg-btn" data-nyo-chg="${v}">${callWord(v)}</button>`).join(' ')}${short ? '' : ' (30 s to change it, marked as changed)'}</span>`;
+    if (uc) s += `<span class="dk-wstory lg-keep">🎯 You called <b>${callWord(uc.c.side)}</b>${short ? '' : ` for ${dname(uc.d0)}`} · misclick? ${[1, -1, 0].filter(v => v !== uc.c.side).map(v => `<button type="button" class="lg-btn" data-nyo-chg="${v}">${callWord(v)}</button>`).join(' ')}${short ? '' : ' (30 s to change it, marked as changed)'}</span>`;
     const S = callRows().filter(q => q.done), sum = f => S.reduce((a, q) => a + f(q), 0);
     if (S.length) {
       const k = S.filter(q => !q.side).length, w = S.filter(q => q.side && q.you > 0).length, l = S.filter(q => q.side && q.you < 0).length, Y = sum(q => q.you), ch = S.filter(q => q.c.was != null).length;
