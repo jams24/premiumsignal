@@ -52,17 +52,17 @@
     for (const h of mine()) {
       if (h.t0 > t) continue;
       const L = h.side === 1, good = h.pnl > 0;
-      out.push({ t: h.t0, position: L ? 'belowBar' : 'aboveBar', color: COL.pri, shape: L ? 'arrowUp' : 'arrowDown', text: L ? 'Buy' : 'Sell' });
-      if (h.t1 <= t) out.push({ t: h.t1, position: L ? 'aboveBar' : 'belowBar', color: good ? COL.up : COL.down, shape: 'circle', text: h.r != null ? sgnR(h.r) : money(h.pnl, true) });
+      out.push({ t: h.t0, position: L ? 'belowBar' : 'aboveBar', color: COL.pri, shape: L ? 'arrowUp' : 'arrowDown', text: L ? 'Buy' : 'Sell', tm: true });
+      if (h.t1 <= t) out.push({ t: h.t1, position: L ? 'aboveBar' : 'belowBar', color: good ? COL.up : COL.down, shape: 'circle', text: h.r != null ? sgnR(h.r) : money(h.pnl, true), tm: true });
     }
     const md = R.on ? 'replay' : 'live';
-    for (const p of acct().pos) if (p.sym === U.sym && p.mode === md && p.t <= t) out.push({ t: p.t, position: p.side === 1 ? 'belowBar' : 'aboveBar', color: COL.pri, shape: p.side === 1 ? 'arrowUp' : 'arrowDown', text: p.side === 1 ? 'Buy' : 'Sell' });
+    for (const p of acct().pos) if (p.sym === U.sym && p.mode === md && p.t <= t) out.push({ t: p.t, position: p.side === 1 ? 'belowBar' : 'aboveBar', color: COL.pri, shape: p.side === 1 ? 'arrowUp' : 'arrowDown', text: p.side === 1 ? 'Buy' : 'Sell', tm: true });
     return out;
   });
   X.draw.push((g, W, z) => {
     const COL = RD.COL, t = now(), ok = (...v) => v.every(q => q != null && isFinite(q));
     for (const h of mine()) {
-      if (h.t1 > t || h.t0 > t) continue;
+      if (h.t1 > t || h.t0 > t || (X.tmShown && !X.tmShown(h.t0))) continue;   // hidden with the trade marks (Indicators → Trade history, 🗑 → Trade marks)
       const x0 = RD.t2x(h.t0), x1 = RD.t2x(h.t1), ye = RD.p2y(h.entry), yx = RD.p2y(h.exit);
       if (!ok(x0, x1, ye, yx) || Math.max(x0, x1) < 0 || Math.min(x0, x1) > W) continue;
       const c = h.pnl > 0 ? COL.up : COL.down, xa = Math.min(x0, x1), w = Math.max(4, Math.abs(x1 - x0));

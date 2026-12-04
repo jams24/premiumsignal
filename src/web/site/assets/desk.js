@@ -44,7 +44,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } },
   };
   const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
-    lg: 'all', magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
+    lg: 'all', tmarks: true, magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
   if (!TF[U.tf]) U.tf = '15m';
   // frozen trend lines, per exchange | coin | timeframe: { at (when drawn: the clock), tf, last (newest candle used), atr, lines }
   const TLF = { live: store.get('rd-tl-v1', {}), replay: {} };
@@ -59,6 +59,15 @@
   // draw: [(g, W, z)] painted on the chart (z 'bottom' under the candles, 'top' over them) · smcOff: the coach draws the SMC itself
   // legend: [() => html] more on the legend's second line · chartChips: [(price) => [label, run]] more "Chart:" chips in the menu
   const X = { lines: [], marks: [], bottom: {}, ev: {}, menu: [], quickReal: null, realActive: null, realSize: null, draw: [], smcOff: false, legend: [], chartChips: [] };
+  // your trade history on the chart: every mark tagged tm (paper journal Buy / Sell and results, the bot's signals, trades and
+  // exits). Indicators → Trade history switches them all off; Clear (🗑 menu, the legend's "trade marks · Clear") hides this coin's up to now and
+  // new ones still show. Live clears are kept per coin; in a replay a clear is up to the replay clock and lasts this visit.
+  const TMC = store.get('rd-tmclr', {}), TMR = {};
+  const tmClr = () => (R.on ? TMR : TMC);
+  const tmShown = t => !!U.tmarks && !(tmClr()[U.sym] >= t);
+  X.tmShown = tmShown;
+  X.tmAdopt = o => { for (const k in o) if (o[k] > 0) TMC[k] = Math.max(TMC[k] || 0, o[k]); store.set('rd-tmclr', TMC); };
+  X.tmUnclear = sym => { if (TMC[sym] || TMR[sym]) { delete TMC[sym]; delete TMR[sym]; store.set('rd-tmclr', TMC); setMarkers(); prim.req(); legend(); } };
   const emit = (n, a) => { for (const f of X.ev[n] || []) { try { f(a); } catch (e) { console.error(e); } } };
   // ⚡ plan on the chart: entry → stop → target, then confirm (paper, or the admin's real review)
   const Q = { on: false, stage: '', side: 0, entry: null, sl: null, tp: null, mkt: false, real: false, margin: null, lev: null, el: null };
@@ -2499,10 +2508,11 @@
   function tick(i, on) { if (i && i.checked !== on) { i.checked = on; i.dispatchEvent(new Event('change', { bubbles: true })); } }
   function setInd(k, on) { const i = $(`[data-indpop] [data-ind="${k}"]`); if (i) tick(i, on); else U[k] = on; }
   function clearAsk() {
-    const sym = U.sym, n = (DRAW[sym] || []).length, sb = sessBox(), ov = CLEAN.filter(k => U[k]).length + (sb && sb.checked ? 1 : 0);
-    const what = [n ? `${n} drawing${n === 1 ? '' : 's'}` : '', ov ? `${ov} indicator${ov === 1 ? '' : 's'} on the candles` : ''].filter(Boolean).join(' and ');
-    if (!what) { hint(`Nothing to clear on ${esc(sym)}: no drawings and no indicators on the candles`, [['OK', () => hint()]]); return; }
-    hint(`Clear ${esc(sym)}? ${what}`, [n ? [`Drawings${ov ? ' only' : ''}`, () => clearRun(false)] : null, ov ? [n ? 'Drawings + indicators' : 'Indicators off', () => clearRun(true)] : null, ['Cancel', () => hint()]].filter(Boolean));
+    const sym = U.sym, n = (DRAW[sym] || []).length, sb = sessBox(), ov = CLEAN.filter(k => U[k]).length + (sb && sb.checked ? 1 : 0), tm = tmCount(false);
+    const w = [n ? `${n} drawing${n === 1 ? '' : 's'}` : '', ov ? `${ov} indicator${ov === 1 ? '' : 's'} on the candles` : '', tm ? `${tm} trade mark${tm === 1 ? '' : 's'}` : ''].filter(Boolean);
+    const what = w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join('');
+    if (!what) { hint(`Nothing to clear on ${esc(sym)}: no drawings, no indicators on the candles and no trade marks`, [['OK', () => hint()]]); return; }
+    hint(`Clear ${esc(sym)}? ${what}`, [n ? [`Drawings${ov ? ' only' : ''}`, () => clearRun(false)] : null, ov ? [n ? 'Drawings + indicators' : 'Indicators off', () => clearRun(true)] : null, tm ? ['Trade marks', clearTm] : null, ['Cancel', () => hint()]].filter(Boolean));
   }
   function clearRun(all) {
     const sym = U.sym, kept = DRAW[sym] || [], snap = {}, sb = sessBox(), sWas = !!(sb && sb.checked);
@@ -3080,10 +3090,30 @@
     for (const m of OFX.abs) if (m.t >= first) M.push({ time: m.t / 1000, position: m.side === 1 ? 'belowBar' : 'aboveBar', color: m.side === 1 ? COL.up : COL.down, shape: m.side === 1 ? 'arrowUp' : 'arrowDown', text: 'absorb' });
     // extension marks: { t (ms), position, color, shape, text } — snapped to the chart's candle, never past the replay clock
     const last = S.bars.length ? S.bars[S.bars.length - 1][0] : 0, now = nowT();
-    for (const f of X.marks) { try { for (const m of f()) if (m.t >= first && m.t <= now && bucket(m.t, U.tf) <= last) M.push({ time: bucket(m.t, U.tf) / 1000, position: m.position, color: m.color, shape: m.shape, text: m.text, ...(m.size ? { size: m.size } : {}) }); } catch (e) { console.error(e); } }
+    for (const f of X.marks) { try { for (const m of f()) if (m.t >= first && m.t <= now && bucket(m.t, U.tf) <= last && !(m.tm && !tmShown(m.t))) M.push({ time: bucket(m.t, U.tf) / 1000, position: m.position, color: m.color, shape: m.shape, text: m.text, ...(m.size ? { size: m.size } : {}) }); } catch (e) { console.error(e); } }
     M.sort((a, b) => a.time - b.time);
     markers.setMarkers(M);
   }
+
+  // trade marks on the loaded candles up to the clock: the ones showing, or (ignoreClear) all of them while the switch is on
+  function tmCount(ignoreClear) {
+    if (!U.tmarks || !S.bars.length) return 0;
+    const first = S.bars[0][0], last = S.bars[S.bars.length - 1][0], now = nowT(), c = tmClr()[U.sym] || 0; let n = 0;
+    for (const f of X.marks) { try { for (const m of f()) if (m.tm && m.t >= first && m.t <= now && bucket(m.t, U.tf) <= last && (ignoreClear || !(c >= m.t))) n++; } catch (e) { /* reported where it paints */ } }
+    return n;
+  }
+  function tmClear(sym, t) { const c = tmClr(); if (t) c[sym] = t; else delete c[sym]; if (!R.on) store.set('rd-tmclr', TMC); setMarkers(); prim.req(); legend(); }
+  function clearTm() {
+    const sym = U.sym, n = tmCount(false), was = tmClr()[sym] || 0; if (!n) return;
+    tmClear(sym, nowT());
+    hint(`${esc(sym)}: ${n} trade mark${n === 1 ? '' : 's'} hidden · new trades still show`, [['Undo', () => { tmClear(sym, was); hint(); }], ['OK', () => hint()]]);
+  }
+  X.legend.push(() => {   // "5 trade marks · Clear" while this coin shows some; after a clear, the way back
+    const n = tmCount(false);
+    if (n) return `<button type="button" class="lg-btn" data-act="tmclr" title="Hide the trade marks on this coin up to now (your paper trades; for admins the bot's signals, trades and exits). New trades still show. Also in the 🗑 menu; Indicators → Trade history turns them all off.">${n} trade mark${n === 1 ? '' : 's'} · Clear</button>`;
+    const h = tmClr()[U.sym] ? tmCount(true) : 0;
+    return h ? `<button type="button" class="lg-btn m" data-act="tmshow" title="Show the trade marks you cleared on this coin">Show ${h} cleared trade marks</button>` : '';
+  });
 
   // ------------------------------------------------------------------ legend, header, replay controls
   const LG = $('[data-legend]');
@@ -3382,6 +3412,8 @@
       else if (act === 'vpm') { U.vpMode = a.dataset.v === 'day' ? 'day' : 'vis'; saveUI(); headUI(); prim.req(); legend(); }
       else if (act === 'candles') { U.candles = a.dataset.v === 'mono' ? 'mono' : 'color'; saveUI(); headUI(); applyTheme(); }
       else if (act === 'ofbin') { symList('binance').then(l => { if (l.some(s => s.s === U.sym)) setSymbol(U.sym, 'binance'); else toast(mktName(U.sym) + ' is not listed on Binance futures, so there is no order flow for it here.'); }, () => setSymbol(U.sym, 'binance')); }
+      else if (act === 'tmclr') clearTm();
+      else if (act === 'tmshow') tmClear(U.sym, 0);
       else if (act === 'tlredraw') { delete TLF[R.on ? 'replay' : 'live'][U.ex + '|' + U.sym + '|' + U.tf]; if (!R.on) tlSave(); smcSchedule(); }
       else if (act === 'smcall') { if (U.tline) { delete TLF[R.on ? 'replay' : 'live'][U.ex + '|' + U.sym + '|' + U.tf]; if (!R.on) tlSave(); } U.smcAll = a.dataset.v === '1'; if (!smcAny() && !U.smcFvg && !U.tline) { U.smc = true; U.choch = true; U.bos = true; U.eq = true; U.liq = true; }   // FVG / trend lines / CHoCH / BOS alone use it too: don't switch SMC on for them
       saveUI(); headUI(); smcSchedule(); legend(); if (!window.SMC) toast('The SMC overlay did not load. Reload the page.', 'down'); }
@@ -3433,6 +3465,7 @@
   $('[data-tfsel]').addEventListener('change', e => setTF(e.target.value));
   $$('[data-ind]').forEach(i => i.addEventListener('change', () => {
     U[i.dataset.ind] = i.checked; saveUI(); headUI();
+    if (i.dataset.ind === 'tmarks') { setMarkers(); prim.req(); legend(); return; }
     if (i.dataset.ind === 'volMa' || i.dataset.ind === 'volHi') volSet();
     else if (i.dataset.ind === 'vol') { volSet(); cs.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: U.vol ? 0.18 : 0.06 } }); }
     else if (i.dataset.ind === 'smc') { U.choch = U.smc; U.bos = U.smc; U.eq = U.smc; U.liq = U.smc; saveUI(); headUI(); smcSchedule(); }
@@ -3490,7 +3523,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (R.on) saveR(); saveAcctNow(); emit('hide'); } if (!document.hidden) pollLive(); });   // the live feed checks itself on return
 
   // ------------------------------------------------------------------ start
-  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
+  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
     // the admin layer's handles (deskadmin.js loads after this file)
     ext: X, watchlist: () => WL.slice(), renderWatch, on: (n, f) => { (X.ev[n] = X.ev[n] || []).push(f); }, openAt, syncLines, setMarkers, openSheet, closeSheets, sideTab, openModal, closeModals,
     startPick, clearPick, hint, toast, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },

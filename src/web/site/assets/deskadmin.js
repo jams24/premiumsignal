@@ -676,7 +676,7 @@
   // the bot sends signal / trade times as epoch ms (simApi iso()); older rows or other callers may send ISO text: read both
   const tms = v => (v == null || v === "" ? NaN : typeof v === "number" ? v : /^\d{9,}$/.test(String(v)) ? +v : Date.parse(v));
   const G = { tab: store.get('rd-adm-sigtab', 'sig'), days: store.get('rd-adm-sigdays', 14), q: '', sigs: [], trades: [], at: 0, err: null, busy: false, show: store.get('rd-adm-sigmarks', true),
-    cleared: store.get('rd-adm-sigclr', null) || {} };   // { SUIUSDT: t } bot tags up to t hidden on that coin (Clear on the chart)
+    cleared: store.get('rd-adm-sigclr', null) || {} };   // { SUIUSDT: t } from the old 🤖 Clear: moved into the desk's trade-marks clear on load
   const saveClr = () => store.set('rd-adm-sigclr', G.cleared);
   const sigBox = $('[data-sigs]');
   async function loadSigs(force) {
@@ -722,35 +722,18 @@
   const kept = t => !(G.cleared[RD.U.sym] >= t);
   function tagList(all) {   // all: ignore Clear (to count what it hides)
     const C = RD.COL, M = [];
-    for (const s of G.sigs) if (onChart(s.symbol) && (all || kept(tms(s.t)))) M.push({ t: tms(s.t), position: 'aboveBar', color: C.warn, shape: 'arrowDown', text: 'Signal' + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : '') });
+    for (const s of G.sigs) if (onChart(s.symbol) && (all || kept(tms(s.t)))) M.push({ t: tms(s.t), position: 'aboveBar', color: C.warn, shape: 'arrowDown', text: 'Signal' + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : ''), tm: true });
     for (const t of G.trades) if (onChart(t.symbol) && (all || kept(tms(t.t)))) {
       const sh = t.direction === 'short';
-      M.push({ t: tms(t.t), position: sh ? 'aboveBar' : 'belowBar', color: C.pri, shape: sh ? 'arrowDown' : 'arrowUp', text: `Bot ${t.direction}` });
-      if (t.t1) M.push({ t: tms(t.t1), position: sh ? 'belowBar' : 'aboveBar', color: (+t.pnl || 0) >= 0 ? C.up : C.down, shape: 'circle', text: 'Exit ' + (t.pnl != null ? sgn(+t.pnl) : '') });
+      M.push({ t: tms(t.t), position: sh ? 'aboveBar' : 'belowBar', color: C.pri, shape: sh ? 'arrowDown' : 'arrowUp', text: `Bot ${t.direction}`, tm: true });
+      if (t.t1) M.push({ t: tms(t.t1), position: sh ? 'belowBar' : 'aboveBar', color: (+t.pnl || 0) >= 0 ? C.up : C.down, shape: 'circle', text: 'Exit ' + (t.pnl != null ? sgn(+t.pnl) : ''), tm: true });
     }
     return M;
   }
   RD.ext.marks.push(() => (G.show ? tagList() : []));
-  // the legend: "🤖 3 bot tags · Clear" while tags are on this chart; after a clear, a way back
-  const shownTags = () => { const now = RD.util.nowT(); return tagList().filter(m => m.t <= now).length; };
-  const hiddenTags = () => { if (!G.cleared[RD.U.sym]) return 0; const now = RD.util.nowT(); return tagList(true).filter(m => m.t <= now).length - shownTags(); };
-  if (RD.ext.legend) RD.ext.legend.push(() => {
-    if (!G.show) return '';
-    const n = shownTags(), h = hiddenTags();
-    if (n) return `<button type="button" class="lg-btn" data-lg-tags="clear" title="Hide the bot's signal and trade tags on this coin. New trades still show.">🤖 ${n} bot tag${n === 1 ? '' : 's'} · Clear</button>`;
-    if (h) return `<button type="button" class="lg-btn m" data-lg-tags="show" title="Show the bot tags you cleared on this coin">🤖 Show ${h} cleared</button>`;
-    return '';
-  });
-  function setCleared(sym, t) {
-    if (t) G.cleared[sym] = t; else delete G.cleared[sym];
-    saveClr(); markKey = ''; marksTick(); RD.legend(); if (sigVisible()) renderSigs();
-  }
-  document.addEventListener('click', e => {
-    const b = e.target.closest('[data-lg-tags]'); if (!b) return;
-    e.stopPropagation();
-    if (b.dataset.lgTags === 'clear') { setCleared(RD.U.sym, Math.max(Date.now(), RD.util.nowT())); RD.toast(`Bot tags cleared on ${RD.util.coin(RD.U.sym)}. New trades still show; "Show cleared" in the legend brings these back.`); }
-    else setCleared(RD.U.sym, 0);
-  });
+  // Clear / Show cleared for these tags is the desk's "trade marks · Clear" legend button (they are tagged tm). Clears made with the old
+  // 🤖 button move over to it once.
+  if (Object.keys(G.cleared).length && RD.ext.tmAdopt) { RD.ext.tmAdopt(G.cleared); G.cleared = {}; saveClr(); }
   let markKey = '';
   function marksTick() {   // markers follow new candles and the replay clock (they never show what is still in the future)
     const b = RD.S.bars, k = `${RD.U.sym}|${RD.U.tf}|${b.length}|${b.length ? b[0][0] : 0}|${Math.floor(RD.util.nowT() / MIN)}|${G.at}|${G.show}|${G.cleared[RD.U.sym] || 0}`;
@@ -862,6 +845,7 @@
     if (sga) {
       const [sym, ts, ex] = sga.dataset.sgo.split('|'), when = +ts, act = t.closest('[data-sgact]');
       if (G.cleared[pair(sym)]) { delete G.cleared[pair(sym)]; saveClr(); markKey = ''; }   // opened to review: its tags come back
+      if (RD.ext.tmUnclear) RD.ext.tmUnclear(pair(sym));
       if (act && act.dataset.sgact === 'replay') { if (!isFinite(when) || when <= 0) { RD.toast('This row has no readable time, so the replay cannot start.', 'down'); return; } RD.openAt(pair(sym), ex || RD.U.ex, when); if (phone()) RD.closeSheets(); }
       else { if (RD.R.on) RD.exitReplay(); RD.setSymbol(pair(sym), ex || undefined); if (phone()) RD.closeSheets(); }
       setTimeout(renderSigs, 50);
