@@ -3158,7 +3158,7 @@
   const LGW = { all: 'All', short: 'Short', off: 'Off' }, LGN = { all: 'short', short: 'off', off: 'all' };
   const LGTIP = 'Details: what this text over the chart shows. All: everything. Short: one line of numbers (plan totals, trade stories and their buttons only in All). Off: just the market and its prices. Click to switch All → Short → Off, or press D. Also under Indicators → Details. An open 🎯 call always shows.';
   const lgMode = () => (U.lg === 'short' || U.lg === 'off' ? U.lg : 'all');
-  function setLg(v) { U.lg = LGW[v] ? v : LGN[lgMode()]; saveUI(); headUI(); legend(); }
+  function setLg(v) { U.lg = LGW[v] ? v : LGN[lgMode()]; saveUI(); headUI(); legend(); emit('lg'); }   // the Compare chart follows it until its own is picked
   LG.addEventListener('pointerdown', e => { if (e.button === 0 && e.target.closest('[data-act="lgm"]')) { e.preventDefault(); setLg(); } });   // on the press: the legend repaints on every tick
   function legend() {
     const b = hoverBar || lastBar(); if (!b) { LG.innerHTML = ''; return; }

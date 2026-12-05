@@ -176,6 +176,7 @@
   const SPANS = [30, 90, 180, 365];
   if (!SPANS.includes(P.days)) P.days = 90;
   if (!(P.risk > 0)) P.risk = 50;
+  const PM = P;   // the main chart's settings (a Compare chart passes its own: HO.P)
   const TESTED = 'Our own rules, tested before trading them: Binance BTC 1-minute candles, Jan 2023 – Oct 2026, every weekday, fees in. ▼ SELL 288 trades, 56% won, +0.07R a trade (normal / busy mornings +0.15R, thin about 0). ▲ BUY 43 trades, +0.31R a trade. Both together +32R = +$1,609 at $50 risk, about $35 a month, with losing stretches: 2025 −$223, worst drop −$695, 17 of 46 months down. ETH and SOL made a little, BNB, DOGE and ADA lost: this is a BTC plan. Accumulation days (a SELL day after a tight New York session, thin top on the morning profile) still sell; the BUY they point to is only recorded: it beat the SELL in 2023–25 but lost all 5 BTC accumulation days of 2026. Paper-trade it before real money.';
   const fp = v => u.fp(v), sg = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d);
   const usd = r => (r >= 0 ? '+$' : '−$') + Math.abs(r * P.risk).toFixed(0);
@@ -188,8 +189,9 @@
   // make(HO): the plan on one chart — its candles, every day's read and trade, the boxes, marks and legend. HO = { sym(), ex(),
   // tf(), on() (its tick), loud (toasts + replay pause), t2x(t), p2y(p), box, hoverPt(), hoverBar(), fp(v), redraw(), legend() } and,
   // on the main chart only, the 🎯 calls and the picked trade: callOf(d0), hideDay(d0), openCall(), onReset(), score(clock), after(),
-  // focus(), focused(), extraMarks(), extra(short). The settings (sides, thin, days, risk, today) are the main chart's P.
+  // focus(), focused(), extraMarks(), extra(short). The settings (sides, thin, days, risk, today): HO.P, else the main chart's P.
   function make(HO) {
+    const P = HO.P || PM, usd = r => (r >= 0 ? '+$' : '−$') + Math.abs(r * P.risk).toFixed(0);   // this chart's sides / thin / today / days / risk
     const fp = v => HO.fp(v), focus = () => (HO.focus ? HO.focus() : null), hide = d0 => !!(HO.hideDay && HO.hideDay(d0));
     const tfOk = () => !!(u.TF[HO.tf()] && u.TF[HO.tf()].ms <= 4 * HOUR);
     const want = () => HO.on() && HO.ex() !== 'fx';

@@ -27,6 +27,14 @@
     C.ind && typeof C.ind === 'object' ? C.ind : { smc: C.smc !== false, choch: C.smc !== false, bos: C.smc !== false });
   if (C.ind && typeof C.ind === 'object' && !('eq' in C.ind)) I.eq = !!I.smc;   // saved before EQH / EQL had a tick: SMC drew them
   C.ind = I;
+  // the sub-settings (VP range, big-trade size, SMC Recent / Whole chart, A+ / RD / trade-mark / NY plan options): this chart's own,
+  // starting from the main chart's (Same as main copies them again)
+  const SUBS = () => { const N = Object.assign({ sell: true, buy: true, thin: true, today: true, days: 90, risk: 50 }, RD.store.get('rd-nyo-v1', null) || {}, window.__rdNyo ? window.__rdNyo.P : {});
+    return { smcAll: !!U.smcAll, smcTaken: U.smcTaken !== false, btMin: U.btMin || 'auto', vpMode: U.vpMode === 'day' ? 'day' : 'vis', aplusDone: U.aplusDone !== false, poiAll: !!U.poiAll,
+      winsAp: U.winsAp !== false, winsRd: U.winsRd !== false, winsLoss: !!U.winsLoss, nySell: N.sell !== false, nyBuy: N.buy !== false, nyThin: N.thin !== false, nyToday: N.today !== false,
+      nyDays: [30, 90, 180, 365].includes(+N.days) ? +N.days : 90, nyRisk: +N.risk > 0 ? +N.risk : 50 }; };
+  for (const [k, v] of Object.entries(SUBS())) if (!(k in I)) I[k] = v;
+  const NYP = { get sell() { return !!I.nySell; }, get buy() { return !!I.nyBuy; }, get thin() { return !!I.nyThin; }, get today() { return !!I.nyToday; }, get days() { return I.nyDays; }, get risk() { return I.nyRisk; } };   // the NY plan's settings on this chart
   const save = () => RD.store.set('rd-cmp-v1', { on: C.on, sym: C.sym, tf: C.tf, ind: I, lg: C.lg || '' });
   const smcAny = () => !!(I.smc || I.choch || I.bos || I.eq || I.liq || I.zz || I.ob || I.kpoi);
   const ctf = () => C.tf || U.tf;
@@ -50,12 +58,14 @@
     ['cvd', 'CVD line', 'The deltas added up from the first loaded candle, in a pane of its own: read its slope, not its level.', 'sub'],
     ['ofAbs', 'Absorption marks', 'Heavy one-sided market orders (delta at least twice the average) on a candle that still closed the other way. Closed candles only.', 'sub'],
     ['rsi', 'RSI (14)', 'RSI (Relative Strength Index, 14 candles, Wilder\'s smoothing): the size of the recent up-closes against the down-closes, from 0 to 100, as a line in a pane under the chart. Above 70 = stretched up (“overbought”), below 30 = stretched down (“oversold”), 50 = balanced. A reading of the move, not a signal on its own: a stretched RSI can stay stretched in a strong move.'],
-    ['bt', 'Big trades (bubbles)', 'Single market orders as circles where they traded: green = market buy, red = market sell, bigger = bigger order. Past days from the exchange\'s daily trade file, today from our server\'s recording and the live trades. Size: the main chart\'s setting (Indicators → Big trades → Size).'],
-    ['vp', 'Volume profile', 'How much traded at each price, as rows; POC = the fullest row, VAH / VAL = the 70% value area. Range: the main chart\'s setting (candles in view or each day).'],
+    ['bt', 'Big trades (bubbles)', 'Single market orders as circles where they traded: green = market buy, red = market sell, bigger = bigger order. Past days from the exchange\'s daily trade file, today from our server\'s recording and the live trades. Size: below.'],
+    { opt: 'btMin', parent: 'bt', label: 'Size', aria: 'Big trade size', tip: 'Auto: about 40 orders an hour for this coin (at most 4 a candle), or a fixed $ size.', vals: [['auto', 'Auto'], ['50000', '$50k'], ['250000', '$250k'], ['1000000', '$1M']] },
+    ['vp', 'Volume profile', 'How much traded at each price, as rows; POC = the fullest row, VAH / VAL = the 70% value area. Range: the candles in view, or each day on its own (1H charts and lower).'],
+    { opt: 'vpMode', parent: 'vp', label: 'Range', aria: 'Volume profile range', vals: [['vis', 'Candles in view'], ['day', 'Each day']] },
     ['ema20', 'EMA 20'], ['ema50', 'EMA 50'], ['ema200', 'EMA 200'],
     ['hilo', 'High / low of the candles in view'],
     ['pdhl', 'Previous day high / low (PDH / PDL)', 'Yesterday\'s high and low (UTC days) of this chart\'s coin. In a replay: the day before the replay clock. Not shown on 1W / 1M.'],
-    ['pdhlAll', 'All days (untick: today only)', 'Ticked: every earlier day on the chart gets its own PDH / PDL (the day before\'s high / low) across that day, fainter than today\'s.', 'sub'],
+    { opt: 'pdhlAll', parent: 'pdhl', label: 'Days', aria: 'PDH / PDL days', tip: 'Today only: just today\'s PDH / PDL. All days: every earlier day on the chart gets its own (the day before\'s high / low) across that day, fainter than today\'s.', vals: [['today', 'Today only'], ['all', 'All days']] },
     ['sess', 'Sessions (Asia, London, New York)', 'Session open / close lines with the main chart\'s session settings (Indicators → Sessions: which sessions, their times, shading). Shown on 1m–4H.'],
     ['ob', 'Order blocks (OB)', 'The last candle against the move that broke structure: blue bull, pink bear. 15 candles long like the FVG boxes, shorter when tapped (dashed) or broken. Overlapping ones drawn as one. Closed candles only.'],
     ['kpoi', 'POI: graded order blocks', 'The untouched order blocks nearest the price (two each side), each graded out of 5 with this chart\'s next slower timeframe (trend, premium / discount, FVG, took liquidity, inducement). Hover the grade in the legend for the ticks.'],
@@ -65,16 +75,33 @@
     'hr',
     ['smc', 'SMC: swing points, zones, liquidity', 'Swing labels, sweeps and supply / demand zones. On also ticks CHoCH, BOS, equal highs / lows and liquidity; off clears all five.'],
     ['choch', 'CHoCH: change of character'], ['bos', 'BOS: break of structure'],
-    ['eq', 'Equal highs / lows (EQH / EQL)', 'Two swing highs (or lows) at about the same price: stops rest just past them. The main chart\'s "keep after price takes them" setting applies.'],
+    ['eq', 'Equal highs / lows (EQH / EQL)', 'Two swing highs (or lows) at about the same price: stops rest just past them.'],
+    ['smcTaken', 'Keep equal lows / highs after price takes them (faded)', 'Off: an equal high / low goes once price trades through it.', 'sub'],
     ['liq', 'Liquidity: BSL / SSL and sweeps', 'Untaken swing highs (buy-side) and lows (sell-side), where stops rest, and where a wick swept one and closed back.'],
-    ['poi', 'RD ▲ / ▼ signal', 'Our own version of the 15m-gap → 1m-CHoCH buy / sell, on this chart\'s coin (1H charts and lower). Sessions: the main chart\'s All hours setting. No sound or replay pause from this chart. Practice: tested ≈ random.'],
+    ['poi', 'RD ▲ / ▼ signal', 'Our own version of the 15m-gap → 1m-CHoCH buy / sell, on this chart\'s coin (1H charts and lower). No sound or replay pause from this chart. Practice: tested ≈ random.'],
+    ['poiAll', 'All hours (not just the London / New York opens)', 'Off: only the signals in the London and New York opening hours, where it was tested.', 'sub'],
     ['zz', 'ZigZag: swing points joined, HH / HL / LH / LL', 'The swing points joined into one line with HH / HL / LH / LL labels, and a dashed leg to the furthest price since the last swing.'],
+    { opt: 'smcAll', label: 'SMC labels', aria: 'How much of the chart SMC labels', tip: 'Recent: the newest structure (last 500 candles), the newest swings, sweeps and gaps. Whole chart: every loaded candle. Also how far back A+ looks.', vals: [['0', 'Recent'], ['1', 'Whole chart']] },
     'hr',
-    ['aplus', 'A+ setups: sweep + 1m CHoCH', 'The classic simulator\'s A+ setups on this chart\'s coin (4H and lower): a structure break, the pullback into premium / discount, a sweep, then a 1-minute close past the last 1-minute swing. Finished setups and Recent / Whole chart follow the main chart\'s settings. No alerts or replay pause from this chart. Practice, not signals: these exact rules lost after fees in our test.'],
-    ['wins', 'Trade marks: A+ and RD ✓ wins', 'Every A+ setup and RD ▲ / ▼ trade that worked on this chart\'s coin, where it was taken, with a faint box to the exit and the result in R. Hover one for its story. Which ones (A+, RD, losing trades too): the main chart\'s ticks under its Trade marks.'],
+    ['aplus', 'A+ setups: sweep + 1m CHoCH', 'The classic simulator\'s A+ setups on this chart\'s coin (4H and lower): a structure break, the pullback into premium / discount, a sweep, then a 1-minute close past the last 1-minute swing. Finished setups: the tick below; how far back: SMC labels Recent / Whole chart. No alerts or replay pause from this chart. Practice, not signals: these exact rules lost after fees in our test.'],
+    ['aplusDone', 'Show finished A+ setups (target / stop hit)', 'Off: only the setups still waiting or running.', 'sub'],
+    ['wins', 'Trade marks: A+ and RD ✓ wins', 'Every A+ setup and RD ▲ / ▼ trade that worked on this chart\'s coin, where it was taken, with a faint box to the exit and the result in R. Hover one for its story. Which ones: the ticks below.'],
+    ['winsAp', 'A+ setups', '', 'sub'], ['winsRd', 'RD ▲ / ▼', '', 'sub'], ['winsLoss', 'Losing trades too (✗, faded)', '', 'sub'],
     ['tmarks', 'Trade history: Buy / Sell, Bot long, Exit marks', 'Your paper trades on this chart\'s coin (Buy / Sell where they opened, the result where they closed, the line between) and, for admins, the bot\'s signals, trades and exits. A 🗑 → Trade marks clear of this coin on the main chart hides them here too.'],
-    ['nyo', 'NY open plan', 'Our New York open plan on this chart\'s coin (4H and lower, not FX): every past setup played out, today\'s levels and read. Sides, thin mornings, days back, risk and today\'s levels: the main chart\'s NY open plan settings. No toasts, replay pause or 🎯 calls from this chart.'],
+    ['nyo', 'NY open plan', 'Our New York open plan on this chart\'s coin (4H and lower, not FX): every past setup played out, today\'s levels and read. No toasts, replay pause or 🎯 calls from this chart.'],
+    ['nySell', '▼ SELL: green yesterday, ranged under PDH (+ 🗂 accumulation BUY record)', '', 'sub', 'nyo'], ['nyBuy', '▲ BUY: broke PDH, POC held above it', '', 'sub', 'nyo'],
+    ['nyThin', 'Thin-morning trades too', 'Off: only the normal / busy mornings.', 'sub', 'nyo'], ['nyToday', 'Today’s levels and read', '', 'sub', 'nyo'],
+    { opt: 'nyDays', parent: 'nyo', label: 'Back', aria: 'How far back', vals: [['30', '30d'], ['90', '90d'], ['180', '180d'], ['365', '1y']] },
+    { num: 'nyRisk', parent: 'nyo', label: 'Risk a trade $' },
   ];
+  const par = p => (p ? ` data-cpar="${p}"` : '');
+  const rowHtml = r => (r === 'hr' ? '<hr>'
+    : r.opt ? `<div class="dk-smcall" role="group" data-copt="${r.opt}"${par(r.parent)} aria-label="${esc(r.aria || r.label)}"${r.tip ? ` title="${esc(r.tip)}"` : ''}><span>${esc(r.label)}</span>${r.vals.map(([v, t]) => `<button type="button" data-cx="opt" data-k="${r.opt}" data-v="${v}">${esc(t)}</button>`).join('')}</div>`
+    : r.num ? `<label class="dk-sub nyo-risk"${par(r.parent)}>${esc(r.label)} <input type="number" min="1" step="1" inputmode="numeric" data-cnum="${r.num}" aria-label="${esc(r.label)}"></label>`
+    : `<label${r[3] ? ' class="dk-sub"' : ''}${par(r[4])}${r[2] ? ` title="${esc(r[2])}"` : ''}><input type="checkbox" data-ci="${r[0]}"> ${esc(r[1])}</label>`);
+  // option groups: what each button stands for in I
+  const optGet = k => (k === 'pdhlAll' ? (I.pdhlAll ? 'all' : 'today') : k === 'smcAll' ? (I.smcAll ? '1' : '0') : String(I[k]));
+  const optSet = (k, v) => { I[k] = k === 'pdhlAll' ? v === 'all' : k === 'smcAll' ? v === '1' : k === 'nyDays' ? +v : v; };
   const pane = document.createElement('div');
   pane.className = 'dk-cmp'; pane.hidden = true; pane.setAttribute('aria-label', 'Compare chart');
   pane.innerHTML = `<div class="cmp-bar">
@@ -93,8 +120,8 @@
   </div>
   <div class="dk-pop cmp-ipop" data-cmp-ipop hidden role="dialog" aria-label="Indicators on the compare chart">
     <div class="cmp-ihd"><b>On this chart</b><button type="button" class="cmp-same" data-cx="indmain" title="Tick the same indicators as the main chart has now (and its Details setting)">Same as main</button></div>
-    <div class="dk-smcall" role="group" aria-label="Details on the compare chart" title="What the text over this chart shows. All: everything. Short: one line. Off: just the coin and its prices. Until you pick one it follows the main chart's (on phones: Short)."><span>Details</span>${['all', 'short', 'off'].map(v => `<button type="button" data-cx="lgm" data-v="${v}">${LGW[v]}</button>`).join('')}</div>
-    ${ROWS.map(r => r === 'hr' ? '<hr>' : `<label${r[3] ? ' class="dk-sub"' : ''}${r[2] ? ` title="${esc(r[2])}"` : ''}><input type="checkbox" data-ci="${r[0]}"> ${esc(r[1])}</label>`).join('')}
+    <div class="dk-smcall cmp-detrow" role="group" aria-label="Details on the compare chart" title="What the text over this chart shows. All: everything. Short: one line. Off: just the coin and its prices. Until you pick one it follows the main chart's (on phones: Short)."><span>Details</span>${['all', 'short', 'off'].map(v => `<button type="button" data-cx="lgm" data-v="${v}">${LGW[v]}</button>`).join('')}</div>
+    ${ROWS.map(rowHtml).join('')}
     <p>Its own ticks: the main chart keeps its own. FVG, trend lines and SMC read closed candles only, so in a replay nothing sees past the clock.</p>
   </div>`;
   chartEl.appendChild(pane);
@@ -124,8 +151,8 @@
     const host = { chart: ch, box, bars: () => C.bars, tf: ctf, ex: () => C.ex, sym: () => C.sym, replay: () => R.on, clock: () => R.clock, now: () => nowT(), legend: () => legendSoon(), p2y, t2l, fp: fpc };
     OFc = ofMake(Object.assign({}, host, { ind: () => ({ of: I.of && C.on, cvd: I.cvd, ofAbs: I.ofAbs }), marks: () => marks(), layout: () => cLayout() }));
     RSIc = rsiMake(Object.assign({}, host, { ind: () => ({ rsi: I.rsi && C.on }), layout: () => cLayout() }));
-    BTc = btMake(Object.assign({}, host, { ind: () => ({ bt: I.bt && C.on, btMin: U.btMin }), req: () => prim.req(), hover: () => C.hp, exName: () => api(C.ex).name }));
-    VPc = vpMake(Object.assign({}, host, { ind: () => ({ vpMode: U.vpMode }), vb: b => OFc.vb(b) }));
+    BTc = btMake(Object.assign({}, host, { ind: () => ({ bt: I.bt && C.on, btMin: I.btMin || 'auto' }), req: () => prim.req(), hover: () => C.hp, exName: () => api(C.ex).name }));
+    VPc = vpMake(Object.assign({}, host, { ind: () => ({ vpMode: I.vpMode }), vb: b => OFc.vb(b) }));
     for (const k in EMAS) es[k] = ch.addSeries(LC.LineSeries, { color: EMAS[k][1], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: !!I[k] });
     mk = typeof LC.createSeriesMarkers === 'function' ? LC.createSeriesMarkers(cs, []) : null;
     cs.attachPrimitive(prim);
@@ -304,15 +331,15 @@
   let runT = null;
   const needRun = () => smcAny() || I.fvg || I.tline || I.pdhl || I.poi;
   // RD ▲ / ▼ for this chart's coin (deskpoi.js loads after this file: made on first use)
-  const rdi = () => C.rd || (RD.rdMake ? (C.rd = RD.rdMake({ sym: () => C.sym, ex: () => C.ex, tf: ctf, on: () => !!I.poi && C.on && !!C.key, want: () => C.on && !!C.key && (!!I.poi || (!!I.wins && U.winsRd !== false)), all: () => !!U.poiAll, loud: false,
+  const rdi = () => C.rd || (RD.rdMake ? (C.rd = RD.rdMake({ sym: () => C.sym, ex: () => C.ex, tf: ctf, on: () => !!I.poi && C.on && !!C.key, want: () => C.on && !!C.key && (!!I.poi || (!!I.wins && I.winsRd !== false)), all: () => !!I.poiAll, loud: false,
     t2x, p2y, bars: () => C.bars, box, chart: ch, req: () => prim.req(), marks: () => marks(), legend: () => legendSoon(), fp: fpc })) : null);
   // A+ setups, A+ / RD ✓ trade marks and the NY open plan for this chart's coin (made on first use, like RD): the main chart's code,
   // quiet here (no toasts, alerts, replay pauses or 🎯 calls)
   const live = () => C.on && !!C.key;
   const ho = () => ({ sym: () => C.sym, ex: () => C.ex, tf: ctf, t2x, p2y, bars: () => C.bars, box, chart: ch, req: () => prim.req(), marks: () => marks(), legend: () => legendSoon(), fp: fpc, hoverPt: () => C.hp, hoverBar: () => C.hover, loud: false });
-  const api2 = () => C.ap || (RD.aplusMake && ch ? (C.ap = RD.aplusMake(Object.assign(ho(), { on: () => !!I.aplus && live(), want: () => live() && (!!I.aplus || (!!I.wins && U.winsAp !== false)), done: () => U.aplusDone !== false, all: () => !!U.smcAll }))) : null);
-  const wii = () => C.wi || (RD.winsMake && ch ? (C.wi = RD.winsMake({ on: () => !!I.wins && live(), ap: () => (C.ap ? C.ap.M : null), rd: () => (C.rd ? C.rd.M : null), poiAll: () => !!U.poiAll, tf: ctf, t2x, p2y, hoverPt: () => C.hp, hoverBar: () => C.hover, box, fp: fpc })) : null);
-  const nyi = () => C.ny || (RD.nyoMake && ch ? (C.ny = RD.nyoMake(Object.assign(ho(), { on: () => !!I.nyo && live(), redraw: () => { prim.req(); marks(); legendSoon(); } }))) : null);
+  const api2 = () => C.ap || (RD.aplusMake && ch ? (C.ap = RD.aplusMake(Object.assign(ho(), { on: () => !!I.aplus && live(), want: () => live() && (!!I.aplus || (!!I.wins && I.winsAp !== false)), done: () => I.aplusDone !== false, all: () => !!I.smcAll }))) : null);
+  const wii = () => C.wi || (RD.winsMake && ch ? (C.wi = RD.winsMake({ on: () => !!I.wins && live(), ap: () => (C.ap ? C.ap.M : null), rd: () => (C.rd ? C.rd.M : null), poiAll: () => !!I.poiAll, opt: k => I[k], tf: ctf, t2x, p2y, hoverPt: () => C.hp, hoverBar: () => C.hover, box, fp: fpc })) : null);
+  const nyi = () => C.ny || (RD.nyoMake && ch ? (C.ny = RD.nyoMake(Object.assign(ho(), { on: () => !!I.nyo && live(), P: NYP, redraw: () => { prim.req(); marks(); legendSoon(); } }))) : null);
   function rdLoad() { if (!ch) return; const r = I.poi || I.wins ? rdi() : C.rd; if (r) r.load(); }
   function extLoad() {   // RD, A+, the trade marks that borrow them, and the NY plan: each reads (or lets go of) its candles
     if (!ch) return;
@@ -327,7 +354,7 @@
   function indRun() {
     C.A = null; C.F = null; C.TL = null; C.P = null;
     const B = C.bars, tf = ctf(); let n = B.length; if (n && nextB(B[n - 1][0], tf) > nowT()) n--;
-    const base = B.slice(Math.max(0, n - 500), n).map(b => [b[0], b[1], b[2], b[3], b[4], b[5]]);
+    const base = B.slice(Math.max(0, n - (I.smcAll ? 6000 : 500)), n).map(b => [b[0], b[1], b[2], b[3], b[4], b[5]]);   // Recent: last 500 · Whole chart: all loaded
     if (I.fvg && base.length >= 3) C.F = fvgScan(base, tf);
     if (I.tline && base.length >= 12 && C.key === C.ex + '|' + C.sym + '|' + tf) {
       // frozen like the main chart's, in the same store (per coin + timeframe): the main chart's top-down shows them
@@ -368,8 +395,8 @@
     if (!mk) return;
     const M = [], r = C.A, first = C.bars.length ? C.bars[0][0] : 0;
     if (r && I.smc) {
-      for (const s of r.swings.slice(-30)) if (s.t >= first) M.push({ time: s.t / 1000, position: s.side === 'H' ? 'aboveBar' : 'belowBar', color: s.side === 'H' ? COL.down : COL.up, shape: 'circle', size: 0.4, text: s.label });
-      for (const w of r.sweeps.slice(-5)) if (w.t >= first) M.push({ time: w.t / 1000, position: w.dir === -1 ? 'aboveBar' : 'belowBar', color: COL.warn, shape: w.dir === -1 ? 'arrowDown' : 'arrowUp', text: 'sweep' });
+      for (const s of I.smcAll ? r.swings : r.swings.slice(-40)) if (s.t >= first) M.push({ time: s.t / 1000, position: s.side === 'H' ? 'aboveBar' : 'belowBar', color: s.side === 'H' ? COL.down : COL.up, shape: 'circle', size: 0.4, text: s.label });
+      for (const w of I.smcAll ? r.sweeps : r.sweeps.slice(-6)) if (w.t >= first) M.push({ time: w.t / 1000, position: w.dir === -1 ? 'aboveBar' : 'belowBar', color: COL.warn, shape: w.dir === -1 ? 'arrowDown' : 'arrowUp', text: 'sweep' });
     }
     if (OFc) { OFc.X.abs = OFc.abs(); for (const m of OFc.X.abs) if (m.t >= first) M.push({ time: m.t / 1000, position: m.side === 1 ? 'belowBar' : 'aboveBar', color: m.side === 1 ? COL.up : COL.down, shape: m.side === 1 ? 'arrowUp' : 'arrowDown', text: 'absorb' }); }
     if (I.poi && C.rd && C.bars.length) {   // RD ▲ / ▼ snapped to this chart's candle, never past the clock
@@ -395,8 +422,8 @@
       DRAWN = {};
       if (I.vp && volOK(C.ex, C.sym)) one(() => { VPc.draw(g, W); DRAWN.vp = !!VPc.X; }); else if (VPc.X) VPc.clear();
       if (I.sess && RD.sessPaint) one(() => RD.sessPaint(g, W, 'bottom', sctx()));
-      if (I.fvg && C.F) one(() => { DRAWN.fvg = PAINT.fvg(g, W, { ms: TF[ctf()].ms, list: C.F.filter(f => !f.filled).slice(-8), t2x, p2y }); });
-      if (smcAny() && C.A) one(() => { DRAWN.smc = PAINT.smc(g, W, { r: C.A, all: false, smc: I.smc, taken: U.smcTaken, choch: I.choch, bos: I.bos, eq: I.eq, liq: I.liq, zz: I.zz, ob: I.ob, poi: I.kpoi ? C.P : null, bars: C.bars, t2x, p2y }); });
+      if (I.fvg && C.F) one(() => { DRAWN.fvg = PAINT.fvg(g, W, { ms: TF[ctf()].ms, list: I.smcAll ? C.F : C.F.filter(f => !f.filled).slice(-8), t2x, p2y }); });
+      if (smcAny() && C.A) one(() => { DRAWN.smc = PAINT.smc(g, W, { r: C.A, all: !!I.smcAll, smc: I.smc, taken: I.smcTaken !== false, choch: I.choch, bos: I.bos, eq: I.eq, liq: I.liq, zz: I.zz, ob: I.ob, poi: I.kpoi ? C.P : null, bars: C.bars, t2x, p2y }); });
       if (I.poi && C.rd) one(() => C.rd.draw(g, W, 'bottom'));
       ext(g, W, z, one);
     } else {
@@ -480,8 +507,11 @@
     $('[data-cmp-name]', pane).textContent = coin(C.sym);
     const sel = $('[data-cmp-tf]', pane); sel.value = C.tf; sel.options[0].textContent = `= Main (${U.tf})`;
     $$('[data-ci]', ipop).forEach(i => { i.checked = !!I[i.dataset.ci]; });
+    $$('[data-cx="opt"]', ipop).forEach(b => { const on = b.dataset.v === optGet(b.dataset.k); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $$('[data-cnum]', ipop).forEach(i => { if (document.activeElement !== i) i.value = I[i.dataset.cnum]; });
+    $$('[data-cpar]', ipop).forEach(e => { e.hidden = !I[e.dataset.cpar]; });
     $$('[data-cx="lgm"][data-v]', ipop).forEach(b => { const on = b.dataset.v === lgMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-    const n = ROWS.filter(r => r !== 'hr' && !r[3] && I[r[0]]).length;
+    const n = ROWS.filter(r => Array.isArray(r) && !r[3] && I[r[0]]).length;
     indB.classList.toggle('has', n > 0); indB.title = `Indicators on this chart: ${n} on (its own ticks: the main chart keeps its own)`;
   }
   function show(on) {
@@ -523,12 +553,23 @@
     else if (k === 'vp') prim.req();
     else if (k === 'poi' || k === 'aplus' || k === 'wins' || k === 'nyo') { extLoad(); marks(); prim.req(); }
     else if (k === 'tmarks') { marks(); prim.req(); }
+    else if (k === 'btMin' || k === 'vpMode' || k === 'smcTaken' || k === 'aplusDone') prim.req();
+    else if (k === 'pdhlAll') { pdCheck(); prim.req(); }
+    else if (k === 'poiAll' || k === 'winsAp' || k === 'winsRd' || k === 'winsLoss') {
+      if (k === 'poiAll' && C.rd && C.rd.M.out) { C.rd.M.n = -1; C.rd.analyze(); }   // the hours filter runs inside the read: read again
+      extLoad(); marks(); prim.req();
+    }
+    else if (k === 'nySell' || k === 'nyBuy' || k === 'nyThin' || k === 'nyToday' || k === 'nyRisk') { if (C.ny) C.ny.redraw(); }
+    else if (k === 'nyDays') { if (C.ny) { C.ny.D.res.clear(); C.ny.load(); } }
+    else if (k === 'smcAll') { if (I.tline) forgetLines(); indRun(); }   // more candles for SMC: the trend lines redraw on them too
     else if (k in EMAS) setEMAs();
     else if (k === 'hilo' || k === 'sess') prim.req();
     else indRun();
     syncBar(); legend();
   }
   ipop.addEventListener('change', e => {
+    const nm = e.target.closest('[data-cnum]');
+    if (nm) { const k = nm.dataset.cnum, v = Math.round(+nm.value); if (v > 0 && v < 1e7) { I[k] = v; save(); apply(k); } else nm.value = I[k]; return; }
     const i = e.target.closest('[data-ci]'); if (!i) return;
     const k = i.dataset.ci; I[k] = i.checked;
     if (k === 'smc') { I.choch = I.smc; I.bos = I.smc; I.eq = I.smc; I.liq = I.smc; }
@@ -556,12 +597,14 @@
     if (k === 'x') show(false);
     else if (k === 'pick') { if (pickEl.hidden) openPick(); else pickEl.hidden = true; }
     else if (k === 'ind') indPop(ipop.hidden);
+    else if (k === 'opt') { optSet(b.dataset.k, b.dataset.v); save(); apply(b.dataset.k); }
     else if (k === 'lgm') { if (b.dataset.v) setLg(b.dataset.v); else if (e.detail === 0) setLg(); }   // the legend's button acts on the press (keyboard: here)
     else if (k === 'indmain') {   // the main chart's ticks, copied once (each chart keeps its own after that)
       const ss = window.__rdSess && window.__rdSess.P;
       Object.assign(I, { vol: !!U.vol, ema20: !!U.ema20, ema50: !!U.ema50, ema200: !!U.ema200, hilo: !!U.hilo, pdhl: !!U.pdhl, pdhlAll: U.pdhlAll !== false, sess: !!(ss && ss.on), fvg: !!U.smcFvg, tline: !!U.tline, tlineHtf: U.tlineHtf !== false, smc: !!U.smc, choch: !!U.choch, bos: !!U.bos, eq: !!U.eq, liq: !!U.liq, zz: !!U.zz, ob: !!U.ob,
         volMa: U.volMa !== false, volHi: U.volHi !== false, of: !!U.of, cvd: U.cvd !== false, ofAbs: !!U.ofAbs, rsi: !!U.rsi, bt: !!U.bt, vp: !!U.vp, kpoi: !!U.kpoi, poi: !!U.poi,
         aplus: !!U.aplus, wins: !!U.wins, tmarks: U.tmarks !== false, nyo: !!(window.__rdNyo && window.__rdNyo.P && window.__rdNyo.P.on) });
+      Object.assign(I, SUBS());
       C.lg = U.lg || '';
       save(); setVol(); setEMAs(); if (BTc) BTc.set(); indRun(); syncBar(); legend();
     }
@@ -594,6 +637,7 @@
   });
   RD.on('theme', theme);
   let mkT = null;   // the main chart redid its marks (a paper trade opened / closed, the bot's list came in): this coin's too
+  RD.on('lg', () => { if (C.on && !C.lg) { syncBar(); legend(); } });   // the main chart's Details changed: this one follows it until picked
   RD.on('marks', () => { if (!C.on || !ch || !I.tmarks || mkT) return; mkT = setTimeout(() => { mkT = null; marks(); prim.req(); }, 200); });
   for (const n of ['aplus', 'wins', 'poi']) RD.on(n, () => { if (C.on && ch && (I.aplus || I.wins || I.poi)) { extLoad(); marks(); prim.req(); legendSoon(); } });   // the main chart's sub-ticks these follow
   // live ⇄ replay: drop what is on screen and any load still running at once — a live candle must never show in a replay,

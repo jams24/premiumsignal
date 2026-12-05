@@ -24,7 +24,8 @@
   // the main chart's sub-ticks
   function make(HO) {
     const AP = () => HO.ap() || null, PO = () => HO.rd() || null, fp = v => HO.fp(v);
-    const on = () => HO.on(), apOn = () => on() && U.winsAp !== false, rdOn = () => on() && U.winsRd !== false;
+    const opt = k => (HO.opt ? HO.opt(k) : U[k]);   // winsAp / winsRd / winsLoss: this chart's (Compare has its own)
+    const on = () => HO.on(), apOn = () => on() && opt('winsAp') !== false, rdOn = () => on() && opt('winsRd') !== false;
     const aReady = () => { const a = AP(); return !!(apOn() && a && a.ready && a.ready()); };
     const pReady = () => { const p = PO(); return !!(rdOn() && p && p.ready && p.ready()); };
 
@@ -50,7 +51,7 @@
       memo = { k, L };
       return L;
     }
-    const shown = () => (on() ? trades().filter(x => x.win || U.winsLoss) : []);
+    const shown = () => (on() ? trades().filter(x => x.win || opt('winsLoss')) : []);
 
     // where each shown trade sits on the chart (x / y in the price pane), and the one under the pointer
     function layout(W) {

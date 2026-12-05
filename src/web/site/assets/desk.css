@@ -589,7 +589,7 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .cmp-legend.lg-short .l2 { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; } .cmp-legend.lg-short .l2 > * { flex-shrink: 0; }
 .cmp-legend.lg-short .l2.cut { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
 .cmp-legend.lg-short .l2 button, .cmp-legend.lg-short .l2 .dk-wstory { display: none; }
-.cmp-ipop .dk-smcall { margin: 0 0 4px; }
+.cmp-ipop .cmp-detrow { margin: 0 0 4px; } .cmp-ipop [data-cpar][hidden] { display: none; }   /* Details on top; a sub-option hides while its indicator is off */
 .cmp-msg { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; text-align: center; background: color-mix(in oklab, var(--dk-bg) 75%, transparent); color: var(--text-2); }
 .cmp-msg b { color: var(--text); } .cmp-msg button { margin-top: 6px; }
 .cmp-pick { position: absolute; right: 70px; top: 42px; z-index: 11; width: 260px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
