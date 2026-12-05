@@ -186,7 +186,9 @@
       s += `<span${t}>RD ▲▼ ${DAYS}d: <b>${L.length}</b>${done.length ? ` · ${wins} won, ${done.length - wins} lost · ${sum >= 0 ? '+' : ''}${sum.toFixed(1)}R before fees` : ''}${!HO.all() && !sessOf(end - MIN) ? ' · sessions only (London 07–11, New York 13–17 UTC)' : ''}</span>`;
       return s;
     }
-    return { M, load, reset, analyze, marks, draw, legend, taken, result, scan, want, tfOk, ready: () => !!M.out && M.key === keyNow() };
+    const ready = () => !!M.out && M.key === keyNow();
+    Object.assign(M, { taken, result, tfOk, want, ready, DAYS });   // what Trade marks (deskwins.js) reads
+    return { M, load, reset, analyze, marks, draw, legend, taken, result, scan, want, tfOk, ready };
   }
   RD.rdMake = make;   // the Compare chart makes its own
   const main = make({ sym: () => U.sym, ex: () => U.ex, tf: () => U.tf, on: () => !!U.poi, want: () => !!U.poi || (!!U.wins && U.winsRd !== false), all: () => !!U.poiAll, loud: true, t2x: t => RD.t2x(t), p2y: p => RD.p2y(p),

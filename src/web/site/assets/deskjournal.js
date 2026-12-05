@@ -42,35 +42,40 @@
   const sessTrades = sid => acct().hist.filter(h => h.sid === sid);
 
   // ---------------------------------------------------------------- on the chart
-  const mine = () => {   // trades to draw: this replay's, or the live ones, on this coin
+  const mine = (sym = U.sym) => {   // trades to draw: this replay's, or the live ones, on this coin
     const md = R.on ? 'replay' : 'live';
-    return acct().hist.filter(h => h.sym === U.sym && h.mode === md && (!R.on || h.sid === R.sid)).slice(0, 80);
+    return acct().hist.filter(h => h.sym === sym && h.mode === md && (!R.on || h.sid === R.sid)).slice(0, 80);
   };
   const now = () => (R.on ? R.clock : Date.now());
-  X.marks.push(() => {
+  // on any chart: the main one, or the Compare chart for its coin (sym)
+  function jMarks(sym) {
     const COL = RD.COL, out = [], t = now();
-    for (const h of mine()) {
+    for (const h of mine(sym)) {
       if (h.t0 > t) continue;
       const L = h.side === 1, good = h.pnl > 0;
       out.push({ t: h.t0, position: L ? 'belowBar' : 'aboveBar', color: COL.pri, shape: L ? 'arrowUp' : 'arrowDown', text: L ? 'Buy' : 'Sell', tm: true });
       if (h.t1 <= t) out.push({ t: h.t1, position: L ? 'aboveBar' : 'belowBar', color: good ? COL.up : COL.down, shape: 'circle', text: h.r != null ? sgnR(h.r) : money(h.pnl, true), tm: true });
     }
     const md = R.on ? 'replay' : 'live';
-    for (const p of acct().pos) if (p.sym === U.sym && p.mode === md && p.t <= t) out.push({ t: p.t, position: p.side === 1 ? 'belowBar' : 'aboveBar', color: COL.pri, shape: p.side === 1 ? 'arrowUp' : 'arrowDown', text: p.side === 1 ? 'Buy' : 'Sell', tm: true });
+    for (const p of acct().pos) if (p.sym === sym && p.mode === md && p.t <= t) out.push({ t: p.t, position: p.side === 1 ? 'belowBar' : 'aboveBar', color: COL.pri, shape: p.side === 1 ? 'arrowUp' : 'arrowDown', text: p.side === 1 ? 'Buy' : 'Sell', tm: true });
     return out;
-  });
-  X.draw.push((g, W, z) => {
+  }
+  // o = { sym, t2x, p2y, shown(t) }: that chart's coin, time → x, price → y, and whether a trade opened at t is still shown
+  function jDraw(g, W, z, o) {
     const COL = RD.COL, t = now(), ok = (...v) => v.every(q => q != null && isFinite(q));
-    for (const h of mine()) {
-      if (h.t1 > t || h.t0 > t || (X.tmShown && !X.tmShown(h.t0))) continue;   // hidden with the trade marks (Indicators → Trade history, 🗑 → Trade marks)
-      const x0 = RD.t2x(h.t0), x1 = RD.t2x(h.t1), ye = RD.p2y(h.entry), yx = RD.p2y(h.exit);
+    for (const h of mine(o.sym)) {
+      if (h.t1 > t || h.t0 > t || !o.shown(h.t0)) continue;   // hidden with the trade marks (Indicators → Trade history, 🗑 → Trade marks)
+      const x0 = o.t2x(h.t0), x1 = o.t2x(h.t1), ye = o.p2y(h.entry), yx = o.p2y(h.exit);
       if (!ok(x0, x1, ye, yx) || Math.max(x0, x1) < 0 || Math.min(x0, x1) > W) continue;
       const c = h.pnl > 0 ? COL.up : COL.down, xa = Math.min(x0, x1), w = Math.max(4, Math.abs(x1 - x0));
       if (z === 'bottom') { g.fillStyle = hexA(c, 0.13); g.fillRect(xa, Math.min(ye, yx), w, Math.max(1, Math.abs(yx - ye))); continue; }
       g.strokeStyle = hexA(c, 0.9); g.lineWidth = 1.5; g.setLineDash([4, 3]);
       g.beginPath(); g.moveTo(x0, ye); g.lineTo(x1, yx); g.stroke(); g.setLineDash([]);
     }
-  });
+  }
+  X.marks.push(() => jMarks(U.sym));
+  X.draw.push((g, W, z) => jDraw(g, W, z, { sym: U.sym, t2x: t => RD.t2x(t), p2y: p => RD.p2y(p), shown: t => !X.tmShown || X.tmShown(t) }));
+  RD.journalMarks = { marks: jMarks, draw: jDraw };   // the Compare chart draws its coin's trades with these
   let markKey = '';
   function redraw(force) {
     const t = now(), k = mine().map(h => h.uid + (h.t0 <= t ? 1 : 0) + (h.t1 <= t ? 1 : 0)).join(',') + '|' + acct().pos.length + '|' + U.sym + R.sid;

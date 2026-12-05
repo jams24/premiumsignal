@@ -67,6 +67,7 @@
   const tmShown = t => !!U.tmarks && !(tmClr()[U.sym] >= t);
   X.tmShown = tmShown;
   X.tmAdopt = o => { for (const k in o) if (o[k] > 0) TMC[k] = Math.max(TMC[k] || 0, o[k]); store.set('rd-tmclr', TMC); };
+  X.tmClearedAt = sym => tmClr()[sym] || 0;   // the Compare chart: its coin's trade marks up to this time are cleared
   X.tmUnclear = sym => { if (TMC[sym] || TMR[sym]) { delete TMC[sym]; delete TMR[sym]; store.set('rd-tmclr', TMC); setMarkers(); prim.req(); legend(); } };
   const emit = (n, a) => { for (const f of X.ev[n] || []) { try { f(a); } catch (e) { console.error(e); } } };
   // ⚡ plan on the chart: entry → stop → target, then confirm (paper, or the admin's real review)
@@ -3126,6 +3127,7 @@
     for (const f of X.marks) { try { for (const m of f()) if (m.t >= first && m.t <= now && bucket(m.t, U.tf) <= last && !(m.tm && !tmShown(m.t))) M.push({ time: bucket(m.t, U.tf) / 1000, position: m.position, color: m.color, shape: m.shape, text: m.text, ...(m.size ? { size: m.size } : {}) }); } catch (e) { console.error(e); } }
     M.sort((a, b) => a.time - b.time);
     markers.setMarkers(M);
+    emit('marks');   // the Compare chart redoes its trade history marks too (a paper trade closed on its coin)
   }
 
   // trade marks on the loaded candles up to the clock: the ones showing, or (ignoreClear) all of them while the switch is on

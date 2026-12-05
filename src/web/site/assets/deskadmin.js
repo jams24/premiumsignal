@@ -719,11 +719,10 @@
     sigBox.innerHTML = top + `<div class="sg-list">${list}</div>`;
     if (focusQ) { const i = sigBox.querySelector('[data-sgq]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
-  const kept = t => !(G.cleared[RD.U.sym] >= t);
-  function tagList(all) {   // all: ignore Clear (to count what it hides)
-    const C = RD.COL, M = [];
-    for (const s of G.sigs) if (onChart(s.symbol) && (all || kept(tms(s.t)))) M.push({ t: tms(s.t), position: 'aboveBar', color: C.warn, shape: 'arrowDown', text: 'Signal' + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : ''), tm: true });
-    for (const t of G.trades) if (onChart(t.symbol) && (all || kept(tms(t.t)))) {
+  function tagList(all, sym = RD.U.sym) {   // all: ignore Clear (to count what it hides) · sym: the chart's coin (the Compare chart's too)
+    const C = RD.COL, M = [], here = s => pair(s) === sym, kept = t => !(G.cleared[sym] >= t);
+    for (const s of G.sigs) if (here(s.symbol) && (all || kept(tms(s.t)))) M.push({ t: tms(s.t), position: 'aboveBar', color: C.warn, shape: 'arrowDown', text: 'Signal' + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : ''), tm: true });
+    for (const t of G.trades) if (here(t.symbol) && (all || kept(tms(t.t)))) {
       const sh = t.direction === 'short';
       M.push({ t: tms(t.t), position: sh ? 'aboveBar' : 'belowBar', color: C.pri, shape: sh ? 'arrowDown' : 'arrowUp', text: `Bot ${t.direction}`, tm: true });
       if (t.t1) M.push({ t: tms(t.t1), position: sh ? 'belowBar' : 'aboveBar', color: (+t.pnl || 0) >= 0 ? C.up : C.down, shape: 'circle', text: 'Exit ' + (t.pnl != null ? sgn(+t.pnl) : ''), tm: true });
@@ -731,6 +730,7 @@
     return M;
   }
   RD.ext.marks.push(() => (G.show ? tagList() : []));
+  RD.ext.botMarks = sym => (G.show ? tagList(false, sym) : []);   // the Compare chart's coin
   // Clear / Show cleared for these tags is the desk's "trade marks · Clear" legend button (they are tagged tm). Clears made with the old
   // 🤖 button move over to it once.
   if (Object.keys(G.cleared).length && RD.ext.tmAdopt) { RD.ext.tmAdopt(G.cleared); G.cleared = {}; saveClr(); }

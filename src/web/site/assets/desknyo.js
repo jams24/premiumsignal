@@ -183,105 +183,308 @@
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const dname = d0 => { const d = new Date(d0); return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}${d.getUTCFullYear() !== new Date().getUTCFullYear() ? ' ' + d.getUTCFullYear() : ''}`; };
   const pctOf = (a, b) => (100 * Math.abs(a - b) / b).toFixed(2) + '%';
-  const tfOk = () => !!(u.TF[U.tf] && u.TF[U.tf].ms <= 4 * HOUR);
-  const want = () => P.on && U.ex !== 'fx';
   const dayOf = t => Math.floor(t / DAY) * DAY;
 
-  // ---------------------------------------------------------------- data: 1-hour candles + each setup day's 1-minute candles
-  const D = { key: '', h1: [], h1a: 0, h1b: 0, k1: new Map(), res: new Map(), busy: false, again: false, err: '', gen: 0, need: 0, got: 0, list: [], today: null, seen: null, at: 0 };
-  function reset() { F.d0 = null; CL.res = new Map(); D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
-  function addH1(ks) { const m = new Map(D.h1.map(k => [k[0], k])); for (const k of ks) m.set(k[0], k); D.h1 = [...m.values()].sort((a, b) => a[0] - b[0]); }
-  // the weekdays in view and which need their minutes: SELL / BUY candidates (decided from the hours) and the clock's own day
-  function plan(clock) {
-    const last = dayOf(clock), out = [];
-    for (let d0 = last - P.days * DAY; d0 <= last; d0 += DAY) {
-      if (!weekday(d0)) continue;
-      const T = times(d0), pd = hourSpan(D.h1, d0 - DAY, d0, clock); if (pd.n < 22) continue;
-      const mo = hourSpan(D.h1, d0, T.ny, clock), R0 = pd.h - pd.l, up = pd.c > pd.o, today = d0 === last;
-      const cand = today || !!(P.calls && callOf(d0)) || (mo.n > 0 &&((mo.h > pd.h && mo.c > pd.h) || (up && mo.h >= pd.h - 0.25 * R0 && (mo.h <= pd.h || mo.c < pd.h))));
-      out.push({ d0, T, pd: { o: pd.o, h: pd.h, l: pd.l, c: pd.c }, cand, today });
-    }
-    return out;
-  }
-  const minuteTo = d0 => Math.min(times(d0).end, Math.floor(Date.now() / MIN) * MIN);
-  const needDay = d0 => { const c = D.k1.get(d0); return !c || c.to < minuteTo(d0); };
-  async function fetchDay(d0, g) {
-    const T = times(d0), c0 = D.k1.get(d0), from = c0 ? c0.to : T.b0, to = minuteTo(d0); if (from >= to) return;
-    const ks = await u.fetchRange(U.sym, '1m', from, to, U.ex);
-    if (g !== D.gen) return;
-    const c = D.k1.get(d0) || { ks: [], to: T.b0 }, lastT = c.ks.length ? c.ks[c.ks.length - 1][0] : -1;
-    for (const k of ks) if (k[0] > lastT && k[0] < to) c.ks.push(k);
-    c.to = to; D.k1.set(d0, c); D.res.delete(d0);
-  }
-  async function load() {
-    if (!want()) { if (D.key) { reset(); redraw(); } return; }
-    if (D.busy) { D.again = true; return; }
-    const key = U.ex + '|' + U.sym; if (key !== D.key) { reset(); D.key = key; }
-    const g = D.gen, clock = u.nowT(), last = dayOf(clock);
-    const a = last - (P.days + 32) * DAY, b = Math.min(Math.floor(Date.now() / HOUR) * HOUR, last + DAY);
-    D.busy = true; D.at = Date.now();
-    try {
-      if (!D.h1.length) { addH1(await u.fetchRange(U.sym, '1H', a, b, U.ex)); if (g !== D.gen) return; D.h1a = a; D.h1b = b; RD.legend(); }
-      else {
-        if (a < D.h1a) { addH1(await u.fetchRange(U.sym, '1H', a, D.h1a, U.ex)); if (g !== D.gen) return; D.h1a = a; }
-        if (b > D.h1b) { addH1(await u.fetchRange(U.sym, '1H', D.h1b, b, U.ex)); if (g !== D.gen) return; D.h1b = b; }
+  // make(HO): the plan on one chart — its candles, every day's read and trade, the boxes, marks and legend. HO = { sym(), ex(),
+  // tf(), on() (its tick), loud (toasts + replay pause), t2x(t), p2y(p), box, hoverPt(), hoverBar(), fp(v), redraw(), legend() } and,
+  // on the main chart only, the 🎯 calls and the picked trade: callOf(d0), hideDay(d0), openCall(), onReset(), score(clock), after(),
+  // focus(), focused(), extraMarks(), extra(short). The settings (sides, thin, days, risk, today) are the main chart's P.
+  function make(HO) {
+    const fp = v => HO.fp(v), focus = () => (HO.focus ? HO.focus() : null), hide = d0 => !!(HO.hideDay && HO.hideDay(d0));
+    const tfOk = () => !!(u.TF[HO.tf()] && u.TF[HO.tf()].ms <= 4 * HOUR);
+    const want = () => HO.on() && HO.ex() !== 'fx';
+    // ---------------------------------------------------------------- data: 1-hour candles + each setup day's 1-minute candles
+    const D = { key: '', h1: [], h1a: 0, h1b: 0, k1: new Map(), res: new Map(), busy: false, again: false, err: '', gen: 0, need: 0, got: 0, list: [], today: null, seen: null, at: 0 };
+    function reset() { if (HO.onReset) HO.onReset(); D.gen++; D.key = ''; D.h1 = []; D.h1a = D.h1b = 0; D.k1 = new Map(); D.res = new Map(); D.err = ''; D.need = D.got = 0; D.list = []; D.today = null; D.seen = null; }
+    function addH1(ks) { const m = new Map(D.h1.map(k => [k[0], k])); for (const k of ks) m.set(k[0], k); D.h1 = [...m.values()].sort((a, b) => a[0] - b[0]); }
+    // the weekdays in view and which need their minutes: SELL / BUY candidates (decided from the hours) and the clock's own day
+    function plan(clock) {
+      const last = dayOf(clock), out = [];
+      for (let d0 = last - P.days * DAY; d0 <= last; d0 += DAY) {
+        if (!weekday(d0)) continue;
+        const T = times(d0), pd = hourSpan(D.h1, d0 - DAY, d0, clock); if (pd.n < 22) continue;
+        const mo = hourSpan(D.h1, d0, T.ny, clock), R0 = pd.h - pd.l, up = pd.c > pd.o, today = d0 === last;
+        const cand = today || !!(P.calls && HO.callOf && HO.callOf(d0)) || (mo.n > 0 &&((mo.h > pd.h && mo.c > pd.h) || (up && mo.h >= pd.h - 0.25 * R0 && (mo.h <= pd.h || mo.c < pd.h))));
+        out.push({ d0, T, pd: { o: pd.o, h: pd.h, l: pd.l, c: pd.c }, cand, today });
       }
-      const todo = plan(clock).filter(x => x.cand && needDay(x.d0)).reverse();   // newest first: the days on screen fill in first
-      D.need = todo.length; D.got = 0; if (todo.length > 1) RD.legend();
-      let i = 0;
-      const worker = async () => { while (i < todo.length && g === D.gen) { const x = todo[i++]; await fetchDay(x.d0, g); D.got++; if (D.got % 5 === 0 && g === D.gen) compute(); } };
-      await Promise.all([worker(), worker(), worker()]);
+      return out;
+    }
+    const minuteTo = d0 => Math.min(times(d0).end, Math.floor(Date.now() / MIN) * MIN);
+    const needDay = d0 => { const c = D.k1.get(d0); return !c || c.to < minuteTo(d0); };
+    async function fetchDay(d0, g) {
+      const T = times(d0), c0 = D.k1.get(d0), from = c0 ? c0.to : T.b0, to = minuteTo(d0); if (from >= to) return;
+      const ks = await u.fetchRange(HO.sym(), '1m', from, to, HO.ex());
       if (g !== D.gen) return;
-      D.err = ''; D.need = D.got = 0; compute();
-    } catch (e) { if (g === D.gen) { D.err = e.message || String(e); D.need = D.got = 0; RD.legend(); } }
-    finally { D.busy = false; if (D.again) { D.again = false; setTimeout(load, 30); } }
-  }
-
-  // ---------------------------------------------------------------- every day's read and trade, up to the clock
-  function compute() {
-    if (!D.key) return;
-    const clock = u.nowT(), last = dayOf(clock), days = plan(clock), L = [];
-    const mv = [];   // [d0, morning volume] of every weekday with its whole morning in, oldest first (busy / thin)
-    for (let d0 = dayOf(D.h1a) + DAY; d0 <= last; d0 += DAY) {
-      if (!weekday(d0)) continue;
-      const T = times(d0); if (T.ny > clock) continue;
-      const mo = hourSpan(D.h1, d0, T.ny, clock); if (mo.n >= 0.9 * (T.ny - d0) / HOUR) mv.push([d0, mo.v]);
+      const c = D.k1.get(d0) || { ks: [], to: T.b0 }, lastT = c.ks.length ? c.ks[c.ks.length - 1][0] : -1;
+      for (const k of ks) if (k[0] > lastT && k[0] < to) c.ks.push(k);
+      c.to = to; D.k1.set(d0, c); D.res.delete(d0);
     }
-    for (const x of days) {
-      if (!x.cand) continue;
-      const c = D.k1.get(x.d0); if (!c) continue;
-      const fin = x.T.end <= clock && c.to >= x.T.end;
-      let r = fin ? D.res.get(x.d0) : null;
-      if (!r) {
-        r = day({ d0: x.d0, prev: x.pd, ks: c.ks, clock, hist: mv.filter(h => h[0] < x.d0).map(h => h[1]), sess: sessRatio(D.h1, x.d0, clock) });
-        if (fin) D.res.set(x.d0, r);
+    async function load() {
+      if (!want()) { if (D.key) { reset(); redraw(); } return; }
+      if (D.busy) { D.again = true; return; }
+      const key = HO.ex() + '|' + HO.sym(); if (key !== D.key) { reset(); D.key = key; }
+      const g = D.gen, clock = u.nowT(), last = dayOf(clock);
+      const a = last - (P.days + 32) * DAY, b = Math.min(Math.floor(Date.now() / HOUR) * HOUR, last + DAY);
+      D.busy = true; D.at = Date.now();
+      try {
+        if (!D.h1.length) { addH1(await u.fetchRange(HO.sym(), '1H', a, b, HO.ex())); if (g !== D.gen) return; D.h1a = a; D.h1b = b; HO.legend(); }
+        else {
+          if (a < D.h1a) { addH1(await u.fetchRange(HO.sym(), '1H', a, D.h1a, HO.ex())); if (g !== D.gen) return; D.h1a = a; }
+          if (b > D.h1b) { addH1(await u.fetchRange(HO.sym(), '1H', D.h1b, b, HO.ex())); if (g !== D.gen) return; D.h1b = b; }
+        }
+        const todo = plan(clock).filter(x => x.cand && needDay(x.d0)).reverse();   // newest first: the days on screen fill in first
+        D.need = todo.length; D.got = 0; if (todo.length > 1) HO.legend();
+        let i = 0;
+        const worker = async () => { while (i < todo.length && g === D.gen) { const x = todo[i++]; await fetchDay(x.d0, g); D.got++; if (D.got % 5 === 0 && g === D.gen) compute(); } };
+        await Promise.all([worker(), worker(), worker()]);
+        if (g !== D.gen) return;
+        D.err = ''; D.need = D.got = 0; compute();
+      } catch (e) { if (g === D.gen) { D.err = e.message || String(e); D.need = D.got = 0; HO.legend(); } }
+      finally { D.busy = false; if (D.again) { D.again = false; setTimeout(load, 30); } }
+    }
+
+    // ---------------------------------------------------------------- every day's read and trade, up to the clock
+    function compute() {
+      if (!D.key) return;
+      const clock = u.nowT(), last = dayOf(clock), days = plan(clock), L = [];
+      const mv = [];   // [d0, morning volume] of every weekday with its whole morning in, oldest first (busy / thin)
+      for (let d0 = dayOf(D.h1a) + DAY; d0 <= last; d0 += DAY) {
+        if (!weekday(d0)) continue;
+        const T = times(d0); if (T.ny > clock) continue;
+        const mo = hourSpan(D.h1, d0, T.ny, clock); if (mo.n >= 0.9 * (T.ny - d0) / HOUR) mv.push([d0, mo.v]);
       }
-      L.push(r);
+      for (const x of days) {
+        if (!x.cand) continue;
+        const c = D.k1.get(x.d0); if (!c) continue;
+        const fin = x.T.end <= clock && c.to >= x.T.end;
+        let r = fin ? D.res.get(x.d0) : null;
+        if (!r) {
+          r = day({ d0: x.d0, prev: x.pd, ks: c.ks, clock, hist: mv.filter(h => h[0] < x.d0).map(h => h[1]), sess: sessRatio(D.h1, x.d0, clock) });
+          if (fin) D.res.set(x.d0, r);
+        }
+        L.push(r);
+      }
+      D.list = L;
+      D.today = weekday(last) ? (L.find(r => r.d0 === last) || null) : null;
+      // the day's read just came in (08:00 New York): a toast, and the replay pauses if asked
+      const td = D.today, sig = td && (td.set === 'S1' || td.set === 'L2') ? td.d0 + td.set + (td.flip ? 'A' : '') : '';
+      if (D.seen !== null && sig && sig !== D.seen && !hide(td.d0)) {   // (a day still waiting for your 🎯 call: told after it)
+        if (HO.loud && R.on && R.playing && P.pause) RD.pause();
+        if (HO.loud) RD.toast(`🗽 NY open plan · ${u.coin(HO.sym())} ${td.flip ? '▲ accumulation day: buy the 08:00 open (instead of the SELL)' : td.set === 'S1' ? `▼ SELL day: sell at the 08:00 open${td.ranged ? ' · accumulation day: its BUY is recorded, not traded' : ''}` : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' && !td.flip ? 'down' : 'up');
+      }
+      D.seen = sig;
+      if (HO.score) HO.score(clock);
+      redraw(); if (HO.after) HO.after();
     }
-    D.list = L;
-    D.today = weekday(last) ? (L.find(r => r.d0 === last) || null) : null;
-    // the day's read just came in (08:00 New York): a toast, and the replay pauses if asked
-    const td = D.today, sig = td && (td.set === 'S1' || td.set === 'L2') ? td.d0 + td.set + (td.flip ? 'A' : '') : '';
-    if (D.seen !== null && sig && sig !== D.seen && !hideDay(td.d0)) {   // (a day still waiting for your 🎯 call: told after it)
-      if (R.on && R.playing && P.pause) RD.pause();
-      RD.toast(`🗽 NY open plan · ${u.coin(U.sym)} ${td.flip ? '▲ accumulation day: buy the 08:00 open (instead of the SELL)' : td.set === 'S1' ? `▼ SELL day: sell at the 08:00 open${td.ranged ? ' · accumulation day: its BUY is recorded, not traded' : ''}` : `▲ BUY day: buy limit at the POC ${fp(td.poc)} until 10:30 NY`}`, td.set === 'S1' && !td.flip ? 'down' : 'up');
-    }
-    D.seen = sig;
-    scoreCalls(clock);
-    redraw(); paintList(); paintCalls(); promptTick();
-  }
-  function redraw() { RD.req(); RD.refreshMarkers(); RD.legend(); }
+    function redraw() { HO.redraw(); }
 
-  // what shows: trades of the ticked sides, thin mornings unless left out
-  const sideOk = r => (r.set === 'S1' ? P.sell : P.buy) && (P.thin || r.thin !== true);
-  // (the day waiting for your 🎯 call is left out until you call it)
-  const trades = () => (P.on ? D.list.filter(r => r.trade && r.trade.res && sideOk(r) && !hideDay(r.d0)) : []);
-  // accumulation days: the BUY each one points to, recorded (the plan sold) — shown with the SELL days' ticks
-  const records = () => (P.on && P.sell ? D.list.filter(r => r.acc && !r.flip && r.acc.res && sideOk(r) && !hideDay(r.d0)) : []);
-  const noFills = () => (P.on && P.buy ? D.list.filter(r => r.set === 'L2' && !r.trade && (r.skip === 'nofill' || r.skip === 'above') && sideOk(r) && !hideDay(r.d0)) : []);
-  const state = r => { const x = r.trade.res; return !x.done ? 'open' : x.Ra > 0 ? 'win' : x.kind === 'be0' ? 'be' : 'loss'; };
-  const SIGN = { win: '✓', loss: '✗', be: 'BE', open: '…' };
-  const exitT = r => r.T.b0 + (r.trade.res.m + 1) * MIN;   // the close of the minute it ended (or the last minute in)
+    // what shows: trades of the ticked sides, thin mornings unless left out
+    const sideOk = r => (r.set === 'S1' ? P.sell : P.buy) && (P.thin || r.thin !== true);
+    // (the day waiting for your 🎯 call is left out until you call it)
+    const trades = () => (HO.on() ? D.list.filter(r => r.trade && r.trade.res && sideOk(r) && !hide(r.d0)) : []);
+    // accumulation days: the BUY each one points to, recorded (the plan sold) — shown with the SELL days' ticks
+    const records = () => (HO.on() && P.sell ? D.list.filter(r => r.acc && !r.flip && r.acc.res && sideOk(r) && !hide(r.d0)) : []);
+    const noFills = () => (HO.on() && P.buy ? D.list.filter(r => r.set === 'L2' && !r.trade && (r.skip === 'nofill' || r.skip === 'above') && sideOk(r) && !hide(r.d0)) : []);
+    const state = r => { const x = r.trade.res; return !x.done ? 'open' : x.Ra > 0 ? 'win' : x.kind === 'be0' ? 'be' : 'loss'; };
+    const SIGN = { win: '✓', loss: '✗', be: 'BE', open: '…' };
+    const exitT = r => r.T.b0 + (r.trade.res.m + 1) * MIN;   // the close of the minute it ended (or the last minute in)
+    // ---------------------------------------------------------------- marks on the candles
+    function marks() {
+      if (!HO.on() || !tfOk()) return [];
+      const out = trades().map(r => {
+        // the arrow points the trade's way; its colour is the result (green won, red lost, grey break-even)
+        const up = r.trade.side === 1, st = state(r), x = r.trade.res;
+        const c = st === 'win' ? RD.COL.up : st === 'loss' ? RD.COL.down : st === 'open' ? (up ? RD.COL.up : RD.COL.down) : (RD.COL.muted || '#8b93a7');
+        return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
+      });
+      for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
+      for (const r of records()) {   // faint: a record, not a trade
+        const x = r.acc.res, c = !x.done ? RD.COL.up : x.Ra > 0 ? RD.COL.up : x.Ra < 0 ? RD.COL.down : (RD.COL.muted || '#8b93a7');
+        out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(c, 0.5), shape: 'arrowUp', size: 1, text: `ACC BUY ${!x.done ? '…' : `${x.Ra > 0 ? '✓' : x.Ra < 0 ? '✗' : 'BE'} ${sg(x.Ra, 1)}R`} (record)` });
+      }
+      if (HO.extraMarks) for (const q of HO.extraMarks()) out.push(q);
+      return out;
+    }
+
+    // ---------------------------------------------------------------- boxes, fills and results
+    function layout(W) {
+      const ok = (...v) => v.every(q => q != null && isFinite(q)), out = [], xs = t => { const x = HO.t2x(t); return x == null ? null : Math.max(-60, Math.min(W + 60, x)); };
+      for (const r of trades()) {
+        const t = r.trade, x0 = xs(t.fillT), open = !t.res.done, x1 = open ? W : xs(exitT(r));
+        if (!ok(x0, x1) || x1 < -20 || x0 > W + 20) continue;
+        const top = t.tps[t.res.done ? Math.max(0, t.res.tp - 1) : 0];
+        const b = { r, x0, x1: Math.max(x1, x0 + 6), open, ye: HO.p2y(t.entry), ys: HO.p2y(t.stop), yt: HO.p2y(t.res.tp ? t.tps[t.res.tp - 1] : t.tps[0]), y4: HO.p2y(t.tps[3]), yx: HO.p2y(t.res.px), top };
+        if (ok(b.ye, b.ys, b.yt, b.yx)) out.push(b);
+      }
+      return out;
+    }
+    function hovered(items) {
+      const p = HO.hoverPt();
+      if (p) {
+        let best = null, bw = Infinity;
+        for (const b of items) { const top = Math.min(b.ys, b.yt, b.ye), bot = Math.max(b.ys, b.yt, b.ye), w = b.x1 - b.x0; if (p.x >= b.x0 - 4 && p.x <= b.x1 + 4 && p.y >= top - 8 && p.y <= bot + 8 && w < bw) { best = b; bw = w; } }
+        if (best) return best;
+      }
+      const hb = HO.hoverBar(); if (!hb) return null;
+      return items.find(b => u.bucket(b.r.trade.fillT, HO.tf()) === hb[0]) || null;
+    }
+    const hline = (g, x0, x1, y, col, dash, w = 1) => { if (y == null) return; g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, Math.round(y) + 0.5); g.lineTo(x1, Math.round(y) + 0.5); g.stroke(); g.setLineDash([]); };
+    const POCC = () => (document.documentElement.dataset.theme === 'light' ? '#c026d3' : '#e879f9');
+    function draw(g, W, z) {
+      if (!HO.on() || !tfOk()) return;
+      const COL = RD.COL, items = layout(W), hov = hovered(items) || items.find(b => b.r.d0 === focus()) || null;
+      if (z === 'bottom') {
+        const fo = focus() != null ? items.find(b => b.r.d0 === focus()) : null;   // the picked trade's day, softly shaded
+        if (fo) { const xa = HO.t2x(fo.r.T.b0), xb = HO.t2x(fo.r.T.end); if (xa != null && xb != null) { g.fillStyle = u.hexA(COL.text, 0.045); g.fillRect(Math.max(0, xa), 0, Math.min(W, xb) - Math.max(0, xa), HO.box.clientHeight); } }
+        for (const b of items) {
+          const w = b.x1 - b.x0, big = b === hov || b.open;
+          g.fillStyle = u.hexA(COL.down, big ? 0.2 : 0.11); g.fillRect(b.x0, Math.min(b.ye, b.ys), w, Math.abs(b.ys - b.ye));
+          g.fillStyle = u.hexA(COL.up, big ? 0.22 : 0.13); g.fillRect(b.x0, Math.min(b.ye, b.yt), w, Math.abs(b.yt - b.ye));
+        }
+        return;
+      }
+      // today's levels: PDH / PDL, the morning POC, the 08:00 New York line
+      const td = D.today;
+      if (P.today && td && td.pre && td.pre.n) {
+        const T = td.T, xa = HO.t2x(T.b0), xn = HO.t2x(T.ny), clock = u.nowT();
+        if (xa != null && xa < W) {
+          const x0 = Math.max(0, xa), lab = (t, y, c, below) => { if (y != null) RD.label(g, t, W - 4, y + (below ? 9 : -9), c, 'right'); };
+          const yh = HO.p2y(td.pdh), yl = HO.p2y(td.pdl), yp = isFinite(td.poc) ? HO.p2y(td.poc) : null;
+          const near = yh != null && yp != null && Math.abs(yp - yh) < 20;   // PDH and the POC close together: labels on the outer sides
+          hline(g, x0, W, yh, u.hexA(COL.warn, 0.85), [5, 4]); lab(`PDH ${fp(td.pdh)}`, yh, COL.warn, near && yh > yp);
+          hline(g, x0, W, yl, u.hexA(COL.warn, 0.6), [5, 4]); lab(`PDL ${fp(td.pdl)}`, yl, u.hexA(COL.warn, 0.8), true);
+          if (yp != null) { hline(g, x0, W, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5); lab(`${td.forming ? 'POC so far' : 'Morning POC'} ${fp(td.poc)}`, yp, POCC(), near && yp > yh); }
+          if (xn != null && xn > -2 && xn < W + 2) {
+            g.strokeStyle = u.hexA('#fb923c', 0.9); g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.moveTo(Math.round(xn) + 0.5, 0); g.lineTo(Math.round(xn) + 0.5, HO.box.clientHeight); g.stroke();
+            RD.label(g, clock < T.ny ? '08:00 NY · the read' : '08:00 NY', xn + 3, 30, '#fb923c', 'left');
+          }
+        }
+      }
+      for (const b of items) {
+        const r = b.r, t = r.trade, st = state(r), up = t.side === 1, big = b === hov || b.open, a = 0.95, c = st === 'win' ? COL.up : st === 'loss' ? COL.down : COL.text;
+        if (big) {   // the trade under the pointer (or the one still running): its levels, yesterday's high and the morning POC
+          const xe = b.open ? W : b.x1;
+          hline(g, b.x0, xe, b.ye, COL.text); hline(g, b.x0, xe, b.ys, COL.down);
+          t.tps.forEach((p, i) => { const y = HO.p2y(p), hit = t.res.tp > i; hline(g, b.x0, xe, y, u.hexA(COL.up, hit ? 0.95 : 0.45), hit ? [] : [3, 3]); if (y != null) RD.label(g, `TP${i + 1}${hit ? ' ✓' : ''} ${fp(p)}`, xe - 4, y + (up ? -9 : 9), hit ? COL.up : u.hexA(COL.up, 0.7), 'right'); });
+          RD.label(g, `${up ? 'Buy' : 'Sell'} ${fp(t.entry)}`, xe - 4, b.ye + (up ? 9 : -9), COL.text, 'right');
+          RD.label(g, `Stop ${fp(t.stop)}`, xe - 4, b.ys + (up ? 9 : -9), COL.down, 'right');
+          const xa = Math.max(0, HO.t2x(r.T.b0) ?? b.x0), yh = HO.p2y(r.pdh), yp = HO.p2y(r.poc);
+          hline(g, xa, xe, yh, u.hexA(COL.warn, 0.8), [5, 4]); if (yh != null) RD.label(g, 'PDH', xa + 2, yh - 9, COL.warn, 'left');
+          hline(g, xa, b.x0, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5); if (yp != null) RD.label(g, 'POC', xa + 2, yp + 9, POCC(), 'left');
+          if (b.open && t.res.stopNow != null && t.res.stopNow !== t.stop) { const y = HO.p2y(t.res.stopNow); hline(g, b.x0, W, y, COL.down, [6, 3], 1.5); }
+        }
+        // the path: entry → each fill, a dot where each part closed
+        let px = b.x0, py = b.ye;
+        g.strokeStyle = u.hexA(c === COL.text ? COL.muted || COL.text : c, a); g.lineWidth = big ? 2 : 1.25; g.setLineDash([4, 3]);
+        for (const e of t.res.ev) {
+          if (e.k === 'be') continue;
+          const x = HO.t2x(r.T.b0 + e.m * MIN), y = HO.p2y(e.px); if (x == null || y == null) continue;
+          g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); px = x; py = y;
+          g.save(); g.setLineDash([]); g.fillStyle = e.k === 'tp' ? u.hexA(COL.up, a) : u.hexA(st === 'loss' ? COL.down : COL.muted || COL.text, a); g.beginPath(); g.arc(x, y, big ? 4 : 3, 0, Math.PI * 2); g.fill(); g.restore();
+        }
+        g.setLineDash([]);
+      }
+      const placed = [];   // the result at the exit; one that would overlap another is left out (the hovered one first)
+      g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
+      for (const b of (hov ? [hov] : []).concat(items.filter(q => q !== hov).reverse())) {
+        if (b.open) continue;
+        const st = state(b.r), x = b.r.trade.res, tx = `${SIGN[st]} ${sg(x.Ra)}R`, w = g.measureText(tx).width + 8, up = b.r.trade.side === 1;
+        const x0 = Math.max(2, Math.min(W - w - 2, b.x1 + 6)), y = b.yx + ((up ? 1 : -1) * (st === 'win' ? -11 : 11));
+        if (placed.some(p => !(x0 + w <= p.x || x0 >= p.x + p.w || y + 8 <= p.y - 8 || y - 8 >= p.y + 8))) continue;
+        placed.push({ x: x0, y, w });
+        RD.label(g, tx, x0, y, '#ffffff', 'left', st === 'win' ? COL.up : st === 'loss' ? COL.down : (COL.muted || '#8b93a7'));   // a solid chip: easy to spot
+      }
+    }
+
+    // ---------------------------------------------------------------- legend: totals, today, and the story of the hovered trade
+    const volTxt = r => (r.ratio == null ? 'volume: not enough history' : `volume ${r.ratio.toFixed(2)}× normal${r.forming ? ' so far' : ''} (${r.forming ? (r.ratio < THIN ? 'thin pace' : 'normal pace') : r.thin ? '<b class="warn">thin</b>' : r.ratio >= 1.2 ? 'busy' : 'normal'})`);
+    function morningTxt(r) {
+      const pre = r.pre, pdh = r.pdh;
+      if (r.set === 'L2' || r.lean === 'L2') return `the morning broke PDH ${fp(pdh)} (high ${fp(pre.h)}) and ${r.forming ? 'is' : 'closed 07:59 NY'} at ${fp(pre.c)}, above it · POC ${fp(r.poc)} ${r.poc >= pdh ? 'above' : 'at'} PDH`;
+      const acc = r.set === 'S1' && r.rq != null && r.top20 != null ? ` · yesterday’s NY session ${r.rq.toFixed(2)}× its usual range, top fifth of the morning profile ${(100 * r.top20).toFixed(1)}% of the volume${r.flip ? ' → <b class="up">accumulation day</b>' : r.ranged ? ' → <b>accumulation day</b> (its BUY recorded, not traded)' : ''}` : '';
+      return `yesterday ${r.up ? 'green' : 'red'}, PDH ${fp(pdh)} · morning high ${fp(pre.h)} (${pre.h <= pdh ? pctOf(pre.h, pdh) + ' under PDH' : 'over PDH, back under'}) · ${r.forming ? 'now' : '07:59 NY close'} ${fp(pre.c)} · POC ${fp(r.poc)}${acc}`;
+    }
+    function resTxt(r) {
+      const t = r.trade, x = t.res, bits = [];
+      for (const e of x.ev) {
+        const hm = nyHM(r.T.b0 + e.m * MIN);
+        if (e.k === 'tp') bits.push(`<b class="up">TP${e.n} ✓</b> ${hm}`);
+        else if (e.k === 'be' && x.tp === 0 && t.side === 1) bits.push(`stop → entry ${hm} (+0.5R)`);
+        else if (e.k === 'out') bits.push(x.kind === 'time' ? `14:30 NY close ${fp(e.px)}` : x.kind === 'stop' ? `<b class="down">stopped</b> ${hm}` : `rest out at entry ${hm}`);
+      }
+      const st = state(r);
+      const end = !x.done ? `running: ${sg(x.now)}R (${usd(x.now)}) · stop now ${fp(x.stopNow)}` : `<b class="${st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}">${sg(x.Ra)}R after fees = ${usd(x.Ra)}</b> at $${P.risk} risk`;
+      return (bits.length ? bits.join(' → ') + ' → ' : '') + end;
+    }
+    const accWord = r => { const x = r.acc && r.acc.res; if (!x) return ''; return !x.done ? `running ${sg(x.now)}R` : `<b class="${x.Ra > 0 ? 'up' : x.Ra < 0 ? 'down' : ''}">${x.Ra > 0 ? '✓' : x.kind === 'be0' || Math.abs(x.Ra) < 0.05 ? 'BE' : '✗'} ${sg(x.Ra)}R = ${usd(x.Ra)}</b>`; };
+    const accTail = r => (r.acc && !r.flip && r.acc.res ? ` · 🗂 accumulation BUY (recorded, not traded): ${accWord(r)}` : '');
+    function story(r) {
+      const t = r.trade, up = t.side === 1;
+      const head = `<b class="${up ? 'up' : 'down'}">${t.flip ? '▲ BUY (accumulation day)' : up ? '▲ BUY' : '▼ SELL'}</b> ${dname(r.d0)}: ① ${morningTxt(r)} · ${volTxt(r)}`;
+      const how = t.flip ? ` → ② bought the 08:00 NY open ${fp(t.entry)} instead of selling · stop ${fp(t.stop)} (1%)` : up ? ` → ② buy limit at the POC until 10:30 NY: filled ${fp(t.entry)} at ${nyHM(t.fillT)} NY · stop ${fp(t.stop)} (${pctOf(t.stop, t.entry)})`
+        : ` → ② sold the 08:00 NY open ${fp(t.entry)} · stop ${fp(t.stop)} (1%)`;
+      return `${head}${how} → ③ ${resTxt(r)}${accTail(r)}`;
+    }
+    const span = ms => { const m = Math.max(0, Math.round(ms / MIN)), h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+    function todayTxt(short) {   // short: the phone's one-liner
+      const clock = u.nowT(), last = dayOf(clock);
+      if (!weekday(last)) return 'Today: weekend, no NY open plan';
+      if (HO.openCall && HO.openCall()) return '';   // your 🎯 call first: the plan's read (and its lean before 08:00) shows after it
+      const r = D.today; if (!r || !r.pre || !r.pre.n) return '';
+      if (r.forming) {
+        const lean = r.lean === 'S1' ? '<b class="down">▼ SELL setup</b>' : r.lean === 'L2' ? '<b class="up">▲ BUY setup</b>' : 'no setup';
+        return short ? `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · POC ${fp(r.poc)}${r.ratio != null ? ` · vol ${r.ratio.toFixed(1)}×` : ''}` : `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · ${morningTxt(r)} · ${volTxt(r)}`;
+      }
+      if (r.set === 'S1' || r.set === 'L2') {
+        const up = r.set === 'L2' || !!r.flip, h = `Today <b class="${up ? 'up' : 'down'}">${r.flip ? '▲ accumulation day (a SELL day that buys)' : up ? '▲ BUY day' : '▼ SELL day'}</b>${r.ranged && !r.flip ? ' · accumulation day (BUY recorded)' : ''}${r.thin ? ' (<b class="warn">thin morning</b>)' : ''}`;
+        if (r.wait) return `${h}: the 08:00 candle is closing…`;
+        if (r.trade && short) { const x = r.trade.res; return `${h} · ${up ? 'bought' : 'sold'} ${fp(r.trade.entry)} · stop ${fp(x.done ? r.trade.stop : x.stopNow)} · ${x.done ? `<b class="${x.Ra > 0 ? 'up' : 'down'}">${sg(x.Ra)}R ${usd(x.Ra)}</b>` : `TP${x.tp} · now ${sg(x.now)}R`}`; }
+        if (r.trade) return `${h} · ${r.flip ? `bought the 08:00 open ${fp(r.trade.entry)}` : up ? `bought ${fp(r.trade.entry)} at ${nyHM(r.trade.fillT)} NY` : `sold the 08:00 open ${fp(r.trade.entry)}`} · stop ${fp(r.trade.stop)} · TP1 ${fp(r.trade.tps[0])} … TP4 ${fp(r.trade.tps[3])} · ${resTxt(r)}${accTail(r)}`;
+        if (r.skip === 'waiting') return `${h} · buy limit at the POC <b>${fp(r.limit.px)}</b> until 10:30 NY (${span(r.T.lim - clock)} left) · stop ${fp(r.limit.stop)} · not filled yet`;
+        if (r.skip === 'nofill') return `${h} · the POC limit ${fp(r.limit.px)} did not fill by 10:30 NY → no trade`;
+        if (r.skip === 'above') return `${h} · but the POC ${fp(r.poc)} is above the 08:00 open → no limit to wait at, no trade`;
+        return h;
+      }
+      const why = r.set === 'L1' ? 'swept toward PDL and held — we don’t buy that (it lost in every test)' : r.set === 'S2' ? 'broke PDL and the POC held there — no trade' : r.why === 'gap' ? 'missing candles this morning' : 'the morning set up neither a SELL (green yesterday, ranging under PDH) nor a BUY (above PDH, POC at / above it)';
+      return `Today: no trade · ${why}`;
+    }
+    function legend() {
+      if (!HO.on()) return '';
+      const t = ` title="${esc(TESTED)}"`;
+      if (HO.ex() === 'fx' && u.FXIDX && u.FXIDX[HO.sym()]) return `<span title="${esc('Built and tested on crypto perps (BTC first). Not tested on the Nasdaq 100 futures, and this free CME feed is about 10 minutes behind, so the plan stays off here.')}">🗽 NY open plan: <b class="warn">off on ${esc(HO.sym())}</b> (not tested)</span>`;
+      if (HO.ex() === 'fx') return `<span title="${esc('Tested 29 Nov 2026 on 8 FX pairs (EUR/USD, GBP/USD, USD/JPY, AUD/USD, NZD/USD, USD/CAD, USD/CHF, USD/MXN), Dukascopy 1-minute candles Jan 2023 – Nov 2026, every % number scaled to the pair’s usual day, FX costs in: 2,526 trades, −119R in 2023–24 and −35R in 2025–26. It read FX better than random days and was slightly positive before costs, but the moves are too small for the costs. Only USD/JPY made money in both halves.')}">🗽 NY open plan: <b class="warn">not for FX</b> (lost on 8 FX pairs after costs)</span>`;
+      if (D.err) return `<span${t}>🗽 NY open plan: <b class="warn">${esc(u.coin(HO.sym()))} candles did not load</b> (${esc(D.err)}) · tries again on the next candle</span>`;
+      if (!D.h1.length || (D.need > 1 && D.got < D.need)) return `<span${t}>🗽 NY open plan: loading${D.need > 1 ? ` ${D.got} / ${D.need} setup days` : '…'}</span>`;
+      const T = trades().filter(r => r.trade.res.done), sum = (a, f) => a.reduce((s, r) => s + (f ? f(r) : r.trade.res.Ra), 0);
+      const kind = r => (r.flip ? 'A1' : r.set);
+      const side = (k, name) => { const Q = T.filter(r => kind(r) === k); if (!Q.length) return `${name} none`; const w = Q.filter(r => state(r) === 'win').length, l = Q.filter(r => state(r) === 'loss').length, be = Q.length - w - l; return `${name} ${Q.length}: <b class="up">${w} ✓</b> ${l} ✗${be ? ` ${be} BE` : ''} · ${sg(sum(Q), 1)}R`; };
+      const bits = []; if (P.sell) { bits.push(side('S1', '▼ SELL')); if (T.some(r => r.flip)) bits.push(side('A1', '▲ accumulation BUY')); } if (P.buy) bits.push(side('L2', '▲ BUY'));
+      const AR = records().filter(r => r.acc.res.done), aR = AR.reduce((q, r) => q + r.acc.res.Ra, 0);
+      const recBit = AR.length ? `🗂 accumulation BUY record ${AR.length}: <b class="up">${AR.filter(r => r.acc.res.Ra > 0).length} ✓</b> ${AR.filter(r => r.acc.res.Ra < 0).length} ✗ · ${sg(aR, 1)}R (not traded)` : '';
+      const all = sum(T), thin = T.filter(r => r.thin === true), busy = T.filter(r => r.thin === false);
+      if (u.phone()) {   // phones: one short line each
+        const sh = (k, a) => { const Q = T.filter(r => kind(r) === k); return Q.length ? `${a} ${Q.length} (<b class="up">${Q.filter(r => state(r) === 'win').length}✓</b>) ${sg(sum(Q), 1)}R` : `${a} 0`; };
+        let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.sell && T.some(r => r.flip) ? sh('A1', '▲acc') : '', P.buy ? sh('L2', '▲') : '', AR.length ? `🗂acc ${AR.length} ${sg(aR, 1)}R` : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
+        p += HO.extra ? HO.extra(true) : '';
+        const ts = todayTxt(true); if (ts && P.today) p += `<span class="dk-wstory">${ts}</span>`;
+        const hp = tfOk() && (HO.hoverPt() || HO.hoverBar()) ? hovered(layout(HO.box.clientWidth)) : null;
+        if (hp) p += `<span class="dk-wstory">${story(hp.r)}</span>`;
+        else { const f = HO.focused ? HO.focused() : null; if (f) p += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
+        return p;
+      }
+      let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${recBit ? ' · ' + recBit : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
+      s += HO.extra ? HO.extra(false) : '';
+      const tt = todayTxt(); if (tt && P.today) s += `<span class="dk-wstory">${tt}</span>`;
+      const h = tfOk() && (HO.hoverPt() || HO.hoverBar()) ? hovered(layout(HO.box.clientWidth)) : null;
+      if (h) s += `<span class="dk-wstory">${story(h.r)}</span>`;
+      else { const f = HO.focused ? HO.focused() : null; if (f) s += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
+      return s;
+    }
+
+    return { D, tfOk, want, load, reset, compute, redraw, trades, records, noFills, state, SIGN, exitT, layout, hovered, story, todayTxt, marks, draw, legend };
+  }
+  RD.nyoMake = make;   // the Compare chart makes its own
+
   // ◀ ▶ and the list: one trade picked (F.d0), shown on the chart with its levels and its story in the legend
   const F = { d0: null, listAt: 0 };
   const allTrades = () => trades().slice().sort((a, b) => a.d0 - b.d0);
@@ -486,198 +689,13 @@
     fetch('/api/site/nyocalls', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ calls: list.slice(0, 400) }) }).catch(() => {});
   }
 
-  // ---------------------------------------------------------------- marks on the candles
-  X.marks.push(() => {
-    if (!P.on || !tfOk()) return [];
-    const out = trades().map(r => {
-      // the arrow points the trade's way; its colour is the result (green won, red lost, grey break-even)
-      const up = r.trade.side === 1, st = state(r), x = r.trade.res;
-      const c = st === 'win' ? RD.COL.up : st === 'loss' ? RD.COL.down : st === 'open' ? (up ? RD.COL.up : RD.COL.down) : (RD.COL.muted || '#8b93a7');
-      return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
-    });
-    for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
-    for (const r of records()) {   // faint: a record, not a trade
-      const x = r.acc.res, c = !x.done ? RD.COL.up : x.Ra > 0 ? RD.COL.up : x.Ra < 0 ? RD.COL.down : (RD.COL.muted || '#8b93a7');
-      out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(c, 0.5), shape: 'arrowUp', size: 1, text: `ACC BUY ${!x.done ? '…' : `${x.Ra > 0 ? '✓' : x.Ra < 0 ? '✗' : 'BE'} ${sg(x.Ra, 1)}R`} (record)` });
-    }
-    for (const m of callMarks()) out.push(m);
-    return out;
-  });
+  const main = make({ sym: () => U.sym, ex: () => U.ex, tf: () => U.tf, on: () => !!P.on, loud: true, t2x: t => RD.t2x(t), p2y: p => RD.p2y(p), box: RD.box,
+    hoverPt: () => RD.hoverPt, hoverBar: () => RD.hoverBar, fp: v => u.fp(v), redraw: () => { RD.req(); RD.refreshMarkers(); RD.legend(); }, legend: () => RD.legend(),
+    callOf: d0 => callOf(d0), hideDay: d0 => hideDay(d0), openCall: () => openCall(), onReset: () => { F.d0 = null; CL.res = new Map(); }, score: c => scoreCalls(c),
+    after: () => { paintList(); paintCalls(); promptTick(); }, focus: () => F.d0, focused: () => focused(), extraMarks: () => callMarks(), extra: short => navBtns() + callsTxt(short) });
+  const { D, tfOk, want, load, reset, compute, redraw, trades, records, noFills, state, SIGN, exitT, layout, hovered, story, todayTxt } = main;
+  X.marks.push(main.marks); X.draw.push(main.draw); X.legend.push(main.legend);
 
-  // ---------------------------------------------------------------- boxes, fills and results
-  function layout(W) {
-    const ok = (...v) => v.every(q => q != null && isFinite(q)), out = [], xs = t => { const x = RD.t2x(t); return x == null ? null : Math.max(-60, Math.min(W + 60, x)); };
-    for (const r of trades()) {
-      const t = r.trade, x0 = xs(t.fillT), open = !t.res.done, x1 = open ? W : xs(exitT(r));
-      if (!ok(x0, x1) || x1 < -20 || x0 > W + 20) continue;
-      const top = t.tps[t.res.done ? Math.max(0, t.res.tp - 1) : 0];
-      const b = { r, x0, x1: Math.max(x1, x0 + 6), open, ye: RD.p2y(t.entry), ys: RD.p2y(t.stop), yt: RD.p2y(t.res.tp ? t.tps[t.res.tp - 1] : t.tps[0]), y4: RD.p2y(t.tps[3]), yx: RD.p2y(t.res.px), top };
-      if (ok(b.ye, b.ys, b.yt, b.yx)) out.push(b);
-    }
-    return out;
-  }
-  function hovered(items) {
-    const p = RD.hoverPt;
-    if (p) {
-      let best = null, bw = Infinity;
-      for (const b of items) { const top = Math.min(b.ys, b.yt, b.ye), bot = Math.max(b.ys, b.yt, b.ye), w = b.x1 - b.x0; if (p.x >= b.x0 - 4 && p.x <= b.x1 + 4 && p.y >= top - 8 && p.y <= bot + 8 && w < bw) { best = b; bw = w; } }
-      if (best) return best;
-    }
-    const hb = RD.hoverBar; if (!hb) return null;
-    return items.find(b => u.bucket(b.r.trade.fillT, U.tf) === hb[0]) || null;
-  }
-  const hline = (g, x0, x1, y, col, dash, w = 1) => { if (y == null) return; g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); g.moveTo(x0, Math.round(y) + 0.5); g.lineTo(x1, Math.round(y) + 0.5); g.stroke(); g.setLineDash([]); };
-  const POCC = () => (document.documentElement.dataset.theme === 'light' ? '#c026d3' : '#e879f9');
-  X.draw.push((g, W, z) => {
-    if (!P.on || !tfOk()) return;
-    const COL = RD.COL, items = layout(W), hov = hovered(items) || items.find(b => b.r.d0 === F.d0) || null;
-    if (z === 'bottom') {
-      const fo = F.d0 != null ? items.find(b => b.r.d0 === F.d0) : null;   // the picked trade's day, softly shaded
-      if (fo) { const xa = RD.t2x(fo.r.T.b0), xb = RD.t2x(fo.r.T.end); if (xa != null && xb != null) { g.fillStyle = u.hexA(COL.text, 0.045); g.fillRect(Math.max(0, xa), 0, Math.min(W, xb) - Math.max(0, xa), RD.box.clientHeight); } }
-      for (const b of items) {
-        const w = b.x1 - b.x0, big = b === hov || b.open;
-        g.fillStyle = u.hexA(COL.down, big ? 0.2 : 0.11); g.fillRect(b.x0, Math.min(b.ye, b.ys), w, Math.abs(b.ys - b.ye));
-        g.fillStyle = u.hexA(COL.up, big ? 0.22 : 0.13); g.fillRect(b.x0, Math.min(b.ye, b.yt), w, Math.abs(b.yt - b.ye));
-      }
-      return;
-    }
-    // today's levels: PDH / PDL, the morning POC, the 08:00 New York line
-    const td = D.today;
-    if (P.today && td && td.pre && td.pre.n) {
-      const T = td.T, xa = RD.t2x(T.b0), xn = RD.t2x(T.ny), clock = u.nowT();
-      if (xa != null && xa < W) {
-        const x0 = Math.max(0, xa), lab = (t, y, c, below) => { if (y != null) RD.label(g, t, W - 4, y + (below ? 9 : -9), c, 'right'); };
-        const yh = RD.p2y(td.pdh), yl = RD.p2y(td.pdl), yp = isFinite(td.poc) ? RD.p2y(td.poc) : null;
-        const near = yh != null && yp != null && Math.abs(yp - yh) < 20;   // PDH and the POC close together: labels on the outer sides
-        hline(g, x0, W, yh, u.hexA(COL.warn, 0.85), [5, 4]); lab(`PDH ${fp(td.pdh)}`, yh, COL.warn, near && yh > yp);
-        hline(g, x0, W, yl, u.hexA(COL.warn, 0.6), [5, 4]); lab(`PDL ${fp(td.pdl)}`, yl, u.hexA(COL.warn, 0.8), true);
-        if (yp != null) { hline(g, x0, W, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5); lab(`${td.forming ? 'POC so far' : 'Morning POC'} ${fp(td.poc)}`, yp, POCC(), near && yp > yh); }
-        if (xn != null && xn > -2 && xn < W + 2) {
-          g.strokeStyle = u.hexA('#fb923c', 0.9); g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.moveTo(Math.round(xn) + 0.5, 0); g.lineTo(Math.round(xn) + 0.5, RD.box.clientHeight); g.stroke();
-          RD.label(g, clock < T.ny ? '08:00 NY · the read' : '08:00 NY', xn + 3, 30, '#fb923c', 'left');
-        }
-      }
-    }
-    for (const b of items) {
-      const r = b.r, t = r.trade, st = state(r), up = t.side === 1, big = b === hov || b.open, a = 0.95, c = st === 'win' ? COL.up : st === 'loss' ? COL.down : COL.text;
-      if (big) {   // the trade under the pointer (or the one still running): its levels, yesterday's high and the morning POC
-        const xe = b.open ? W : b.x1;
-        hline(g, b.x0, xe, b.ye, COL.text); hline(g, b.x0, xe, b.ys, COL.down);
-        t.tps.forEach((p, i) => { const y = RD.p2y(p), hit = t.res.tp > i; hline(g, b.x0, xe, y, u.hexA(COL.up, hit ? 0.95 : 0.45), hit ? [] : [3, 3]); if (y != null) RD.label(g, `TP${i + 1}${hit ? ' ✓' : ''} ${fp(p)}`, xe - 4, y + (up ? -9 : 9), hit ? COL.up : u.hexA(COL.up, 0.7), 'right'); });
-        RD.label(g, `${up ? 'Buy' : 'Sell'} ${fp(t.entry)}`, xe - 4, b.ye + (up ? 9 : -9), COL.text, 'right');
-        RD.label(g, `Stop ${fp(t.stop)}`, xe - 4, b.ys + (up ? 9 : -9), COL.down, 'right');
-        const xa = Math.max(0, RD.t2x(r.T.b0) ?? b.x0), yh = RD.p2y(r.pdh), yp = RD.p2y(r.poc);
-        hline(g, xa, xe, yh, u.hexA(COL.warn, 0.8), [5, 4]); if (yh != null) RD.label(g, 'PDH', xa + 2, yh - 9, COL.warn, 'left');
-        hline(g, xa, b.x0, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5); if (yp != null) RD.label(g, 'POC', xa + 2, yp + 9, POCC(), 'left');
-        if (b.open && t.res.stopNow != null && t.res.stopNow !== t.stop) { const y = RD.p2y(t.res.stopNow); hline(g, b.x0, W, y, COL.down, [6, 3], 1.5); }
-      }
-      // the path: entry → each fill, a dot where each part closed
-      let px = b.x0, py = b.ye;
-      g.strokeStyle = u.hexA(c === COL.text ? COL.muted || COL.text : c, a); g.lineWidth = big ? 2 : 1.25; g.setLineDash([4, 3]);
-      for (const e of t.res.ev) {
-        if (e.k === 'be') continue;
-        const x = RD.t2x(r.T.b0 + e.m * MIN), y = RD.p2y(e.px); if (x == null || y == null) continue;
-        g.beginPath(); g.moveTo(px, py); g.lineTo(x, y); g.stroke(); px = x; py = y;
-        g.save(); g.setLineDash([]); g.fillStyle = e.k === 'tp' ? u.hexA(COL.up, a) : u.hexA(st === 'loss' ? COL.down : COL.muted || COL.text, a); g.beginPath(); g.arc(x, y, big ? 4 : 3, 0, Math.PI * 2); g.fill(); g.restore();
-      }
-      g.setLineDash([]);
-    }
-    const placed = [];   // the result at the exit; one that would overlap another is left out (the hovered one first)
-    g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
-    for (const b of (hov ? [hov] : []).concat(items.filter(q => q !== hov).reverse())) {
-      if (b.open) continue;
-      const st = state(b.r), x = b.r.trade.res, tx = `${SIGN[st]} ${sg(x.Ra)}R`, w = g.measureText(tx).width + 8, up = b.r.trade.side === 1;
-      const x0 = Math.max(2, Math.min(W - w - 2, b.x1 + 6)), y = b.yx + ((up ? 1 : -1) * (st === 'win' ? -11 : 11));
-      if (placed.some(p => !(x0 + w <= p.x || x0 >= p.x + p.w || y + 8 <= p.y - 8 || y - 8 >= p.y + 8))) continue;
-      placed.push({ x: x0, y, w });
-      RD.label(g, tx, x0, y, '#ffffff', 'left', st === 'win' ? COL.up : st === 'loss' ? COL.down : (COL.muted || '#8b93a7'));   // a solid chip: easy to spot
-    }
-  });
-
-  // ---------------------------------------------------------------- legend: totals, today, and the story of the hovered trade
-  const volTxt = r => (r.ratio == null ? 'volume: not enough history' : `volume ${r.ratio.toFixed(2)}× normal${r.forming ? ' so far' : ''} (${r.forming ? (r.ratio < THIN ? 'thin pace' : 'normal pace') : r.thin ? '<b class="warn">thin</b>' : r.ratio >= 1.2 ? 'busy' : 'normal'})`);
-  function morningTxt(r) {
-    const pre = r.pre, pdh = r.pdh;
-    if (r.set === 'L2' || r.lean === 'L2') return `the morning broke PDH ${fp(pdh)} (high ${fp(pre.h)}) and ${r.forming ? 'is' : 'closed 07:59 NY'} at ${fp(pre.c)}, above it · POC ${fp(r.poc)} ${r.poc >= pdh ? 'above' : 'at'} PDH`;
-    const acc = r.set === 'S1' && r.rq != null && r.top20 != null ? ` · yesterday’s NY session ${r.rq.toFixed(2)}× its usual range, top fifth of the morning profile ${(100 * r.top20).toFixed(1)}% of the volume${r.flip ? ' → <b class="up">accumulation day</b>' : r.ranged ? ' → <b>accumulation day</b> (its BUY recorded, not traded)' : ''}` : '';
-    return `yesterday ${r.up ? 'green' : 'red'}, PDH ${fp(pdh)} · morning high ${fp(pre.h)} (${pre.h <= pdh ? pctOf(pre.h, pdh) + ' under PDH' : 'over PDH, back under'}) · ${r.forming ? 'now' : '07:59 NY close'} ${fp(pre.c)} · POC ${fp(r.poc)}${acc}`;
-  }
-  function resTxt(r) {
-    const t = r.trade, x = t.res, bits = [];
-    for (const e of x.ev) {
-      const hm = nyHM(r.T.b0 + e.m * MIN);
-      if (e.k === 'tp') bits.push(`<b class="up">TP${e.n} ✓</b> ${hm}`);
-      else if (e.k === 'be' && x.tp === 0 && t.side === 1) bits.push(`stop → entry ${hm} (+0.5R)`);
-      else if (e.k === 'out') bits.push(x.kind === 'time' ? `14:30 NY close ${fp(e.px)}` : x.kind === 'stop' ? `<b class="down">stopped</b> ${hm}` : `rest out at entry ${hm}`);
-    }
-    const st = state(r);
-    const end = !x.done ? `running: ${sg(x.now)}R (${usd(x.now)}) · stop now ${fp(x.stopNow)}` : `<b class="${st === 'win' ? 'up' : st === 'loss' ? 'down' : ''}">${sg(x.Ra)}R after fees = ${usd(x.Ra)}</b> at $${P.risk} risk`;
-    return (bits.length ? bits.join(' → ') + ' → ' : '') + end;
-  }
-  const accWord = r => { const x = r.acc && r.acc.res; if (!x) return ''; return !x.done ? `running ${sg(x.now)}R` : `<b class="${x.Ra > 0 ? 'up' : x.Ra < 0 ? 'down' : ''}">${x.Ra > 0 ? '✓' : x.kind === 'be0' || Math.abs(x.Ra) < 0.05 ? 'BE' : '✗'} ${sg(x.Ra)}R = ${usd(x.Ra)}</b>`; };
-  const accTail = r => (r.acc && !r.flip && r.acc.res ? ` · 🗂 accumulation BUY (recorded, not traded): ${accWord(r)}` : '');
-  function story(r) {
-    const t = r.trade, up = t.side === 1;
-    const head = `<b class="${up ? 'up' : 'down'}">${t.flip ? '▲ BUY (accumulation day)' : up ? '▲ BUY' : '▼ SELL'}</b> ${dname(r.d0)}: ① ${morningTxt(r)} · ${volTxt(r)}`;
-    const how = t.flip ? ` → ② bought the 08:00 NY open ${fp(t.entry)} instead of selling · stop ${fp(t.stop)} (1%)` : up ? ` → ② buy limit at the POC until 10:30 NY: filled ${fp(t.entry)} at ${nyHM(t.fillT)} NY · stop ${fp(t.stop)} (${pctOf(t.stop, t.entry)})`
-      : ` → ② sold the 08:00 NY open ${fp(t.entry)} · stop ${fp(t.stop)} (1%)`;
-    return `${head}${how} → ③ ${resTxt(r)}${accTail(r)}`;
-  }
-  const span = ms => { const m = Math.max(0, Math.round(ms / MIN)), h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
-  function todayTxt(short) {   // short: the phone's one-liner
-    const clock = u.nowT(), last = dayOf(clock);
-    if (!weekday(last)) return 'Today: weekend, no NY open plan';
-    if (openCall()) return '';   // your 🎯 call first: the plan's read (and its lean before 08:00) shows after it
-    const r = D.today; if (!r || !r.pre || !r.pre.n) return '';
-    if (r.forming) {
-      const lean = r.lean === 'S1' ? '<b class="down">▼ SELL setup</b>' : r.lean === 'L2' ? '<b class="up">▲ BUY setup</b>' : 'no setup';
-      return short ? `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · POC ${fp(r.poc)}${r.ratio != null ? ` · vol ${r.ratio.toFixed(1)}×` : ''}` : `Today · 08:00 NY in ${span(r.T.ny - clock)} · so far ${lean} · ${morningTxt(r)} · ${volTxt(r)}`;
-    }
-    if (r.set === 'S1' || r.set === 'L2') {
-      const up = r.set === 'L2' || !!r.flip, h = `Today <b class="${up ? 'up' : 'down'}">${r.flip ? '▲ accumulation day (a SELL day that buys)' : up ? '▲ BUY day' : '▼ SELL day'}</b>${r.ranged && !r.flip ? ' · accumulation day (BUY recorded)' : ''}${r.thin ? ' (<b class="warn">thin morning</b>)' : ''}`;
-      if (r.wait) return `${h}: the 08:00 candle is closing…`;
-      if (r.trade && short) { const x = r.trade.res; return `${h} · ${up ? 'bought' : 'sold'} ${fp(r.trade.entry)} · stop ${fp(x.done ? r.trade.stop : x.stopNow)} · ${x.done ? `<b class="${x.Ra > 0 ? 'up' : 'down'}">${sg(x.Ra)}R ${usd(x.Ra)}</b>` : `TP${x.tp} · now ${sg(x.now)}R`}`; }
-      if (r.trade) return `${h} · ${r.flip ? `bought the 08:00 open ${fp(r.trade.entry)}` : up ? `bought ${fp(r.trade.entry)} at ${nyHM(r.trade.fillT)} NY` : `sold the 08:00 open ${fp(r.trade.entry)}`} · stop ${fp(r.trade.stop)} · TP1 ${fp(r.trade.tps[0])} … TP4 ${fp(r.trade.tps[3])} · ${resTxt(r)}${accTail(r)}`;
-      if (r.skip === 'waiting') return `${h} · buy limit at the POC <b>${fp(r.limit.px)}</b> until 10:30 NY (${span(r.T.lim - clock)} left) · stop ${fp(r.limit.stop)} · not filled yet`;
-      if (r.skip === 'nofill') return `${h} · the POC limit ${fp(r.limit.px)} did not fill by 10:30 NY → no trade`;
-      if (r.skip === 'above') return `${h} · but the POC ${fp(r.poc)} is above the 08:00 open → no limit to wait at, no trade`;
-      return h;
-    }
-    const why = r.set === 'L1' ? 'swept toward PDL and held — we don’t buy that (it lost in every test)' : r.set === 'S2' ? 'broke PDL and the POC held there — no trade' : r.why === 'gap' ? 'missing candles this morning' : 'the morning set up neither a SELL (green yesterday, ranging under PDH) nor a BUY (above PDH, POC at / above it)';
-    return `Today: no trade · ${why}`;
-  }
-  X.legend.push(() => {
-    if (!P.on) return '';
-    const t = ` title="${esc(TESTED)}"`;
-    if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) return `<span title="${esc('Built and tested on crypto perps (BTC first). Not tested on the Nasdaq 100 futures, and this free CME feed is about 10 minutes behind, so the plan stays off here.')}">🗽 NY open plan: <b class="warn">off on ${esc(U.sym)}</b> (not tested)</span>`;
-    if (U.ex === 'fx') return `<span title="${esc('Tested 29 Nov 2026 on 8 FX pairs (EUR/USD, GBP/USD, USD/JPY, AUD/USD, NZD/USD, USD/CAD, USD/CHF, USD/MXN), Dukascopy 1-minute candles Jan 2023 – Nov 2026, every % number scaled to the pair’s usual day, FX costs in: 2,526 trades, −119R in 2023–24 and −35R in 2025–26. It read FX better than random days and was slightly positive before costs, but the moves are too small for the costs. Only USD/JPY made money in both halves.')}">🗽 NY open plan: <b class="warn">not for FX</b> (lost on 8 FX pairs after costs)</span>`;
-    if (D.err) return `<span${t}>🗽 NY open plan: <b class="warn">${esc(u.coin(U.sym))} candles did not load</b> (${esc(D.err)}) · tries again on the next candle</span>`;
-    if (!D.h1.length || (D.need > 1 && D.got < D.need)) return `<span${t}>🗽 NY open plan: loading${D.need > 1 ? ` ${D.got} / ${D.need} setup days` : '…'}</span>`;
-    const T = trades().filter(r => r.trade.res.done), sum = (a, f) => a.reduce((s, r) => s + (f ? f(r) : r.trade.res.Ra), 0);
-    const kind = r => (r.flip ? 'A1' : r.set);
-    const side = (k, name) => { const Q = T.filter(r => kind(r) === k); if (!Q.length) return `${name} none`; const w = Q.filter(r => state(r) === 'win').length, l = Q.filter(r => state(r) === 'loss').length, be = Q.length - w - l; return `${name} ${Q.length}: <b class="up">${w} ✓</b> ${l} ✗${be ? ` ${be} BE` : ''} · ${sg(sum(Q), 1)}R`; };
-    const bits = []; if (P.sell) { bits.push(side('S1', '▼ SELL')); if (T.some(r => r.flip)) bits.push(side('A1', '▲ accumulation BUY')); } if (P.buy) bits.push(side('L2', '▲ BUY'));
-    const AR = records().filter(r => r.acc.res.done), aR = AR.reduce((q, r) => q + r.acc.res.Ra, 0);
-    const recBit = AR.length ? `🗂 accumulation BUY record ${AR.length}: <b class="up">${AR.filter(r => r.acc.res.Ra > 0).length} ✓</b> ${AR.filter(r => r.acc.res.Ra < 0).length} ✗ · ${sg(aR, 1)}R (not traded)` : '';
-    const all = sum(T), thin = T.filter(r => r.thin === true), busy = T.filter(r => r.thin === false);
-    if (u.phone()) {   // phones: one short line each
-      const sh = (k, a) => { const Q = T.filter(r => kind(r) === k); return Q.length ? `${a} ${Q.length} (<b class="up">${Q.filter(r => state(r) === 'win').length}✓</b>) ${sg(sum(Q), 1)}R` : `${a} 0`; };
-      let p = `<span${t}>🗽 NY plan ${P.days}d: ${[P.sell ? sh('S1', '▼') : '', P.sell && T.some(r => r.flip) ? sh('A1', '▲acc') : '', P.buy ? sh('L2', '▲') : '', AR.length ? `🗂acc ${AR.length} ${sg(aR, 1)}R` : ''].filter(Boolean).join(' · ')} · <b class="${all >= 0 ? 'up' : 'down'}">${usd(all)}</b> at $${P.risk}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : ''}</span>`;
-      p += navBtns() + callsTxt(true);
-      const ts = todayTxt(true); if (ts && P.today) p += `<span class="dk-wstory">${ts}</span>`;
-      const hp = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
-      if (hp) p += `<span class="dk-wstory">${story(hp.r)}</span>`;
-      else { const f = focused(); if (f) p += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
-      return p;
-    }
-    let s = `<span${t}>🗽 NY open plan · ${P.days}d: ${bits.join(' · ')} · total <b class="${all >= 0 ? 'up' : 'down'}">${sg(all, 1)}R = ${usd(all)}</b> at $${P.risk} risk${busy.length && thin.length ? ` · normal / busy mornings ${sg(sum(busy), 1)}R, thin ${sg(sum(thin), 1)}R` : ''}${recBit ? ' · ' + recBit : ''}${!tfOk() ? ' · <b class="warn">marks on 4H or lower</b>' : T.length ? (u.phone() ? ' · tap a trade' : ' · hover a trade') + ' for its story' : ''}</span>`;
-    s += navBtns() + callsTxt();
-    const tt = todayTxt(); if (tt && P.today) s += `<span class="dk-wstory">${tt}</span>`;
-    const h = tfOk() && (RD.hoverPt || RD.hoverBar) ? hovered(layout(RD.box.clientWidth)) : null;
-    if (h) s += `<span class="dk-wstory">${story(h.r)}</span>`;
-    else { const f = focused(); if (f) s += `<span class="dk-wstory"><b>${f.k}</b> · ${story(f.r)}</span>`; }
-    return s;
-  });
 
   // ---------------------------------------------------------------- the menu section (Indicators, after Trade marks)
   const box = document.createElement('div');

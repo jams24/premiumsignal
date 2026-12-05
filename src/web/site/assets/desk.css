@@ -583,6 +583,13 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .cmp-legend .ohlc { font-family: var(--mono); font-size: 11.5px; } .cmp-legend .ohlc span { margin-right: 8px; } .cmp-legend .ohlc em { font-style: normal; color: var(--muted); margin-right: 2px; }
 .cmp-legend .l2 { display: flex; gap: 10px; font-family: var(--mono); font-size: 11px; }
 .cmp-legend .up { color: var(--up); } .cmp-legend .down { color: var(--down); }
+/* its add-ons (A+, trade marks, NY plan) and Details: All / Short (one line, cut end faded) / Off, like the main chart's legend */
+.cmp-legend .mut { color: var(--muted); } .cmp-legend .warn { color: var(--warn); } .cmp-legend .poi-g { color: #eab308; } .cmp-legend .dk-wstory { flex-basis: 100%; color: var(--text); }
+.cmp-legend .cmp-det { align-self: center; height: 17px; margin: 0 2px 0 0; padding: 0 6px; border-radius: 99px; font-size: 10.5px; } .cmp-legend .cmp-det.on { color: var(--primary); border-color: color-mix(in oklab, var(--primary) 55%, var(--line-strong)); }
+.cmp-legend.lg-short .l2 { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; } .cmp-legend.lg-short .l2 > * { flex-shrink: 0; }
+.cmp-legend.lg-short .l2.cut { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+.cmp-legend.lg-short .l2 button, .cmp-legend.lg-short .l2 .dk-wstory { display: none; }
+.cmp-ipop .dk-smcall { margin: 0 0 4px; }
 .cmp-msg { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; text-align: center; background: color-mix(in oklab, var(--dk-bg) 75%, transparent); color: var(--text-2); }
 .cmp-msg b { color: var(--text); } .cmp-msg button { margin-top: 6px; }
 .cmp-pick { position: absolute; right: 70px; top: 42px; z-index: 11; width: 260px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
@@ -636,7 +643,7 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
   .dk-chart.cmp-on .dk-hint, .dk-chart.cmp-on .dk-qbar { left: 50%; }
   .dk-chart.cmp-on .dk-legend { max-width: calc(100% - 90px); }
   .dk-cmp { left: 0; top: 50%; border-left: 0; border-top: 1px solid var(--dk-line); }
-  .cmp-bar { right: 62px; } .cmp-legend { top: 40px; max-width: calc(100% - 72px); } .cmp-legend .ohlc, .cmp-legend .l2 { display: none; }
+  .cmp-bar { right: 62px; } .cmp-legend { top: 40px; max-width: calc(100% - 72px); } .cmp-legend .ohlc { display: none; }   /* its indicator lines follow Details (Short = one line) */
   .cmp-pick { right: 8px; width: min(260px, calc(100% - 16px)); }
   .dk-pop.cmp-ipop { right: 8px; width: min(290px, calc(100% - 16px)); } .cmp-indb span { display: none; }
   .cmp-sum { bottom: auto; top: calc(50% - 30px); gap: 8px; font-size: 11px; } .cs-c em, .cs-bar { display: none; }
