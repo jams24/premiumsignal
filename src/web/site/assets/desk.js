@@ -2235,8 +2235,16 @@
     const k = L ? Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy) / L)) : 0;
     return Math.hypot(px - (x0 + k * dx), py - (y0 + k * dy));
   }
-  function hitDrawing(x, y, touch) {
+  // what the pointer is on. Lines, a box's edges and its corners grab a drawing; the INSIDE of a box (rectangle, long / short
+  // position) is see-through like on TradingView: a click there opens the trade menu and a drag pans the chart, so a box never
+  // stands between you and an order. fill: true = every box's inside counts (the trade menu's "Box here" chips), a drawing =
+  // only that one's (a selected box moves by its inside)
+  const BOXT = d => !!d && (d.type === 'rect' || POS.has(d.type));
+  const DNAME = { trend: 'Trend line', hline: 'Line', ray: 'Ray', rect: 'Box', fib: 'Fib', long: 'Long position', short: 'Short position', zig: 'Zig-zag', pen: 'Pencil line' };
+  function hitDrawing(x, y, touch, fill) {
     const list = DRAW[U.sym] || [], hr = touch ? 18 : 10, lr = touch ? 12 : 6;
+    const near = (v, a) => Math.abs(v - a) < lr, along = (v, a, b) => v >= Math.min(a, b) - lr && v <= Math.max(a, b) + lr;
+    const inside = (d, xl, xr, ya, yb) => (fill === true || fill === d) && x >= xl && x <= xr && y >= ya && y <= yb;
     for (let i = list.length - 1; i >= 0; i--) {
       const d = list[i], P = d.pts.map(q => [t2x(q.t), p2y(q.p)]);
       if (P.some(q => q[0] == null || q[1] == null)) continue;
@@ -2248,8 +2256,19 @@
       else if (d.type === 'trend') hit = distSeg(x, y, x0, y0, x1, y1) < lr;
       else if (d.type === 'pen') { for (let s = 1; s < P.length && !hit; s++) hit = distSeg(x, y, P[s - 1][0], P[s - 1][1], P[s][0], P[s][1]) < 7; }
       else if (d.type === 'zig') { for (let s = 1; s < P.length && !hit; s++) hit = distSeg(x, y, P[s - 1][0], P[s - 1][1], P[s][0], P[s][1]) < lr; }
-      else if (d.type === 'rect') hit = x >= Math.min(x0, x1) - 4 && x <= Math.max(x0, x1) + 4 && y >= Math.min(y0, y1) - 4 && y <= Math.max(y0, y1) + 4;
-      else if (POS.has(d.type)) { const xl = Math.min(x0, P[3][0]), xr = Math.max(x0, P[3][0]), ya = Math.min(P[1][1], P[2][1]), yb = Math.max(P[1][1], P[2][1]); hit = x >= xl - 4 && x <= xr + 4 && y >= ya - 4 && y <= yb + 4; }
+      else if (d.type === 'rect') {
+        const xl = Math.min(x0, x1), xr = Math.max(x0, x1), ya = Math.min(y0, y1), yb = Math.max(y0, y1);
+        hit = (along(x, xl, xr) && (near(y, ya) || near(y, yb))) || (along(y, ya, yb) && (near(x, xl) || near(x, xr)));
+        if (!hit && inside(d, xl, xr, ya, yb)) return { d, h: -1, fill: true };
+      }
+      else if (POS.has(d.type)) {   // the green line sets the target, the red one the stop, the right edge how long; the entry line and left edge move it
+        const xl = Math.min(x0, P[3][0]), xr = Math.max(x0, P[3][0]), yS = P[1][1], yT = P[2][1], ya = Math.min(yS, yT), yb = Math.max(yS, yT);
+        if (along(x, xl, xr) && near(y, yT)) return { d, h: 2 };
+        if (along(x, xl, xr) && near(y, yS)) return { d, h: 1 };
+        if (along(y, ya, yb) && near(x, xr)) return { d, h: 3 };
+        hit = (along(x, xl, xr) && near(y, y0)) || (along(y, ya, yb) && near(x, xl));
+        if (!hit && inside(d, xl, xr, ya, yb)) return { d, h: -1, fill: true };
+      }
       else if (d.type === 'fib') hit = x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && FIBS.some(k => { const yy = p2y(d.pts[1].p + (d.pts[0].p - d.pts[1].p) * k); return yy != null && Math.abs(y - yy) < 6; });
       if (hit) return { d, h: -1 };
     }
@@ -2269,8 +2288,9 @@
   const lock = on => chart.applyOptions({ handleScroll: !on, handleScale: !on });
   const loc = e => { const r = box.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const inPane = (x, y) => x >= 0 && y >= 0 && x < paneW() && y < paneH();
-  let PD = null;   // pointer down state
+  let PD = null, PTOUCH = false;   // pointer down state · the last press was a finger / pen
   box.addEventListener('pointerdown', e => {
+    PTOUCH = e.pointerType !== 'mouse';
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const { x, y } = loc(e);
     if (!inPane(x, y)) return;
@@ -2298,7 +2318,7 @@
       const pt = tp(x, y, ptOpts(e)); if (pt.t == null || pt.p == null) return;
       const ty = TOOL, o = addDrawing({ type: ty, pts: posNew(ty, pt) }); setTool('cursor');
       SEL = o; selUI(); prim.req();
-      toast(`${ty === 'long' ? 'Long' : 'Short'} position: drag the green line for the target, the red one for the stop, the right edge for how long · drag the box to move it`);
+      toast(`${ty === 'long' ? 'Long' : 'Short'} position: drag the green line for the target, the red one for the stop, the right edge for how long · drag inside the box to move it while it's selected (otherwise a click inside opens the trade menu)`);
       return;
     }
     if (TWO.has(TOOL) || ONE.has(TOOL)) {
@@ -2311,13 +2331,13 @@
     }
     const L = hitLine(y);
     if (L) { e.stopPropagation(); e.preventDefault(); lock(true); DRAG = { key: L.key, e: L.e, price: L.e.w.price }; PD = { kind: 'line' }; return; }
-    const H = hitDrawing(x, y, e.pointerType !== 'mouse');
+    const H = hitDrawing(x, y, PTOUCH, BOXT(SEL) ? SEL : null);
     if (H) {
       e.stopPropagation(); e.preventDefault(); lock(true);
       SEL = H.d; selUI(); prim.req();
       // grabbing an end: keep the gap between the pointer and the end, so the end doesn't jump to the pointer on the first move
       const g = H.h >= 0 ? [t2x(H.d.pts[H.h].t), p2y(H.d.pts[H.h].p)] : null;
-      PD = { kind: 'drawing', h: H.h, d: H.d, t0: x2t(x), p0: y2p(y), off: g && g[0] != null && g[1] != null ? [g[0] - x, g[1] - y] : [0, 0], orig: H.d.pts.map(q => Object.assign({}, q)) };
+      PD = { kind: 'drawing', h: H.h, d: H.d, t0: x2t(x), p0: y2p(y), off: g && g[0] != null && g[1] != null ? [g[0] - x, g[1] - y] : [0, 0], orig: H.d.pts.map(q => Object.assign({}, q)), fill: !!H.fill, x, y, at: Date.now() };
       return;
     }
     const desel = !!SEL;
@@ -2366,7 +2386,7 @@
     const pd = PD; PD = null;
     if (pd.kind === 'pick') { if (Math.hypot(x - pd.x, y - pd.y) < 6) doPick(x, y); return; }
     if (pd.kind === 'tap') {
-      if (!pd.skip && Math.hypot(x - pd.x, y - pd.y) < 5 && Date.now() - pd.at < 600 && Date.now() - LP.at > 900 && !PICK && !DRAFT && !MN.el && inPane(x, y)) menuOpen(x, y, snapAt(x, y));
+      if (!pd.skip && Math.hypot(x - pd.x, y - pd.y) < 5 && Date.now() - pd.at < 600 && Date.now() - LP.at > 900 && !PICK && !DRAFT && !MN.el && inPane(x, y)) menuOpen(x, y, snapAt(x, y), { at: true });
       return;
     }
     if (pd.kind === 'line' && DRAG) {
@@ -2379,7 +2399,12 @@
       syncLines();
       return;
     }
-    if (pd.kind === 'drawing') { lock(false); saveDraw(); prim.req(); }
+    if (pd.kind === 'drawing') {
+      lock(false);
+      // a click without a drag inside the selected box: see-through like the rest of it, so it only drops the selection
+      if (pd.fill && Math.hypot(x - pd.x, y - pd.y) < 5 && Date.now() - pd.at < 600) { pd.d.pts = pd.orig; SEL = null; selUI(); prim.req(); return; }
+      saveDraw(); prim.req();
+    }
   });
   // hovering a trade line (or its price label) shows what it means in dollars
   const ltip = document.createElement('div');
@@ -2434,8 +2459,8 @@
     if (PICK) c = 'c-pick';
     else if (drawTool(TOOL)) c = 'c-draw';
     else if (inPane(x, y) && hitLine(y)) c = 'c-ns';
-    else if (inPane(x, y) && hitDrawing(x, y, false)) c = 'c-move';
-    else if (TOOL === 'cross') c = 'c-cross';
+    else if (inPane(x, y)) { const H = hitDrawing(x, y, false, BOXT(SEL) ? SEL : null); if (H) c = POS.has(H.d.type) && (H.h === 1 || H.h === 2) ? 'c-ns' : 'c-move'; }
+    if (!c && TOOL === 'cross') c = 'c-cross';
     box.className = 'dk-canvas' + (c ? ' ' + c : '');
   }
   function finishDraft() {
@@ -2500,6 +2525,12 @@
     saveDraw(); prim.req();
   }
   function removeSel() { if (!SEL) return; DRAW[U.sym] = (DRAW[U.sym] || []).filter(d => d !== SEL); SEL = null; saveDraw(); selUI(); prim.req(); }
+  // the trade menu's "Box here: Delete" (any drawing under the click), with Undo
+  function delDrawing(d) {
+    const sym = U.sym, list = DRAW[sym] || [], i = list.indexOf(d); if (i < 0) return;
+    list.splice(i, 1); if (SEL === d) SEL = null; saveDraw(); selUI(); prim.req();
+    hint(`${DNAME[d.type] || 'Drawing'} deleted`, [['Undo', () => { const l = DRAW[sym] = DRAW[sym] || []; l.splice(Math.min(i, l.length), 0, d); saveDraw(); prim.req(); hint(); }], ['OK', () => hint()]]);
+  }
   // 🗑 clear this coin's chart: your drawings only, or a clean chart = the drawings plus every overlay on the candles switched
   // off (volume, order flow and RSI panes stay). Both can be undone. Overlays go through their own tick boxes, so each
   // add-on (sessions, A+, RD, trade marks...) tidies up exactly as when you untick it by hand.
@@ -2617,9 +2648,10 @@
   // ---- the menu
   const MN = { el: null, acts: [], at: 0, closed: 0 };
   function menuClose() { if (MN.el) { MN.el.remove(); MN.el = null; MN.acts = []; } }
-  function menuOpen(x, y, sp) {
+  function menuOpen(x, y, sp, mo) {
     menuClose(); plus.hidden = true; ltip.hidden = true;
     if (!sp || !S.lastPx) return;
+    const HD = mo && mo.at ? hitDrawing(x, y, PTOUCH, true) : null;   // opened on top of a drawing: offer to select / delete it
     const v = sp.p, px = S.lastPx, below = v < px, md = mode(), t = readT(), acts = [];
     const sz = t.margin > 0 ? `${money(t.margin)} × ${t.lev}×` : 'set a margin';
     const item = (label, sub, run, o = {}) => { acts.push(run); return `<button type="button" role="menuitem" class="mi${o.tone ? ' ' + o.tone : ''}${o.cls ? ' ' + o.cls : ''}" data-mi="${acts.length - 1}"${o.dis ? ' disabled' : ''}>${o.icon ? ic(o.icon) : '<i class="mi-i"></i>'}<span>${label}</span>${sub ? `<em>${sub}</em>` : ''}</button>`; };
@@ -2661,6 +2693,7 @@
     const ext = [];
     for (const f of X.menu) { try { const s = f(ctx); if (s) ext.push(s); } catch (e) { console.error(e); } }
     const tools = sec('', [
+      HD ? chips(`${DNAME[HD.d.type] || 'Drawing'} here:`, [['Select', () => { SEL = HD.d; selUI(); prim.req(); }], ['Delete', () => delDrawing(HD.d)]], { icon: 'layers' }) : null,
       chips('Paper ticket:', [['Limit', () => { T.type = 'limit'; fld('price').value = v; renderTicket(); syncLines(); showTicket(); }],
         ['Stop', () => { fld('sl').value = v; renderTicket(); syncLines(); showTicket(); }], ['Target', () => { fld('tp').value = v; renderTicket(); syncLines(); showTicket(); }]], { icon: 'crosshair' }),
       chips('Chart:', [['Line', () => addDrawing({ type: 'hline', pts: [{ t: sp.t != null ? sp.t : lastBar()[0], p: v }] })], ['Copy', () => copyPrice(v)], ['Clear…', clearAsk]]
@@ -2693,11 +2726,11 @@
     if (Date.now() - LP.at < 900 || (Q.on && Q.stage !== 'ask')) return;   // a long-press already opened it · a plan is waiting for a click
     if (DRAFT || (TOOL !== 'cursor' && TOOL !== 'cross')) setTool('cursor');
     if (PICK) clearPick();
-    menuOpen(x, y, snapAt(x, y));
+    menuOpen(x, y, snapAt(x, y), { at: true });
   });
   // a long press on a touch screen (iOS has no contextmenu)
   const LP = { t: null, x: 0, y: 0, at: 0 };
-  function lpStart(x, y) { lpStop(); Object.assign(LP, { x, y, t: setTimeout(() => { LP.t = null; if (PD && PD.kind && PD.kind !== 'tap') return; LP.at = Date.now(); menuOpen(LP.x, LP.y, snapAt(LP.x, LP.y)); try { navigator.vibrate && navigator.vibrate(10); } catch (e) { /* none */ } }, 550) }); }
+  function lpStart(x, y) { lpStop(); Object.assign(LP, { x, y, t: setTimeout(() => { LP.t = null; if (PD && PD.kind && PD.kind !== 'tap') return; LP.at = Date.now(); menuOpen(LP.x, LP.y, snapAt(LP.x, LP.y), { at: true }); try { navigator.vibrate && navigator.vibrate(10); } catch (e) { /* none */ } }, 550) }); }
   function lpStop() { if (LP.t) { clearTimeout(LP.t); LP.t = null; } }
   box.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && !PICK && !DRAFT && (TOOL === 'cursor' || TOOL === 'cross')) { const { x, y } = loc(e); if (inPane(x, y)) lpStart(x, y); } });
   window.addEventListener('pointermove', e => { if (LP.t) { const { x, y } = loc(e); if (Math.hypot(x - LP.x, y - LP.y) > 8) lpStop(); } }, true);
