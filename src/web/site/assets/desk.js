@@ -2679,9 +2679,10 @@
     }
     // ⚡ first, like the classic chart: entry here → click the stop → click the target. Real when the Real ticket is the
     // one in use (you review the bot's exact order before anything is placed), paper otherwise.
-    const realFirst = realOn(), busy = realFirst && X.realBusy ? X.realBusy() : '';
+    // an open real position blocks a second one on the coin; a waiting order doesn't (when one fills, the bot cancels the other)
+    const realFirst = realOn(), busy = realFirst && X.realBusy ? X.realBusy() : '', waiting = realFirst && !busy && X.realWaiting ? X.realWaiting() : '';
     const plan = sec(`New order at ${fp(v)}${realFirst ? ' · <span class="down">real money</span>' : R.on ? ' · replay' : ''}<span class="tm-sz">${realFirst ? 'size: Real ticket' : sz}</span>`, [
-      item('⚡ Entry here → stop → target', busy ? `${busy} — one real trade per coin` : realFirst ? `then click your stop (${below ? 'below = long' : 'above = short'}) and target · you review the bot's order, then Place`
+      item('⚡ Entry here → stop → target', busy ? `${busy} — one real trade per coin` : realFirst ? `then click your stop (${below ? 'below = long' : 'above = short'}) and target · you review the bot's order, then Place${waiting ? ` · your ${waiting} stays: when one fills, the bot cancels the other` : ''}`
         : 'then click your stop and target on the chart: below the entry = long, above = short', () => qStart(v, realFirst), { icon: 'zap', tone: 'warn', cls: 'mi-main', dis: !!busy }),
     ], 'tm-new');
     const paper = sec(`Paper${R.on ? ' · replay' : ''} · one click${realFirst ? ` <span class="tm-sz">${sz}</span>` : ''}`, [

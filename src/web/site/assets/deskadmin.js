@@ -482,7 +482,8 @@
     else if (T.pv && T.pvKey === JSON.stringify(body())) {
       const s = T.pv;
       const exNote = s.exchange && exOf(s.exchange) !== RD.U.ex ? `<p class="rx-exn">${ic('info')} <span>The chart shows <b>${RD.U.ex === 'bybit' ? 'Bybit' : 'Binance'}</b> prices; this order goes to <b>${esc(String(s.exchange).charAt(0).toUpperCase() + String(s.exchange).slice(1))}</b> (your saved exchange). Prices can differ a little — change it under Account, exchange.</span></p>` : '';
-      h = `<div class="rx-pvh"><span>${ic('bot')} The bot's order</span><span class="muted">${esc(String(s.exchange || '').toUpperCase())} · ${s.mode === 'live' ? 'live money' : "bot's paper"}${T.pvBusy ? ' · updating…' : ''}</span></div>${orderRows(s, false)}${exNote}${notes(s)}`;
+      const wt = waitText(s.symbol || RD.U.sym, s.entryType === 'market'), wNote = wt ? `<p class="rx-exn">${ic('info')} <span>${esc(wt)}</span></p>` : '';
+      h = `<div class="rx-pvh"><span>${ic('bot')} The bot's order</span><span class="muted">${esc(String(s.exchange || '').toUpperCase())} · ${s.mode === 'live' ? 'live money' : "bot's paper"}${T.pvBusy ? ' · updating…' : ''}</span></div>${orderRows(s, false)}${exNote}${wNote}${notes(s)}`;
     } else h = `<div class="rx-pvh"><span>${ic('bot')} The bot's order</span><span class="muted">${T.pvBusy ? 'asking the bot…' : ''}</span></div><p class="muted rx-wait">${T.pvBusy ? '<span class="spin-s"></span> ' : ''}The bot works out the exact order — entry, stop, TPs, size and max loss — as you fill this in.</p>`;
     if (el._h !== h) { el.innerHTML = h; el._h = h; }
   }
@@ -530,7 +531,8 @@
     const placeLbl = x => `Place ${x.mode === 'live' ? 'LIVE' : 'paper'} ${long ? 'long' : 'short'} · max loss ${money(+x.maxLoss)}`;
     const okLbl = x => ((x.errors || []).length ? 'Fix the problems above first' : !L.web ? `${ic('send')} Send to Telegram` : placeLbl(x));
     const stopNote = x => (x.stopEntry && !(x.errors || []).length ? '<p class="xnote">The exchange enters at market when price reaches your level, so a fast move can fill past it and lose more than the max loss shown. The bot adds your stop and TPs within seconds of the fill.</p>' : '');
-    const tail = x => notes(x) + stopNote(x) + ((x.errors || []).length ? '<p class="xnote">Change the size above, or fix it in the ticket and review again.</p>'
+    const waitNote = x => { const t = waitText(x.symbol || RD.U.sym, x.entryType === 'market'); return t ? `<p class="xnote">${esc(t)}</p>` : ''; };
+    const tail = x => notes(x) + stopNote(x) + waitNote(x) + ((x.errors || []).length ? '<p class="xnote">Change the size above, or fix it in the ticket and review again.</p>'
       : !L.web ? `<p class="xnote">Web trading is off, so this desk can't place it. Send it to your Telegram /${x.direction} panel and tap ✅ there — or send <code>/webtrade on</code> first.</p>` : '');
     const levs = [2, 3, 5, 10, 20];
     const sizeRow = x => `<div class="xsize" data-xsize><label>Margin<span class="xin"><i>$</i><input inputmode="decimal" autocomplete="off" data-xs="margin" value="${+x.margin || ''}" aria-label="Margin in dollars"></span></label>` +
@@ -636,9 +638,18 @@
       else if (T.pvErr && xm.hidden) RD.toast('The bot did not accept it: ' + T.pvErr, 'down');
     });
   };
-  // the chart's Real Buy / Sell: a coin with a real trade or order open takes no second one
-  RD.ext.realBusy = () => { const b = base(RD.U.sym), d = L.d || {}; const p = (d.positions || []).find(q => base(q.symbol) === b), o = (d.orders || []).find(q => base(q.symbol) === b);
-    return p ? `Real ${p.direction} open on ${b}` : o ? `Real ${o.direction} ${o.stopEntry ? 'stop entry' : 'limit'} waiting on ${b}` : ''; };
+  // The bot keeps one position a coin. An open real position blocks a new order on that coin; waiting orders don't:
+  // a coin can have a buy limit below and a sell limit above (or stop entries) at once, and when one fills the bot
+  // cancels the others (manualLimitOrders checkRealOrder: a trade open on the coin → its other orders come off).
+  function coinOrders(sym = RD.U.sym) { const b = base(sym); return ((L.d && L.d.orders) || []).filter(q => base(q.symbol) === b); }
+  function oneOrd(o) { return `${o.direction} ${o.stopEntry ? 'stop entry' : 'limit'} ${px(+o.limitPrice, o.symbol)}`; }
+  // "your long limit 44,159.3 stays too · …" — the line a new order on a coin with waiting orders shows
+  function waitText(sym, market) { const O = coinOrders(sym); if (!O.length) return '';
+    const w = O.map(oneOrd).join(' and ');
+    return market ? `Your ${w} on ${base(sym)} will be cancelled once this opens: the bot keeps one position a coin.`
+      : `Your ${w} on ${base(sym)} stays too. The bot keeps one position a coin: when one fills, it cancels the other${O.length > 1 ? 's' : ''}.`; }
+  RD.ext.realBusy = () => { const b = base(RD.U.sym), p = ((L.d && L.d.positions) || []).find(q => base(q.symbol) === b); return p ? `Real ${p.direction} open on ${b}` : ''; };
+  RD.ext.realWaiting = () => coinOrders().map(oneOrd).join(' + ');
   RD.ext.menu.push(ctx => {
     if (ctx.replay) return '';
     const v = ctx.price, b = base(ctx.sym), d = L.d || {}, items = [], off = L.web === false;
@@ -658,7 +669,9 @@
       else items.push(ctx.item(`Real order TP1 at ${fp(v)}`, `now ${px(o.tp1, o.symbol)}`, needWeb(() => askOrder(o, 'otp', v)), opts({ icon: 'target', tone: 'up' })));
       items.push(ctx.item(`Cancel the real ${oName}${o.stopEntry ? '' : ' order'}`, '', () => action('cancel', o.id), opts({ icon: 'circle-x', tone: 'down' })));
     }
-    if (!items.length) {   // a new real order: a limit waits for price to come back, a stop entry goes with the move
+    const hasPos = (d.positions || []).some(q => base(q.symbol) === b), nOrd = items.length;
+    if (nOrd && !hasPos) items.push(`<p class="tm-note">You can add another order: the bot keeps one position a coin, so when one fills it cancels the other.</p>`);
+    if (!hasPos) {   // a new real order: a limit waits for price to come back, a stop entry goes with the move
       const side = ctx.below ? 'long' : 'short';
       if (!ctx.realFirst) items.push(ctx.item(`⚡ Real ${side} limit from ${fp(v)}`, 'then click the stop and TP1 — you review it before it is placed', () => RD.qStart(v, true), { icon: 'zap', tone: ctx.below ? 'up' : 'down' }));
       items.push(ctx.item(`Real ticket: ${side} limit at ${fp(v)}`, 'fill the ticket, set the rest there', () => { T.side = side; T.entry = 'limit'; F('stop').value = ''; F('tp').value = ''; setF('limit', v); RD.syncLines(); openReal(); }, { icon: 'crosshair' }));

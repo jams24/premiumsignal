@@ -1737,6 +1737,7 @@ class TelegramBot {
           `<i>Manage it with the buttons below or /mpositions.</i>`,
           { parse_mode: 'HTML', reply_markup: tid ? tradeKb(tid) : Markup.inlineKeyboard([[Markup.button.callback('📊 Positions', 'mt_pos_refresh_new')]]).reply_markup }
         );
+        if (st.mode === 'live') await clearSiblings(te, st.symbol, st.exchangeId);
       } finally {
         st.busy = false;
       }
@@ -1787,9 +1788,19 @@ class TelegramBot {
     // notify(html, tradeId): a fill report carries the new trade's buttons
     const realLimitHooks = (o) => ({ finish: finishOrder, notify: (html, tradeId) => notifyChat(o.chatId, html, tradeId ? tradeKb(tradeId) : undefined) });
 
+    // One position a coin, but a coin can have several waiting orders (a buy limit below and a sell limit above, say).
+    // Once a trade opens on the coin, its other exchange orders come off at once — checkRealOrder sees the open trade
+    // and cancels them — not on their own next check up to 15 s later, so they can't fill into the new trade.
+    const clearSiblings = async (te, symbol, exchangeId, skipId) => {
+      for (const x of [...this.pendingLimitOrders.values()]) {
+        if (!x.real || x.id === skipId || x.symbol !== symbol || x.exchangeId !== exchangeId) continue;
+        try { await manualLimits.checkRealOrder(te, x, realLimitHooks(x)); } catch (e) { logger.error(`Limit order #${x.id} ${x.symbol} (a trade opened on that coin): ${e.message}`); }
+      }
+    };
+
     const processLimitOrder = async (te, o) => {
       // Resting on the exchange: its own checks (fill → stop + TPs, cancel, expiry)
-      if (o.real) return manualLimits.checkRealOrder(te, o, realLimitHooks(o));
+      if (o.real) { const r = await manualLimits.checkRealOrder(te, o, realLimitHooks(o)); if (r === 'filled') await clearSiblings(te, o.symbol, o.exchangeId, o.id); return r; }
       if (o._busy) return;   // its stop is being changed from the dashboard (one DB write): check it next round
       const label = `${o.direction.toUpperCase()} ${escapeHtml(o.symbol)} @ $${fmtP(o.limitPrice)} (#${o.id})`;
       if (Date.now() > o.expiresAt) {
@@ -1854,6 +1865,7 @@ class TelegramBot {
         `💰 Entry: <b>$${fmtP(trade.entryPrice)}</b> (limit $${fmtP(o.limitPrice)})\n` +
         `💵 $${(trade.positionSize || o.margin * o.leverage).toFixed(2)} at ${trade.leverage || o.leverage}x\n` +
         `🎯 TP1 $${fmtP(trade.tp1)} · 🛑 SL $${fmtP(trade.stopLoss)}`, tid ? tradeKb(tid) : undefined);
+      if (o.mode === 'live') await clearSiblings(te, o.symbol, o.exchangeId, o.id);
     };
 
     // Exchange-resting limits are checked every ~15 s (index.js) so a fill gets its stop quickly
@@ -1866,8 +1878,10 @@ class TelegramBot {
         const te = mtExec();
         if (!te) return;
         for (const o of [...this.pendingLimitOrders.values()]) {
-          if (!o.real || (stopsOnly && !o.stopEntry)) continue;
-          try { await manualLimits.checkRealOrder(te, o, realLimitHooks(o)); } catch (e) { logger.error(`Limit order #${o.id} ${o.symbol}: ${e.message}`); }
+          if (!o.real || (stopsOnly && !o.stopEntry) || !this.pendingLimitOrders.has(o.id)) continue;   // has(): a sibling may have just been cleared
+          try {
+            if ((await manualLimits.checkRealOrder(te, o, realLimitHooks(o))) === 'filled') await clearSiblings(te, o.symbol, o.exchangeId, o.id);
+          } catch (e) { logger.error(`Limit order #${o.id} ${o.symbol}: ${e.message}`); }
         }
       } finally {
         this._realLimitRunning = false;
@@ -1879,7 +1893,10 @@ class TelegramBot {
       if (!o.real) return (await finishOrder(o, 'cancelled')) ? 'cancelled' : 'gone';
       const te = mtExec();
       const r = await manualLimits.cancelByUser(te, o, { finish: finishOrder });
-      if (r === 'filled') await manualLimits.checkRealOrder(te, o, realLimitHooks(o)).catch(e => logger.error(`Limit #${o.id} after cancel: ${e.message}`));
+      if (r === 'filled') {
+        const done = await manualLimits.checkRealOrder(te, o, realLimitHooks(o)).catch(e => logger.error(`Limit #${o.id} after cancel: ${e.message}`));
+        if (done === 'filled') await clearSiblings(te, o.symbol, o.exchangeId, o.id);
+      }
       return r;
     };
 
@@ -1891,6 +1908,7 @@ class TelegramBot {
         const te = mtExec();
         if (!te) return;
         for (const o of [...this.pendingLimitOrders.values()]) {
+          if (!this.pendingLimitOrders.has(o.id)) continue;   // cleared earlier in this pass (a trade opened on its coin)
           try { await processLimitOrder(te, o); } catch (e) { logger.error(`Limit order #${o.id} ${o.symbol}: ${e.message}`); }
         }
       } finally {
