@@ -370,13 +370,16 @@ class DeskAuto {
   active() { return this.plans.filter(p => p.st === 'wait' || p.st === 'open'); }
 
   // a new setup on a chart: take it, or write down why not
-  async consider(ch, sig, end) {
+  // first: the chart's first read since it was switched on or the server started (see tick())
+  async consider(ch, sig, end, first = false) {
     const base = { chart: ch.id, sym: ch.sym, ex: ch.ex, setup: ch.setup, tf: ch.tf, mode: ch.mode, margin: ch.margin, lev: ch.lev,
       key: ch.id + '|' + sig.key, dir: sig.dir, t: sig.t, conf: sig.conf, entry: sig.entry, stop: sig.stop, target: sig.target, R: sig.R, seenAt: this.now() };
     if (this.plans.some(p => p.key === base.key)) return null;
     if (ch.setup === 'nyo' && sig.nyo && sig.nyo.acc) this.accAdd(ch, sig);   // recorded whether or not the SELL is placed
     const skip = why => this.log({ ...base, st: 'skip', why, ...(sig.nyo ? { nyo: sig.nyo } : {}) });
-    if (end - sig.conf > LATE) return skip('found too late (the server was busy or restarting)');
+    if (end - sig.conf > LATE) return skip(first && ch.setup === 'nyo'
+      ? `switched on (or the server restarted) after 08:02 New York: the plan enters at 08:00, so today's ${sig.dir === -1 ? 'SELL' : 'BUY'} was not taken · the next read is 08:00 New York on the next weekday`
+      : 'found too late (the server was busy or restarting)');
     if (ch.setup === 'nyo' && sig.nyo) {   // the plan's days: a SELL day or a BUY day
       const dk = sig.nyo.set === 'S1' ? 'short' : 'long';
       if (ch.side !== 'both' && dk !== ch.side) return skip(`${dk === 'short' ? 'SELL' : 'BUY'} day: this chart takes ${ch.side === 'short' ? 'SELL' : 'BUY'} days only`);
@@ -529,7 +532,9 @@ class DeskAuto {
             const conf = sig ? sig.conf : 0;
             if (m.seen == null) {   // the first read only remembers: setups already on the chart are not news
               m.seen = conf;        // (except today's NY open read, within 2 minutes of 08:00: a restart then; the log stops doubles)
-              if (sig && ch.setup === 'nyo' && end - sig.conf <= LATE && await this.consider(ch, sig, end)) changed = true;
+              // a NY open plan trade day found later (switched on, or a restart, after 08:02) is logged as skipped, so the
+              // page says why nothing was placed today; once a day (the log key), not on days the plan had no trade
+              if (sig && ch.setup === 'nyo' && (end - sig.conf <= LATE || sig.ok) && await this.consider(ch, sig, end, true)) changed = true;
             } else if (sig && conf > m.seen) { m.seen = conf; if (await this.consider(ch, sig, end)) changed = true; }
           } catch (e) {
             m.err = e.message;
