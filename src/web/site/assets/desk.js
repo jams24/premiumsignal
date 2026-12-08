@@ -1657,6 +1657,16 @@
   // Inside the box it shows what price did: filled when a candle reaches the entry, then the stop or the target, whichever a
   // candle reaches first (both in one candle = the stop; on the fill candle only the stop counts). Replays: only candles up to the clock.
   let POSDRAWN = [];   // what the position boxes showed last (tests)
+  // like TradingView, a box's numbers show only while the mouse is over it, while it's selected, or when "Always show numbers" is on
+  let HOVPOS = null;
+  function posAt(x, y) {
+    for (let i = POSDRAWN.length - 1; i >= 0; i--) {
+      const q = POSDRAWN[i], ya = Math.min(q.yS, q.yT) - 4, yb = Math.max(q.yS, q.yT) + 4;
+      if (x >= q.xl - 4 && x <= q.xr + 4 && y >= ya && y <= yb) return q.id;
+      if (q.id === HOVPOS && x >= q.lx0 && x <= q.lx1 && y >= q.ly0 && y <= q.ly1) return q.id;   // on its numbers: keep them
+    }
+    return null;
+  }
   function posNew(type, pt) {
     const L = type === 'long', E = pt.p, yE = p2y(E), ms = TF[U.tf].ms;
     let s = yE == null ? null : y2p(yE + (L ? 1 : -1) * Math.max(24, paneH() * 0.07));
@@ -1733,12 +1743,16 @@
     g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
     const half = Math.max(...[tTxt, sTxt, e1, res].map(s => g.measureText(s).width)) / 2 + 8;
     const cx = Math.min(Math.max((xl + xr) / 2, half), Math.max(half, W - half));
-    label(g, tTxt, cx, yT + (L ? -10 : 10), COL.up, 'center', COL.panel);
-    label(g, sTxt, cx, yS + (L ? 10 : -10), COL.down, 'center', COL.panel);
-    label(g, e1, cx, yE - 11, COL.text, 'center', COL.panel);
-    if (res) label(g, res, cx, yE + 11, rc, 'center', COL.panel);
+    const shown = !!(sel || d.stats || (d.id != null && d.id === HOVPOS));
+    if (shown) {
+      label(g, tTxt, cx, yT + (L ? -10 : 10), COL.up, 'center', COL.panel);
+      label(g, sTxt, cx, yS + (L ? 10 : -10), COL.down, 'center', COL.panel);
+      label(g, e1, cx, yE - 11, COL.text, 'center', COL.panel);
+      if (res) label(g, res, cx, yE + 11, rc, 'center', COL.panel);
+    }
     const eTxt = e1 + (res ? ' · ' + res : '');
-    POSDRAWN.push({ id: d.id, type: d.type, rr, r, tTxt, sTxt, eTxt, res, xl, xr, yE, yS, yT });
+    POSDRAWN.push({ id: d.id, type: d.type, rr, r, tTxt, sTxt, eTxt, res, xl, xr, yE, yS, yT, shown,
+      lx0: Math.min(xl, cx - half), lx1: Math.max(xr, cx + half), ly0: Math.min(yS, yT) - 20, ly1: Math.max(yS, yT) + 20 });
   }
 
   function t2l(t) { return t2lOf(S.bars, TF[U.tf].ms, t); }
@@ -2473,9 +2487,11 @@
     GH.style.left = box.offsetLeft + 'px'; GH.style.width = paneW() + 'px'; GH.style.top = (box.offsetTop + yy) + 'px';
     GH.hidden = false;
   }
-  box.addEventListener('pointerleave', () => { ltip.hidden = true; GH.hidden = true; });
+  box.addEventListener('pointerleave', () => { ltip.hidden = true; GH.hidden = true; if (HOVPOS != null) { HOVPOS = null; prim.req(); } });
   function hover(x, y) {
     lineTip(x, y); plusAt(x, y); ghostAt(x, y);
+    const hp = !PICK && !drawTool(TOOL) && inPane(x, y) ? posAt(x, y) : null;
+    if (hp !== HOVPOS) { HOVPOS = hp; prim.req(); }
     let c = '';
     if (PICK) c = 'c-pick';
     else if (drawTool(TOOL)) c = 'c-draw';
@@ -2599,7 +2615,13 @@
     hintEl.hidden = false; hintEl._b = btns || [];
   }
   hintEl.addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b && hintEl._b[+b.dataset.h]) hintEl._b[+b.dataset.h][1](); });
-  function selUI() { touchUI(); if (SEL) hint(phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it', [['Delete', removeSel], ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]); else if (!PICK && TOOL === 'cursor') hint(); }
+  function selUI() {
+    touchUI();
+    if (SEL) {
+      const d = SEL, st = POS.has(d.type) ? [[d.stats ? 'Numbers on hover only' : 'Always show numbers', () => { d.stats = !d.stats; if (!d.stats) delete d.stats; saveDraw(); selUI(); prim.req(); }]] : [];
+      hint(phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it', [...st, ['Delete', removeSel], ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
+    } else if (!PICK && TOOL === 'cursor') hint();
+  }
 
   // pick a price for the ticket, or a candle to start the replay from
   // cb (admin layer): the picked price goes to cb instead of the paper ticket; field names the button that lights up
