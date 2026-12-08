@@ -352,6 +352,7 @@
   RD.on('session', sid => { if (curSid && curSid !== sid) summary(curSid, false); curSid = sid; sync.dirtySess(); sync.soon(2500); tally(); redraw(true); });
   RD.on('mode', () => { if (!R.on && curSid) { summary(curSid, true); curSid = null; } else if (R.on) curSid = R.sid; tally(); redraw(true); });
   RD.on('reset', () => { lastKey = ''; tally(); redraw(true); sync.soon(100); });
+  RD.on('acct', () => { tally(); redraw(true); });   // another desk tab changed the account
   RD.on('hide', () => { if (acct().unsent.length || acct().resetPending) sync.push(true); });
   RD.on('load', () => redraw(true));
   RD.on('tick', () => { redraw(false); tally(); });

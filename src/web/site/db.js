@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS web_paper_trades (
   PRIMARY KEY (user_id, uid)
 );
 CREATE INDEX IF NOT EXISTS web_paper_trades_wt ON web_paper_trades(user_id, wt DESC);
+-- the same journal for the dashboard-key admin (no web_users row): user_id 0, no foreign key
+CREATE TABLE IF NOT EXISTS web_paper_adm (LIKE web_paper INCLUDING DEFAULTS INCLUDING INDEXES);
+CREATE TABLE IF NOT EXISTS web_paper_trades_adm (LIKE web_paper_trades INCLUDING DEFAULTS INCLUDING INDEXES);
 CREATE TABLE IF NOT EXISTS web_nyo_calls (
   owner TEXT NOT NULL,
   sym TEXT NOT NULL,

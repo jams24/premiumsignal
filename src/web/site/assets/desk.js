@@ -1323,9 +1323,22 @@
   let A = store.get('rd-acct-v1', null);
   if (!A || A.v !== 1) A = freshAcct();
   acctFix(A);
-  let saveAT = null;
-  const saveAcct = () => { clearTimeout(saveAT); saveAT = setTimeout(() => store.set('rd-acct-v1', A), 300); };
-  const saveAcctNow = () => { clearTimeout(saveAT); saveAT = null; store.set('rd-acct-v1', A); };
+  // saved at the end of the current task (not on a timer), so another desk tab always gets the latest copy at once
+  let saveQ = false;
+  const saveAcct = () => { if (saveQ) return; saveQ = true; queueMicrotask(() => { if (!saveQ) return; saveQ = false; store.set('rd-acct-v1', A); }); };
+  const saveAcctNow = () => { saveQ = false; store.set('rd-acct-v1', A); };
+  // another desk tab saved the account (a trade placed, closed, moved): take its copy. Before, each tab kept its own copy
+  // in memory and the one that saved last wrote over the other — a trade placed in one tab vanished after any paper
+  // action in another. The best / worst price seen by this tab is kept.
+  window.addEventListener('storage', e => {
+    if (e.key !== 'rd-acct-v1' || !e.newValue || saveQ) return;
+    let a; try { a = JSON.parse(e.newValue); } catch (er) { return; }
+    if (!a || a.v !== 1 || !Array.isArray(a.pos) || !Array.isArray(a.hist)) return;
+    const mine = new Map(A.pos.map(p => [p.uid, p]));
+    for (const p of a.pos) { const o = mine.get(p.uid); if (o) { if (o.hi > p.hi) p.hi = o.hi; if (o.lo < p.lo) p.lo = o.lo; } }
+    A = acctFix(a);
+    renderAll(); setMarkers(); prim.req(); emit('acct');
+  });
   const mode = () => (R.on ? 'replay' : 'live');
   const markOf = it => (it.mode === 'replay' ? S.rpx[it.sym] : S.marks[it.sym]);
   const liqOf = (side, entry, lev) => (side === 1 ? entry * (1 - 1 / lev + MMR) : entry * (1 + 1 / lev - MMR));
@@ -1645,6 +1658,21 @@
   // before). Drawings saved before 8 Dec 2026 keep the old reading (v: 1) so nothing jumps; moving one converts it.
   for (const k of Object.keys(DRAW)) for (const d of DRAW[k] || []) if (d && d.v == null) d.v = 1;
   const saveDraw = () => store.set('rd-draw-v1', DRAW);
+  // drawn / moved / deleted in another desk tab: take that copy (the last tab to save used to wipe the other's drawings);
+  // a drawing selected or being dragged here stays this tab's
+  window.addEventListener('storage', e => {
+    if (e.key !== 'rd-draw-v1' || !e.newValue) return;
+    let d; try { d = JSON.parse(e.newValue); } catch (er) { return; }
+    if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+    const keep = [SEL, PD && PD.kind === 'drawing' ? PD.d : null].filter(Boolean);
+    for (const k of Object.keys(d)) {
+      if (!Array.isArray(d[k])) { delete d[k]; continue; }
+      d[k] = d[k].filter(x => x && Array.isArray(x.pts)).map(x => { if (x.v == null) x.v = 1; return keep.find(y => y.id === x.id) || x; });
+    }
+    DRAW = d;
+    if (SEL && !(DRAW[U.sym] || []).includes(SEL)) { SEL = null; selUI(); }
+    prim.req();
+  });
   let TOOL = 'cursor', DRAFT = null, MEASURE = null, SEL = null, DRAG = null, PICK = null, SMCR = null, FVGS = null, TLS = null;
   const ONE = new Set(['hline', 'ray']), TWO = new Set(['trend', 'rect', 'fib', 'measure']), POS = new Set(['long', 'short']);
   const drawTool = t => ONE.has(t) || TWO.has(t) || POS.has(t) || t === 'pen' || t === 'zig';

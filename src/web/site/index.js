@@ -125,17 +125,17 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
     return true;
   }
   if (p.startsWith('/auth/')) return authRoute(req, res, url);
-  if (p === '/api/site/paper') {   // the desk's paper journal: GET it, POST new closed trades (signed-in users; not the key-only admin)
+  if (p === '/api/site/paper') {   // the desk's paper journal: GET it, POST new closed trades (signed-in users, and the key-only admin as user 0)
     if (!db.ready()) { json(res, 503, { error: 'offline' }); return true; }
-    const me = await A.readSession(req);
-    if (!me || me.keyOnly || !me.user) { json(res, 401, { error: 'auth' }); return true; }
+    const me = await A.readSession(req), uid = !me ? null : me.user && !me.keyOnly ? me.user.id : me.keyOnly && me.admin ? 0 : null;
+    if (uid == null) { json(res, 401, { error: 'auth' }); return true; }
     if (req.method === 'POST' && (!A.sameOrigin(req) || !/^application\/json/i.test(String(req.headers['content-type'] || '')))) { json(res, 403, { error: 'origin' }); return true; }
     if (req.method !== 'GET' && req.method !== 'POST') { json(res, 405, { error: 'method' }); return true; }
-    if (!A.limit(`pp:${me.user.id}`, 240, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many saves. Wait a few minutes.' }); return true; }
-    if (req.method === 'GET') { json(res, 200, await PAPER.get(me.user.id)); return true; }
+    if (!A.limit(`pp:${uid}`, 240, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many saves. Wait a few minutes.' }); return true; }
+    if (req.method === 'GET') { json(res, 200, await PAPER.get(uid)); return true; }
     const b = await readJson(req, 400000);
     if (!b || typeof b !== 'object') { json(res, 400, { error: 'body' }); return true; }
-    const r = await PAPER.post(me.user.id, b);
+    const r = await PAPER.post(uid, b);
     json(res, r.status, r.body); return true;
   }
   if (p === '/api/site/nyocalls') {   // 🎯 My calls: GET them, POST new ones (signed-in users, and the key-only admin as 'admin')
