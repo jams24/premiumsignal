@@ -1761,29 +1761,31 @@
     if (l >= n - 1) return B[n - 1][0] + (l - n + 1) * ms;
     return B[l][0];
   }
-  // the exact time under x, between candles too (x2t snaps to a candle): the pencil has to follow the hand
-  function x2tExact(x) {
-    const B = S.bars, n = B.length, ms = TF[U.tf].ms, ts = chart.timeScale(), near = ts.coordinateToLogical(x);
-    if (near == null || !n) return null;
+  // the exact candle position under x as a fraction (3.4 = 40 % of the way from candle 3 to candle 4), between candles too
+  function x2l(x) {
+    const ts = chart.timeScale(), near = ts.coordinateToLogical(x);
+    if (near == null || !S.bars.length) return null;
     const i = Math.round(near), a = ts.logicalToCoordinate(i), b = ts.logicalToCoordinate(i + 1);
     if (a == null || b == null || a === b) return null;
-    const l = i + (x - a) / (b - a);
-    if (l <= 0) return B[0][0] + l * ms;
-    if (l >= n - 1) return B[n - 1][0] + (l - n + 1) * ms;
-    const k = Math.floor(l); return B[k][0] + (B[k + 1][0] - B[k][0]) * (l - k);
+    return i + (x - a) / (b - a);
   }
+  // the exact time under x, between candles too (x2t snaps to a candle): the pencil has to follow the hand
+  function x2tExact(x) { const l = x2l(x); return l == null ? null : l2t(l); }
   const p2y = p => cs.priceToCoordinate(p), y2p = y => cs.coordinateToPrice(y);
-  // a drawing point: the candle under x, the price exactly under y. Magnet: a candle's open / high / low / close close to
-  // the pointer (a few px, both ways) wins; anywhere else the point stays where the pointer is, so a line can sit between
-  // wicks. (It used to take the nearest candle's nearest price within 36 px up or down — zoomed out, that is a different
-  // candle every 2–3 px, so an end hopped from wick to wick.) o.flip (⌘ / Ctrl held) turns the magnet the other way for a moment.
+  // a drawing point: exactly where the pointer is, time and price, like TradingView with the magnet off — so a box edge
+  // can sit on a candle's edge or between two candles (it used to jump to the nearest candle's middle, a whole candle at a
+  // time when zoomed in). Magnet: a candle's open / high / low / close close to the pointer (a few px, both ways) wins and
+  // the point goes to that candle. (It used to take the nearest candle's nearest price within 36 px up or down — zoomed
+  // out, that is a different candle every 2–3 px, so an end hopped from wick to wick.) o.flip (⌘ / Ctrl held) turns the
+  // magnet the other way for a moment.
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   const MODK = IS_MAC ? '⌘' : 'Ctrl';
   const ptOpts = e => ({ flip: !!(IS_MAC ? e.metaKey : e.ctrlKey), touch: e.pointerType && e.pointerType !== 'mouse' });
   function tp(x, y, o = {}) {
-    let t = x2t(x), p = y2p(y);
+    const lx = x2l(x), te = lx == null ? null : l2t(lx);
+    let t = te == null ? x2t(x) : Math.round(te), p = y2p(y);
     if (U.magnet !== !!o.flip && t != null && p != null) {
-      const ts = chart.timeScale(), l0 = Math.round(t2l(t)), rad = o.touch ? 22 : 12;
+      const ts = chart.timeScale(), l0 = Math.round(lx ?? t2l(t)), rad = o.touch ? 22 : 12;
       const a = ts.logicalToCoordinate(l0), b = ts.logicalToCoordinate(l0 + 1), gap = a != null && b != null ? Math.abs(b - a) : 0;
       const k = Math.min(40, Math.ceil(rad / Math.max(gap, 0.5)) + 1);
       let best = null, bd = rad;
@@ -2338,7 +2340,7 @@
       SEL = H.d; selUI(); prim.req();
       // grabbing an end: keep the gap between the pointer and the end, so the end doesn't jump to the pointer on the first move
       const g = H.h >= 0 ? [t2x(H.d.pts[H.h].t), p2y(H.d.pts[H.h].p)] : null;
-      PD = { kind: 'drawing', h: H.h, d: H.d, t0: x2t(x), p0: y2p(y), off: g && g[0] != null && g[1] != null ? [g[0] - x, g[1] - y] : [0, 0], orig: H.d.pts.map(q => Object.assign({}, q)), fill: !!H.fill, x, y, at: Date.now() };
+      PD = { kind: 'drawing', h: H.h, d: H.d, l0: x2l(x), p0: y2p(y), off: g && g[0] != null && g[1] != null ? [g[0] - x, g[1] - y] : [0, 0], orig: H.d.pts.map(q => Object.assign({}, q)), fill: !!H.fill, x, y, at: Date.now() };
       return;
     }
     const desel = !!SEL;
@@ -2370,9 +2372,11 @@
       const d = PD.d;
       if (PD.h >= 0) { const pt = (d.type === 'zig' ? zigPt : tp)(x + PD.off[0], y + PD.off[1], ptOpts(e)); if (pt.t != null && pt.p != null) { d.pts[PD.h] = pt; if (POS.has(d.type)) posFix(d, PD.h); } }
       else {
-        const t = x2t(x), p = y2p(y); if (t == null || p == null) return;
-        const dt = t - PD.t0, dp = p - PD.p0;
-        d.pts = PD.orig.map(q => ({ t: q.t + dt, p: q.p + dp }));
+        // the whole drawing follows the hand smoothly (it used to move a whole candle at a time); moved in candles, not
+        // in clock time, so it keeps its width across a weekend gap
+        const l = x2l(x), p = y2p(y); if (l == null || p == null || PD.l0 == null) return;
+        const dl = l - PD.l0, dp = p - PD.p0;
+        d.pts = PD.orig.map(q => { const lq = t2l(q.t), t = lq == null ? null : l2t(lq + dl); return { t: t == null ? q.t : Math.round(t), p: q.p + dp }; });
       }
       prim.req();
     }
