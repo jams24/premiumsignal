@@ -47,6 +47,7 @@ function ticket() {
   <div class="fld"><span>Leverage <b class="mono" data-lev-v>10×</b></span><input type="range" min="1" max="50" step="1" value="10" data-f="lev" aria-label="Leverage"></div>
   <label class="fld"><span>Stop loss</span><span class="fld-in"><input inputmode="decimal" autocomplete="off" data-f="sl" placeholder="optional">
     <button type="button" class="pick" data-pick-f="sl" title="Pick the stop on the chart" aria-label="Pick the stop on the chart">${icon('crosshair', 'i-35')}</button></span><i class="fld-note" data-n="sl"></i></label>
+  <button type="button" class="tk-ll" data-ll aria-pressed="false" title="Enter at market with the stop one tick past the last swing low (a short: swing high) on this chart that price hasn't broken. It follows new swings until you place the order; typing or picking a stop turns it off.">Market · stop at last low</button>
   <label class="fld"><span>Take profit</span><span class="fld-in"><input inputmode="decimal" autocomplete="off" data-f="tp" placeholder="optional">
     <button type="button" class="pick" data-pick-f="tp" title="Pick the target on the chart" aria-label="Pick the target on the chart">${icon('crosshair', 'i-35')}</button></span><i class="fld-note" data-n="tp"></i></label>
   <dl class="tk2-sum" data-sum></dl>
@@ -77,6 +78,7 @@ function realTicket() {
   ${chips('rlev', [3, 5, 10, 20], v => v + '×')}
   <label class="fld"><span>Stop loss <em data-rn="stop"></em></span><span class="fld-in"><input inputmode="decimal" autocomplete="off" data-rf="stop" placeholder="saved stop">${pickBtn('stop', 'stop')}</span></label>
   ${chips('rstop', [2, 4, 6, 8], v => v + '%')}
+  <button type="button" class="tk-ll" data-rll aria-pressed="false" title="Enter at market with the stop one tick past the last swing low (a short: swing high) on this chart that price hasn't broken. It follows new swings until you review the order; typing, picking or a % button turns it off.">Market · stop at last low</button>
   <div class="fld"><span>Take profit</span>${seg('rtp', [['plan', "Bot's TP plan"], ['price', 'Set TP1']], 'plan')}</div>
   <div data-rx-tprow hidden>
     <label class="fld"><span>TP1 price <em data-rn="tp"></em></span><span class="fld-in"><input inputmode="decimal" autocomplete="off" data-rf="tp" placeholder="0.00">${pickBtn('tp', 'TP1')}</span></label>

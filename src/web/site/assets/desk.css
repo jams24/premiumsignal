@@ -1197,3 +1197,8 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .au-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); } .au-w b.up { color: var(--up); } .au-w b.down { color: var(--down); }
 .au-res { font: 600 11px var(--mono); color: var(--text); white-space: nowrap; } .au-res.up { color: var(--up); } .au-res.down { color: var(--down); } .au-res.muted { color: var(--muted); }
 .au-ev small { grid-column: 2 / 4; font-size: 10.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+/* "Market · stop at last low" (paper + real tickets) */
+.tk-ll { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 26px; padding: 3px 8px; border: 1px dashed var(--dk-line); border-radius: 6px; font: 500 11px var(--mono); color: var(--text-2); }
+.tk-ll:hover { border-color: var(--line-strong); color: var(--text); }
+.tk-ll[aria-pressed="true"] { border-style: solid; border-color: var(--primary); background: color-mix(in oklab, var(--primary) 14%, transparent); color: var(--primary); }
+@media (max-width: 899px) { .tk-ll { min-height: 34px; font-size: 12px; } }

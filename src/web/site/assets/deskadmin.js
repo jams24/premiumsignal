@@ -403,13 +403,24 @@
   });
 
   // ------------------------------------------------------------------ the real ticket
-  const T = { lines: store.get('rd-rx-lines', true) !== false, side: 'long', entry: 'market', tp: 'plan', mode: 'live', ex: '', pv: null, pvKey: '', pvAt: 0, pvErr: null, pvOpen: null, pvBusy: false, pvT: null, pvGen: 0, busy: false };
+  const T = { lines: store.get('rd-rx-lines', true) !== false, side: 'long', entry: 'market', tp: 'plan', mode: 'live', ex: '', pv: null, pvKey: '', pvAt: 0, pvErr: null, pvOpen: null, pvBusy: false, pvT: null, pvGen: 0, busy: false, ll: false, llV: '', llS: null };
   const F = n => rx.querySelector(`[data-rf="${n}"]`);
   const val = n => num(F(n).value);
   const setF = (n, v) => { F(n).value = v == null ? '' : String(v); if (n === 'tp' && T.tp !== 'price') T.tp = 'price'; schedule(); renderT(); };
   const hasInput = () => ['limit', 'stop', 'tp'].some(n => F(n).value.trim() !== '');
   const paneOpen = () => !$('[data-pane="real"]').hidden && !(RD.realSub && RD.realSub() === 'auto') && (!phone() || $('.dk-side').classList.contains('open'));
   const refPx = () => (T.entry !== 'market' ? val('limit') : RD.S.lastPx);
+  // 'Market · stop at last low' (RD.lastSwing): follows new swings while on; typing / picking the stop, a % button or another
+  // entry type turns it off
+  function llSync() {
+    if (!T.ll) return;
+    const f = F('stop');
+    if (f.value !== T.llV || T.entry !== 'market') { T.ll = false; T.llS = null; return; }
+    const s = RD.lastSwing(T.side === 'long' ? 1 : -1); T.llS = s;
+    const v = s ? String(s.p) : '';
+    if (document.activeElement !== f && f.value !== v) { f.value = v; schedule(); RD.syncLines(); }
+    T.llV = f.value;
+  }
   function check() {
     const e = refPx(), errs = [], short = T.side === 'short', where = T.entry === 'stop' ? 'stop entry' : T.entry === 'limit' ? 'limit' : 'price now';
     if (RD.U.ex === 'fx' && RD.util.FXIDX && RD.util.FXIDX[RD.U.sym]) { errs.push('This chart is CME Nasdaq-100 futures data, about 10 minutes behind (price only). To trade the Nasdaq 100 live, open QQQUSDT from the search (Binance or Bybit): it moves with it, at about 1/41 of the price.'); return errs; }
@@ -488,7 +499,9 @@
     if (el._h !== h) { el.innerHTML = h; el._h = h; }
   }
   function renderT() {
+    llSync();
     const short = T.side === 'short', web = L.web, rp = RD.R.on, c = coin(RD.U.sym);
+    const llb = $('[data-rll]', rx); llb.setAttribute('aria-pressed', String(T.ll)); llb.textContent = `Market · stop at last ${short ? 'high' : 'low'}`;
     $$('[data-rside]', rx).forEach(b => b.classList.toggle('on', b.dataset.rside === T.side));
     $$('[data-rentry]', rx).forEach(b => b.classList.toggle('on', b.dataset.rentry === T.entry));
     for (const [a, v] of [['rtp', T.tp], ['rmode', T.mode], ['rex', T.ex]]) $$(`[data-${a}]`, rx).forEach(b => { const on = b.dataset[a] === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
@@ -499,7 +512,7 @@
     $('[data-rx-form]', rx).disabled = rp;
     const e = refPx(), note = (n, v) => { const el = rx.querySelector(`[data-rn="${n}"]`); el.textContent = v; };
     const st = val('stop'), tp = val('tp'), lim = val('limit');
-    note('stop', e && st > 0 ? fromE(st, e) + (T.entry === 'stop' ? ' from entry' : T.entry === 'limit' ? ' from limit' : ' from price') : '');
+    note('stop', (T.ll ? (T.llS ? `last ${short ? 'high' : 'low'} ${fmtP(T.llS.v)} · ` : `no ${short ? 'swing high above' : 'swing low below'} the price holds on this chart`) : '') + (e && st > 0 ? fromE(st, e) + (T.entry === 'stop' ? ' from entry' : T.entry === 'limit' ? ' from limit' : ' from price') : ''));
     note('tp', e && tp > 0 ? fromE(tp, e) : '');
     note('limit', RD.S.lastPx && lim > 0 ? fromE(lim, RD.S.lastPx) + ' from price' : '');
     for (const n of ['limit', 'stop', 'tp', 'margin', 'lev']) { const v = val(n); F(n).classList.toggle('bad', Number.isNaN(v)); }
@@ -551,7 +564,7 @@
           : res.kind === 'limit' ? `Limit order #${res.id} placed${res.onBook ? ' on the exchange order book' : ''}. The bot sets the stop and TPs when it fills.`
           : `${long ? 'Long' : 'Short'} ${x.symbol} opened at ${fmtP(res.entry)} with its stop and TPs.`;
       },
-      after: () => { if (!L.web) return; for (const n of ['limit', 'stop', 'tp']) F(n).value = ''; T.entry = 'market'; T.tp = 'plan'; T.pv = null; renderT(); RD.syncLines(); poll(true); RD.setBTab('real'); },
+      after: () => { if (!L.web) return; for (const n of ['limit', 'stop', 'tp']) F(n).value = ''; T.llV = ''; T.entry = 'market'; T.tp = 'plan'; T.pv = null; renderT(); RD.syncLines(); poll(true); RD.setBTab('real'); },
     };
     ask(ctx);
     const okb = () => xb.querySelector('[data-xok]'), sNote = () => xb.querySelector('[data-xsnote]');
@@ -621,7 +634,7 @@
   RD.ext.quickReal = q => {
     if (RD.R.on) { RD.toast('Real trading is on the live chart: exit the replay first.', 'down'); return; }
     if (q.keep) {   // Real Buy / Sell on the chart: the ticket as it is, at market, on that side
-      if (T.side !== q.side) { F('stop').value = ''; F('tp').value = ''; T.tp = 'plan'; }
+      if (T.side !== q.side) { F('stop').value = ''; F('tp').value = ''; T.tp = 'plan'; T.llV = ''; }   // 'stop at last low' on: refilled for this side
       T.side = q.side; T.entry = 'market'; F('limit').value = '';
     } else {
       T.side = q.side; T.entry = q.kind === 'market' ? 'market' : q.kind === 'stop' ? 'stop' : 'limit';
@@ -838,9 +851,16 @@
       return;
     }
     if (!t.closest) return;
-    const sd = t.closest('[data-rside]'); if (sd) { T.side = sd.dataset.rside; for (const n of ['stop', 'tp']) F(n).value = ''; schedule(); renderT(); RD.syncLines(); return; }
+    const sd = t.closest('[data-rside]'); if (sd) { T.side = sd.dataset.rside; for (const n of ['stop', 'tp']) F(n).value = ''; T.llV = ''; schedule(); renderT(); RD.syncLines(); return; }
     const en = t.closest('[data-rentry]'); if (en) { T.entry = en.dataset.rentry; if (T.entry === 'limit' && !F('limit').value && RD.S.lastPx) F('limit').value = RD.util.rt(RD.S.lastPx); schedule(); renderT(); RD.syncLines(); return; }
     for (const [attr, key] of [['rtp', 'tp'], ['rmode', 'mode'], ['rex', 'ex']]) { const b = t.closest(`[data-${attr}]`); if (b && rx.contains(b)) { T[key] = b.dataset[attr]; schedule(); renderT(); RD.syncLines(); return; } }
+    const rl = t.closest('[data-rll]');
+    if (rl) {
+      T.ll = !T.ll;
+      if (T.ll) { T.entry = 'market'; F('limit').value = ''; T.llV = F('stop').value; }   // llSync (in renderT) fills the stop
+      else { if (F('stop').value === T.llV) F('stop').value = ''; T.llS = null; }
+      schedule(); renderT(); RD.syncLines(); return;
+    }
     const lv = t.closest('[data-rlev]'); if (lv) { F('lev').value = lv.dataset.rlev; schedule(); renderT(); return; }
     const sp = t.closest('[data-rstop]'); if (sp) { const e0 = refPx(); if (!e0) return RD.toast('Set the entry first.', 'down'); const f = +sp.dataset.rstop / 100; setF('stop', RD.util.rt(T.side === 'long' ? e0 * (1 - f) : e0 * (1 + f))); RD.syncLines(); return; }
     const tpp = t.closest('[data-rtpp]'); if (tpp) { const e0 = refPx(); if (!e0) return RD.toast('Set the entry first.', 'down'); const f = +tpp.dataset.rtpp / 100; setF('tp', RD.util.rt(T.side === 'long' ? e0 * (1 + f) : e0 * (1 - f))); RD.syncLines(); return; }

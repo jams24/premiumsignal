@@ -1450,8 +1450,36 @@
     } finally { polling = false; }
   }
 
+  // "Market · stop at last low" (both tickets): the newest swing low on this chart (a short: swing high) that price hasn't
+  // traded through since — a closed candle whose low is under the 2 candles before it and not above the 2 after it. A later
+  // wick below it means it's broken, so the one before counts. The stop goes one tick past it, so a touch doesn't stop you.
+  function lastSwing(side) {
+    const B = S.bars, N = B.length, px = S.lastPx; if (N < 8 || !px) return null;
+    const L = side === 1, k = 2, x = b => (L ? b[3] : b[2]);
+    let n = N; if (nextB(B[N - 1][0], U.tf) > nowT()) n--;   // closed candles make the swing; the forming one can still break it
+    let ext = L ? Infinity : -Infinity;   // the lowest low (highest high) after candle i, up to now
+    for (let j = n - k; j < N; j++) ext = L ? Math.min(ext, x(B[j])) : Math.max(ext, x(B[j]));
+    for (let i = n - 1 - k; i >= Math.max(k, n - 1500); i--) {
+      const v = x(B[i]);
+      let ok = L ? ext >= v && v < px : ext <= v && v > px;   // still holding (an equal later low = a double bottom, holds)
+      for (let j = 1; j <= k && ok; j++) ok = L ? x(B[i - j]) > v && x(B[i + j]) >= v : x(B[i - j]) < v && x(B[i + j]) <= v;
+      if (ok) return { p: rt(L ? v - TICK : v + TICK), v, t: B[i][0], tf: U.tf };
+      ext = L ? Math.min(ext, v) : Math.max(ext, v);
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------------ order ticket
-  const T = { side: 1, type: 'market' };
+  const T = { side: 1, type: 'market', ll: false, llV: '', llS: null };
+  // the option follows new swings while it's on; typing, picking or dragging the stop yourself (or choosing Limit) turns it off
+  function llSync() {
+    if (!T.ll) return;
+    const f = fld('sl');
+    if (f.value !== T.llV || T.type !== 'market') { T.ll = false; T.llS = null; return; }
+    const s = lastSwing(T.side); T.llS = s;
+    if (document.activeElement !== f) f.value = s ? String(s.p) : '';
+    T.llV = f.value;
+  }
   const tk = $('[data-ticket]');
   const fld = n => tk.querySelector(`[data-f="${n}"]`);
   fld('margin').value = U.margin; fld('lev').value = U.lev;
@@ -1470,8 +1498,11 @@
     return { o, entry, errs };
   }
   function renderTicket() {
+    llSync();
     const { o, entry, errs } = ticketCheck();
     $('[data-lev-v]').textContent = o.lev + '×';
+    const llb = $('[data-ll]', tk);
+    llb.setAttribute('aria-pressed', String(T.ll)); llb.firstChild.textContent = `Market · stop at last ${T.side === 1 ? 'low' : 'high'}`;
     $$('[data-side]', tk).forEach(b => b.classList.toggle('on', +b.dataset.side === T.side));
     $$('[data-otype]', tk).forEach(b => b.classList.toggle('on', b.dataset.otype === T.type));
     $('[data-limit-row]', tk).hidden = T.type !== 'limit';
@@ -1480,7 +1511,8 @@
     const riskD = entry && o.sl && !errs.sl ? Math.abs(entry - o.sl) * qty + fee * 2 : null;
     const rewD = entry && o.tp && !errs.tp ? Math.abs(o.tp - entry) * qty - fee * 2 : null;
     const nsl = $('[data-n="sl"]', tk), ntp = $('[data-n="tp"]', tk);
-    nsl.textContent = errs.sl || (entry && o.sl ? `${pct((o.sl / entry - 1) * 100)} from entry · lose ${money(riskD)} (${(riskD / Math.max(1, A.bal) * 100).toFixed(2)}% of balance)` : '');
+    const llN = !T.ll ? '' : T.llS ? `Last ${T.side === 1 ? 'low' : 'high'} ${fp(T.llS.v)} (${U.tf}), stop 1 tick past it · ` : `No ${T.side === 1 ? 'swing low below' : 'swing high above'} the price that still holds on this chart — try a higher timeframe.`;
+    nsl.textContent = errs.sl || llN + (entry && o.sl ? `${pct((o.sl / entry - 1) * 100)} from entry · lose ${money(riskD)} (${(riskD / Math.max(1, A.bal) * 100).toFixed(2)}% of balance)` : '');
     nsl.style.color = errs.sl ? 'var(--down)' : '';
     ntp.textContent = errs.tp || (entry && o.tp ? `${pct((o.tp / entry - 1) * 100)} from entry · make ${money(rewD)}${riskD ? ` · ${(rewD / riskD).toFixed(2)}R` : ''}` : '');
     ntp.style.color = errs.tp ? 'var(--down)' : '';
@@ -1510,7 +1542,8 @@
       if (base.mode === 'live') { const key = U.sym + '|' + U.ex; if (!A.seen[key]) A.seen[key] = floorTo(Date.now(), MIN); }
       changed(); toast(`Limit ${o.side === 1 ? 'buy' : 'sell'} placed at ${fp(o.price)}`);
     }
-    fld('sl').value = ''; fld('tp').value = ''; if (o.type === 'limit') fld('price').value = '';
+    if (!T.ll) fld('sl').value = '';   // with "stop at last low" on, the stop stays set for the next trade
+    fld('tp').value = ''; if (o.type === 'limit') fld('price').value = '';
     renderTicket(); syncLines();
     if (phone()) closeSheets();
   }
@@ -3013,7 +3046,8 @@
     if (U.qtk === 'lmt') { if (Q.on && Q.side === side && Q.stage === 'entry') { qEnd(); return; } qStartSide(side, real); return; }   // pressed again: cancel
     if (real) { X.quickReal({ side: side === 1 ? 'long' : 'short', kind: 'market', entry: null, sl: null, tp: null, keep: true }); return; }
     const t = readT();
-    paperSubmit({ side, kind: 'market', margin: t.margin, lev: t.lev, sl: okFor(side, S.lastPx, t.sl, true) ? t.sl : null, tp: okFor(side, S.lastPx, t.tp, false) ? t.tp : null });
+    const ls = T.ll ? lastSwing(side) : null;   // 'stop at last low' on: the swing on this button's side
+    paperSubmit({ side, kind: 'market', margin: t.margin, lev: t.lev, sl: ls ? ls.p : !T.ll && okFor(side, S.lastPx, t.sl, true) ? t.sl : null, tp: okFor(side, S.lastPx, t.tp, false) ? t.tp : null });
   });
 
   // ------------------------------------------------------------------ SMC overlay (closed candles only)
@@ -3548,6 +3582,13 @@
     if (e.target.closest('[data-tf]')) return setTF(e.target.closest('[data-tf]').dataset.tf);
     const tool = e.target.closest('[data-tool]'); if (tool) return setTool(tool.dataset.tool);
     const sideB = e.target.closest('[data-side]'); if (sideB) { T.side = +sideB.dataset.side; renderTicket(); syncLines(); return; }
+    const llb = e.target.closest('[data-ll]');
+    if (llb) {
+      T.ll = !T.ll;
+      if (T.ll) { T.type = 'market'; T.llV = fld('sl').value; }   // llSync fills the stop
+      else { if (fld('sl').value === T.llV) fld('sl').value = ''; T.llS = null; }
+      renderTicket(); syncLines(); qtUI(); $('[data-tkerr]').hidden = true; return;
+    }
     const ot = e.target.closest('[data-otype]'); if (ot) { T.type = ot.dataset.otype; if (T.type === 'limit' && !fld('price').value && S.lastPx) fld('price').value = rt(S.lastPx); renderTicket(); syncLines(); return; }
     const pc = e.target.closest('[data-pct]'); if (pc) { fld('margin').value = Math.floor(avail() * +pc.dataset.pct / 100 * 100) / 100; renderTicket(); return; }
     const pk = e.target.closest('[data-pick-f]'); if (pk) { e.preventDefault(); if (PICK && PICK.field === pk.dataset.pickF) clearPick(); else startPick('field', pk.dataset.pickF); return; }
@@ -3632,7 +3673,7 @@
   window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
     // the admin layer's handles (deskadmin.js loads after this file)
     ext: X, watchlist: () => WL.slice(), renderWatch, on: (n, f) => { (X.ev[n] = X.ev[n] || []).push(f); }, openAt, syncLines, setMarkers, openSheet, closeSheets, sideTab, openModal, closeModals,
-    startPick, clearPick, hint, toast, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
+    startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
     setBTab: t => { BTAB = t; if (U.bmin) { U.bmin = false; saveUI(); root.classList.remove('b-min'); } renderBottom(false); }, renderBottom: () => renderBottom(false),
     menuOpen: (x, y, p) => menuOpen(x, y, p != null ? { p: rt(p), what: 'chart price', t: null } : snapAt(x, y)), menuClose, qStart, qPlan, qEnd, Q, paperSubmit, readT, store, chartEl, box,
     t2x, dt2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
