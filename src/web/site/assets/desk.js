@@ -1639,6 +1639,11 @@
 
   // ------------------------------------------------------------------ drawings + SMC overlay (a series primitive)
   let DRAW = store.get('rd-draw-v1', {});
+  // Drawings store real clock time the way a candle spans it: a candle's left edge = its open, its right edge = its close
+  // (the next candle's open), its middle = halfway through. So a box around a daily candle covers 00:00–24:00 on the 1m
+  // chart too (it used to start ~12 h early: the open was put at the candle's middle, so its left half meant the day
+  // before). Drawings saved before 8 Dec 2026 keep the old reading (v: 1) so nothing jumps; moving one converts it.
+  for (const k of Object.keys(DRAW)) for (const d of DRAW[k] || []) if (d && d.v == null) d.v = 1;
   const saveDraw = () => store.set('rd-draw-v1', DRAW);
   let TOOL = 'cursor', DRAFT = null, MEASURE = null, SEL = null, DRAG = null, PICK = null, SMCR = null, FVGS = null, TLS = null;
   const ONE = new Set(['hline', 'ray']), TWO = new Set(['trend', 'rect', 'fib', 'measure']), POS = new Set(['long', 'short']);
@@ -1680,12 +1685,13 @@
     const L = d.type === 'long', E = d.pts[0].p, SL = d.pts[1].p, TG = d.pts[2].p, t1 = d.pts[3].t, l0 = t2l(d.pts[0].t);
     if (l0 == null) return null;
     let f = -1;
-    for (let i = Math.max(0, Math.floor(l0 + 1e-9)); i < n && B[i][0] <= t1; i++) if (B[i][3] <= E && B[i][2] >= E) { f = i; break; }
-    if (f < 0) return { st: B[n - 1][0] <= t1 ? 'wait' : 'miss' };
+    const inBox = i => d.v === 1 ? B[i][0] <= t1 : B[i][0] < t1;   // new drawings: t1 is the box edge, a candle opening there is outside
+    for (let i = Math.max(0, Math.floor(l0 + 1e-9)); i < n && inBox(i); i++) if (B[i][3] <= E && B[i][2] >= E) { f = i; break; }
+    if (f < 0) return { st: inBox(n - 1) ? 'wait' : 'miss' };
     const out = (st, j, px) => ({ st, ft: B[f][0], xt: B[j][0], px, R: (L ? px - E : E - px) / Math.abs(E - SL) });
     if (L ? B[f][3] <= SL : B[f][2] >= SL) return out('stop', f, SL);
     let j = f + 1;
-    for (; j < n && B[j][0] <= t1; j++) {
+    for (; j < n && inBox(j); j++) {
       if (L ? B[j][3] <= SL : B[j][2] >= SL) return out('stop', j, SL);
       if (L ? B[j][2] >= TG : B[j][3] <= TG) return out('target', j, TG);
     }
@@ -1769,8 +1775,6 @@
     if (a == null || b == null || a === b) return null;
     return i + (x - a) / (b - a);
   }
-  // the exact time under x, between candles too (x2t snaps to a candle): the pencil has to follow the hand
-  function x2tExact(x) { const l = x2l(x); return l == null ? null : l2t(l); }
   const p2y = p => cs.priceToCoordinate(p), y2p = y => cs.coordinateToPrice(y);
   // a drawing point: exactly where the pointer is, time and price, like TradingView with the magnet off — so a box edge
   // can sit on a candle's edge or between two candles (it used to jump to the nearest candle's middle, a whole candle at a
@@ -1782,8 +1786,8 @@
   const MODK = IS_MAC ? '⌘' : 'Ctrl';
   const ptOpts = e => ({ flip: !!(IS_MAC ? e.metaKey : e.ctrlKey), touch: e.pointerType && e.pointerType !== 'mouse' });
   function tp(x, y, o = {}) {
-    const lx = x2l(x), te = lx == null ? null : l2t(lx);
-    let t = te == null ? x2t(x) : Math.round(te), p = y2p(y);
+    const lx = x2l(x), te = dl2t(lx);
+    let t = te == null ? x2t(x) : te, p = y2p(y);
     if (U.magnet !== !!o.flip && t != null && p != null) {
       const ts = chart.timeScale(), l0 = Math.round(lx ?? t2l(t)), rad = o.touch ? 22 : 12;
       const a = ts.logicalToCoordinate(l0), b = ts.logicalToCoordinate(l0 + 1), gap = a != null && b != null ? Math.abs(b - a) : 0;
@@ -1792,20 +1796,31 @@
       for (let i = l0 - k; i <= l0 + k; i++) {
         const c = S.bars[i]; if (!c) continue;
         const cx = ts.logicalToCoordinate(i); if (cx == null || Math.abs(cx - x) > rad) continue;
-        for (const v of [c[1], c[2], c[3], c[4]]) { const cy = p2y(v); if (cy == null) continue; const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = [c[0], v]; } }
+        for (const v of [c[1], c[2], c[3], c[4]]) { const cy = p2y(v); if (cy == null) continue; const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = [dl2t(i) ?? c[0], v]; } }
       }
-      if (best) { t = best[0]; p = best[1]; }
+      if (best) { t = best[0]; p = best[1]; }   // on that candle's wick: its middle
     }
     return { t, p };
+  }
+  // ---- drawing time ↔ position. l = candle units with candle i's middle at i (what the chart library uses), so candle i
+  // spans i − 0.5 … i + 0.5 = its open … its close. Old drawings (v: 1) put the open at the middle.
+  function dl2t(l) { if (l == null) return null; const t = l2t(l + 0.5); return t == null ? null : Math.round(t); }
+  function dt2l(d, t) { const l = t2l(t); return l == null ? null : d && d.v === 1 ? l : l - 0.5; }
+  function dt2x(d, t) { return l2xOf(chart.timeScale(), dt2l(d, t)); }
+  // an old drawing that gets moved switches to the new reading, staying exactly where it is on this chart
+  function dUp(d) {
+    if (!d || d.v !== 1) return;
+    d.pts = d.pts.map(q => { const l = t2l(q.t), t = l == null ? null : dl2t(l); return { t: t == null ? q.t : t, p: q.p }; });
+    d.v = 2;
   }
   // a zig-zag point: the high or the low (whichever is nearer the pointer) of the candle under it, since a turn is a wick's
   // tip. Past the last candle the point goes where the pointer is; ⌘ / Ctrl held places it freely anywhere.
   function zigPt(x, y, o = {}) {
-    const t = x2t(x), p = y2p(y); if (t == null || p == null) return { t: null, p: null };
-    if (o.flip) return { t, p };
-    const L = t2l(t), c = L == null ? null : S.bars[Math.round(L)];
-    if (!c || c[0] !== t) return { t, p };
-    const yh = p2y(c[2]), yl = p2y(c[3]); if (yh == null || yl == null) return { t, p };
+    const lx = x2l(x), p = y2p(y); if (lx == null || p == null) return { t: null, p: null };
+    if (o.flip) return { t: dl2t(lx), p };
+    const i = Math.round(lx), c = S.bars[i];
+    if (!c) return { t: dl2t(lx), p };
+    const t = dl2t(i), yh = p2y(c[2]), yl = p2y(c[3]); if (yh == null || yl == null) return { t, p };
     return Math.abs(y - yh) <= Math.abs(y - yl) ? { t, p: c[2] } : { t, p: c[3] };
   }
   // HH / HL / LH / LL for a zig-zag's prices: a point above the one before it is a high (the first one: above the next);
@@ -1863,7 +1878,7 @@
     g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, lx + 4, y + 0.5);
   }
   function drawOne(g, d, W, sel) {
-    const P = d.pts.map(q => [t2x(q.t), p2y(q.p)]);
+    const P = d.pts.map(q => [dt2x(d, q.t), p2y(q.p)]);
     if (P.some(q => q[0] == null || q[1] == null)) return;
     const c = d.type === 'measure' ? (d.pts[1].p >= d.pts[0].p ? COL.up : COL.down) : COL.pri;
     g.strokeStyle = c; g.lineWidth = sel ? 2 : 1.5; g.setLineDash([]);
@@ -2249,7 +2264,7 @@
     const near = (v, a) => Math.abs(v - a) < lr, along = (v, a, b) => v >= Math.min(a, b) - lr && v <= Math.max(a, b) + lr;
     const inside = (d, xl, xr, ya, yb) => (fill === true || fill === d) && x >= xl && x <= xr && y >= ya && y <= yb;
     for (let i = list.length - 1; i >= 0; i--) {
-      const d = list[i], P = d.pts.map(q => [t2x(q.t), p2y(q.p)]);
+      const d = list[i], P = d.pts.map(q => [dt2x(d, q.t), p2y(q.p)]);
       if (P.some(q => q[0] == null || q[1] == null)) continue;
       if (d.type !== 'hline' && d.type !== 'pen') { let bh = -1, bd = hr; for (let h = 0; h < P.length; h++) { const dd = Math.hypot(P[h][0] - x, P[h][1] - y); if (dd < bd) { bd = dd; bh = h; } } if (bh >= 0) return { d, h: bh }; }
       const [x0, y0] = P[0], x1 = P[1] ? P[1][0] : 0, y1 = P[1] ? P[1][1] : 0;
@@ -2339,7 +2354,8 @@
       e.stopPropagation(); e.preventDefault(); lock(true);
       SEL = H.d; selUI(); prim.req();
       // grabbing an end: keep the gap between the pointer and the end, so the end doesn't jump to the pointer on the first move
-      const g = H.h >= 0 ? [t2x(H.d.pts[H.h].t), p2y(H.d.pts[H.h].p)] : null;
+      dUp(H.d);
+      const g = H.h >= 0 ? [dt2x(H.d, H.d.pts[H.h].t), p2y(H.d.pts[H.h].p)] : null;
       PD = { kind: 'drawing', h: H.h, d: H.d, l0: x2l(x), p0: y2p(y), off: g && g[0] != null && g[1] != null ? [g[0] - x, g[1] - y] : [0, 0], orig: H.d.pts.map(q => Object.assign({}, q)), fill: !!H.fill, x, y, at: Date.now() };
       return;
     }
@@ -2494,14 +2510,14 @@
     n ? [['Undo point', zigUndo], ['Finish', zigFinish], ['Cancel', () => setTool('cursor')]] : [['Cancel', () => setTool('cursor')]]);
   }
   function addDrawing(d) {
-    const o = { id: Date.now() + Math.random(), type: d.type, pts: d.pts.map(q => ({ t: q.t, p: q.p })) };
+    const o = { id: Date.now() + Math.random(), type: d.type, v: d.v === 1 ? 1 : 2, pts: d.pts.map(q => ({ t: q.t, p: q.p })) };
     (DRAW[U.sym] = DRAW[U.sym] || []).push(o);
     if (DRAW[U.sym].length > 200) DRAW[U.sym].shift();
     saveDraw(); prim.req();
     return o;
   }
   // ---- pencil: one stroke per press. Stored as time + price, so it stays on its candles when the chart moves
-  function penPt(x, y) { const t = x2tExact(x), p = y2p(y); return t == null || p == null ? null : { t: Math.round(t), p: +p.toPrecision(8), x, y }; }
+  function penPt(x, y) { const t = dl2t(x2l(x)), p = y2p(y); return t == null || p == null ? null : { t, p: +p.toPrecision(8), x, y }; }
   function penThin(P, eps) {   // keeps the points that shape the line (Ramer–Douglas–Peucker, in screen pixels)
     const keep = new Uint8Array(P.length), todo = [[0, P.length - 1]]; keep[0] = keep[P.length - 1] = 1;
     while (todo.length) {
@@ -3569,7 +3585,7 @@
     startPick, clearPick, hint, toast, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
     setBTab: t => { BTAB = t; if (U.bmin) { U.bmin = false; saveUI(); root.classList.remove('b-min'); } renderBottom(false); }, renderBottom: () => renderBottom(false),
     menuOpen: (x, y, p) => menuOpen(x, y, p != null ? { p: rt(p), what: 'chart price', t: null } : snapAt(x, y)), menuClose, qStart, qPlan, qEnd, Q, paperSubmit, readT, store, chartEl, box,
-    t2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
+    t2x, dt2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
     pause: () => { if (R.playing) pausePlay(); },
     get lastPx() { return S.lastPx; },
     util: { volOK, fxVolTip, FXFUT, FXIDX, IDXTIP, fp, money, pct, fq, fr, fv, esc, rt, coin, tshort, tnice, dur, num, ic, phone, hexA, nowT, fetchRange, fetchSpan, api, TF, RES, resOf, mktName, bucket, nextB, smcOpt, MIN, HOUR, DAY, WEEK, WEEK_OFF, liqOf, fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } };
