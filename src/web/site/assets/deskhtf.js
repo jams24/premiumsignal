@@ -1,0 +1,286 @@
+/* ReplayDesk · Live HTF candle (Indicators → Live HTF candle): the forming daily candle (or 4H / weekly) drawn to the right
+   of the chart and updated with every tick, so a lower timeframe can be read against the day's candle — is price above or
+   below the day's open, has the day already made its low, how big is the range ("power of three": open → the move against
+   the day → the real move).
+     · The candle sits in the empty space after the newest candle; with no room it pins to the right edge on a backdrop.
+     · Its width follows the chart's zoom; its prices follow the price axis, so zooming / dragging the axis keeps it in step.
+     · Range box: from the candle's start to the candle, between its high and low (dotted). Open line, optional 50% line.
+     · Up to 5 candles: the ones before it stand to its left (closed candles from the exchange).
+     · Days are UTC like the desk's own 1D chart; weeks from Monday. In a replay the forming candle is built only from the
+       candles up to the replay clock (the part before the first loaded candle is fetched as smaller candles that ended
+       before it), so it never shows the future.
+   Hover the candles for their numbers. Settings in this browser: rd-htfc-v1. */
+(function () {
+  'use strict';
+  const RD = window.__rd;
+  const pop = document.querySelector('[data-indpop]');
+  if (!RD || !pop) return;
+  const { U, S } = RD, u = RD.util, X = RD.ext, store = RD.store;
+  const { esc, fp, MIN, HOUR, DAY, WEEK, TF } = u;
+  const COL = RD.COL;
+
+  const P = Object.assign({ on: false, tf: 'auto', n: 1, box: true, open: true, mid: false }, store.get('rd-htfc-v1', null) || {});
+  if (!['auto', '4H', '1D', '1W'].includes(P.tf)) P.tf = 'auto';
+  if (![1, 3, 5].includes(P.n)) P.n = 1;
+  const save = () => store.set('rd-htfc-v1', P);
+
+  // which candle: Auto = 1D on 1m–1H charts, 1W on 4H–1D; it has to be bigger than the chart's own candles
+  const autoOf = tf => !TF[tf] ? null : TF[tf].ms < 4 * HOUR ? '1D' : TF[tf].ms < WEEK ? '1W' : null;
+  const htfOf = tf => (P.tf === 'auto' ? autoOf(tf) : P.tf);
+  const usable = tf => { const h = htfOf(tf); return h && TF[tf] && TF[h].ms > TF[tf].ms && tf !== '1M' ? h : null; };
+
+  // ---------------------------------------------------------------- data
+  // closed candles before the forming one, from the exchange (fetched once per candle period / market)
+  const PREV = { key: '', list: [], busy: '', fail: { key: '', at: 0 } };
+  function prevCheck(htf, b0) {
+    const want = P.n - 1;
+    if (want <= 0) return;
+    const key = `${U.ex}|${U.sym}|${htf}|${b0}|${want}`;
+    if (PREV.key === key || PREV.busy === key || (PREV.fail.key === key && Date.now() - PREV.fail.at < 30e3)) return;
+    PREV.busy = key;
+    u.api().klines(U.sym, htf, { end: b0 - 1, limit: want + 1 }).then(k => {
+      if (PREV.busy !== key) return; PREV.busy = '';
+      PREV.key = key;
+      PREV.list = (k || []).filter(c => c[0] < b0).slice(-want).map(c => ({ t: c[0], o: +c[1], h: +c[2], l: +c[3], c: +c[4], closed: true }));
+      RD.req(); if (RD.legend) RD.legend();
+    }).catch(() => { if (PREV.busy === key) { PREV.busy = ''; PREV.fail = { key, at: Date.now() }; } });
+  }
+  // the forming candle's part before the chart's first loaded candle (a 1m chart holds less than a day): smaller candles
+  // that all ended before that first candle, so in a replay nothing past the clock is read
+  const GAP = { key: '', agg: null, busy: '', fail: { key: '', at: 0 } };
+  function gapOf(htf, b0, first) {
+    if (first <= b0) return { none: true };
+    const key = `${U.ex}|${U.sym}|${htf}|${b0}|${first}`;
+    if (GAP.key === key) return GAP.agg || { none: true };
+    if (GAP.busy === key || (GAP.fail.key === key && Date.now() - GAP.fail.at < 30e3)) return null;   // loading
+    GAP.busy = key;
+    const res = htf === '1W' ? '1H' : htf === '1D' ? '15m' : '5m';
+    u.fetchSpan(U.sym, b0, first, res, U.ex).then(ks => {
+      if (GAP.busy !== key) return; GAP.busy = '';
+      let o = null, h = -Infinity, l = Infinity;
+      for (const k of ks || []) { if (k[0] < b0 || k[0] >= first) continue; if (o == null) o = +k[1]; if (+k[2] > h) h = +k[2]; if (+k[3] < l) l = +k[3]; }
+      GAP.key = key; GAP.agg = o == null ? { none: true } : { o, h, l };
+      RD.req(); if (RD.legend) RD.legend();
+    }).catch(() => { if (GAP.busy === key) { GAP.busy = ''; GAP.fail = { key, at: Date.now() }; } });
+    return null;
+  }
+  // the chart's candles inside [b0, e0): the closed ones are summed once per new candle, the newest one every frame
+  let FC = { key: '', lo: -1, o: null, h: -Infinity, l: Infinity };
+  function formCandle(htf, b0, e0) {
+    const B = S.bars, n = B.length; if (!n) return null;
+    const key = `${U.ex}|${U.sym}|${U.tf}|${b0}|${B[0][0]}|${n}|${B[n - 1][0]}`;
+    if (FC.key !== key) {
+      let lo = 0, hi = n;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (B[m][0] < b0) lo = m + 1; else hi = m; }
+      const f = { key, lo, o: null, h: -Infinity, l: Infinity };
+      for (let i = lo; i < n - 1 && B[i][0] < e0; i++) { if (f.o == null) f.o = B[i][1]; if (B[i][2] > f.h) f.h = B[i][2]; if (B[i][3] < f.l) f.l = B[i][3]; }
+      FC = f;
+    }
+    let o = FC.o, h = FC.h, l = FC.l, c = null;
+    const L = B[n - 1];
+    if (L[0] >= b0 && L[0] < e0) { if (o == null) o = L[1]; h = Math.max(h, L[2]); l = Math.min(l, L[3]); c = L[4]; }
+    else if (FC.lo < n - 1 && B[n - 2] && B[n - 2][0] >= b0) c = B[n - 2][4];
+    if (o == null) return { empty: true };   // nothing traded in this candle yet (FX weekend, a fresh day before its first tick)
+    const gap = gapOf(htf, b0, B[0][0]);
+    if (!gap) return { loading: true };
+    if (!gap.none) { o = gap.o; h = Math.max(h, gap.h); l = Math.min(l, gap.l); }
+    return { t: b0, o, h, l, c: c == null ? o : c, end: e0 };
+  }
+
+  // ---------------------------------------------------------------- formatting
+  const span = ms => { const m = Math.max(0, Math.round(ms / MIN)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+  const pctS = v => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+  const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const short = (t, htf) => { const d = new Date(t); return htf === '4H' ? String(d.getUTCHours()).padStart(2, '0') + ':00' : htf === '1W' ? `${d.getUTCDate()} ${MN[d.getUTCMonth()]}` : DN[d.getUTCDay()]; };
+  const long = (t, htf) => { const d = new Date(t), day = `${DN[d.getUTCDay()]} ${d.getUTCDate()} ${MN[d.getUTCMonth()]}`; return htf === '4H' ? `${day} ${String(d.getUTCHours()).padStart(2, '0')}:00 UTC` : htf === '1W' ? `week of ${day}` : day; };
+
+  // ---------------------------------------------------------------- drawing
+  const isLight = () => document.documentElement.dataset.theme === 'light';
+  function colors() {
+    if (U.candles !== 'mono') return { up: COL.up, dn: COL.down, upW: COL.up, dnW: COL.down, edge: null };
+    const ink = isLight() ? '#131722' : '#d7dbe3';
+    return { up: isLight() ? '#d9dce1' : '#eef0f4', dn: isLight() ? '#131722' : '#2a2f3a', upW: ink, dnW: ink, edge: ink };
+  }
+  let HOV = null, LAST = null;   // pointer over the candles (pane px) · what the last frame drew (hit-test + tests)
+  const S2 = { dbg: null };
+  X.draw.push((g, W, z) => {
+    if (z !== 'top') return;
+    LAST = null; S2.dbg = null;
+    if (!P.on) return;
+    LAST = paint(g, W); S2.dbg = LAST && LAST.dbg;
+  });
+  function paint(g, W) {
+    const htf = usable(U.tf); if (!htf) return null;
+    const B = S.bars; if (!B.length) return null;
+    const now = u.nowT(), b0 = u.bucket(now, htf), e0 = u.nextB(now, htf);
+    prevCheck(htf, b0);
+    const cur = formCandle(htf, b0, e0);
+    const prev = P.n > 1 && PREV.key.startsWith(`${U.ex}|${U.sym}|${htf}|${b0}|`) ? PREV.list : [];
+    const list = prev.slice(); if (cur && !cur.empty && !cur.loading) list.push(cur);
+    if (!list.length) return null;
+    const p2y = RD.p2y, t2x = RD.t2x, H = RD.box.clientHeight - RD.chart.timeScale().height();
+    const ys = list.map(k => ({ k, yo: p2y(k.o), yh: p2y(k.h), yl: p2y(k.l), yc: p2y(k.c) }));
+    if (ys.some(q => q.yo == null || q.yh == null || q.yl == null || q.yc == null)) return null;
+    // size and place: width follows the zoom; right after the newest candle, or pinned to the right edge
+    const bs = RD.chart.timeScale().options().barSpacing || 8, nC = list.length;
+    const lastX = t2x(B[B.length - 1][0]), lead = Math.max(18, bs * 2.5);
+    const x00 = lastX != null && isFinite(lastX) ? lastX + lead : null;
+    let cw = Math.round(Math.max(11, Math.min(32, bs * 3))), gp = Math.max(5, Math.round(cw * 0.5));
+    const room = x00 == null ? 0 : W - 12 - x00;   // the empty space after the newest candle
+    if (nC > 1 && nC * cw + (nC - 1) * gp > room) {   // several candles: shrink them to fit that space before overlapping the chart
+      const fit = Math.floor(room / (nC * 1.5 - 0.5));
+      if (fit >= 11) { cw = Math.min(cw, fit); gp = Math.max(5, Math.round(cw * 0.5)); }
+    }
+    const TW = nC * cw + (nC - 1) * gp;
+    const xMax = W - 12 - TW;
+    let x0 = x00 != null ? x00 : xMax;
+    const pinned = x0 > xMax; if (pinned) x0 = Math.max(4, xMax);
+    const xOf = i => x0 + i * (cw + gp);
+    const yTop = Math.min(...ys.map(q => q.yh)), yBot = Math.max(...ys.map(q => q.yl));
+    const cl = colors(), A = u.hexA, ink = COL.text, dbg = { htf, n: list.length, cw, pinned, x0: Math.round(x0), cur: cur && !cur.empty && !cur.loading ? { o: cur.o, h: cur.h, l: cur.l, c: cur.c } : cur ? (cur.loading ? 'loading' : 'empty') : null };
+
+    // range box, open line and 50% line of the forming candle, from its start to the candle
+    const ci = list.length - 1, curQ = cur && !cur.empty && !cur.loading ? ys[ci] : null;
+    if (curQ) {
+      const cx = xOf(ci) + cw / 2;
+      let xb = t2x(b0); if (xb == null || !isFinite(xb) || xb < 0) xb = 0;
+      if (xb < cx - 6) {
+        if (P.box) {
+          g.fillStyle = A(ink, 0.03); g.fillRect(xb, curQ.yh, cx - xb, curQ.yl - curQ.yh);
+          g.strokeStyle = A(ink, 0.32); g.lineWidth = 1; g.setLineDash([2, 3]);
+          g.strokeRect(Math.round(xb) + 0.5, Math.round(curQ.yh) + 0.5, Math.round(cx - xb), Math.round(curQ.yl - curQ.yh)); g.setLineDash([]);
+          dbg.box = true;
+        }
+        const hline = (y, c, dash, txt, tc) => {
+          g.strokeStyle = c; g.lineWidth = 1; g.setLineDash(dash); g.beginPath(); g.moveTo(xb, Math.round(y) + 0.5); g.lineTo(cx - cw / 2 - 3, Math.round(y) + 0.5); g.stroke(); g.setLineDash([]);
+          if (txt && cx - xb > 160) RD.label(g, txt, xb + 3, y - 9, tc, 'left');   // on a solid tag: readable over candles
+        };
+        if (P.open) { hline(curQ.yo, A(COL.pri, 0.85), [4, 3], `${htf} open ${fp(cur.o)}`, COL.pri); dbg.open = true; }
+        if (P.mid) { hline(p2y((cur.h + cur.l) / 2), A(COL.muted, 0.8), [1, 3], `50% ${fp((cur.h + cur.l) / 2)}`, COL.muted); dbg.mid = true; }
+      }
+    }
+    // backdrop when pinned over the chart's own candles
+    if (pinned) {
+      g.fillStyle = A(COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.86);
+      const bx = x0 - 8, by = Math.max(0, yTop - 26), bw = TW + 16, bh = Math.min(H, yBot + 22) - by;
+      g.beginPath(); if (g.roundRect) g.roundRect(bx, by, bw, bh, 6); else g.rect(bx, by, bw, bh); g.fill();
+    }
+    // the candles
+    ys.forEach((q, i) => {
+      const k = q.k, x = Math.round(xOf(i)), up = k.c >= k.o, cx = x + cw / 2;
+      const fade = k.closed ? 0.7 : 1;
+      g.globalAlpha = fade;
+      g.strokeStyle = up ? cl.upW : cl.dnW; g.lineWidth = Math.max(1, Math.round(cw / 12));
+      g.beginPath(); g.moveTo(Math.round(cx) + 0.5, q.yh); g.lineTo(Math.round(cx) + 0.5, q.yl); g.stroke();
+      const top = Math.min(q.yo, q.yc), hh = Math.max(1, Math.abs(q.yc - q.yo));
+      g.fillStyle = up ? cl.up : cl.dn; g.fillRect(x, top, cw, hh);
+      if (cl.edge) { g.strokeStyle = cl.edge; g.lineWidth = 1; g.strokeRect(x + 0.5, top + 0.5, cw - 1, hh - 1); }
+      g.globalAlpha = 1;
+      // under each candle: its day / hour / week, and the time left under the forming one
+      const sub = k.closed ? (cw >= 13 ? short(k.t, htf) : '') : span(e0 - now);
+      if (sub) {
+        g.font = '500 9.5px "Geist Mono", ui-monospace, monospace'; g.fillStyle = A(COL.muted, k.closed ? 0.8 : 1); g.textBaseline = 'top';
+        const tw = g.measureText(sub).width, tx = Math.min(W - 4 - tw / 2, cx);
+        g.textAlign = 'center'; g.fillText(sub, tx, Math.min(H - 12, q.yl + 4)); g.textAlign = 'start';
+      }
+    });
+    // the forming candle's name: a small tag beside the top of its wick (above it sits the chart's own "High" label)
+    if (curQ) {
+      const xl = xOf(ci), xr = xl + cw, y = Math.max(10, curQ.yh + 8), c = cur.c >= cur.o ? COL.up : COL.down;
+      g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
+      const tw = g.measureText(htf).width + 8;
+      if (xr + 4 + tw <= W - 2) RD.label(g, htf, xr + 4, y, c, 'left'); else RD.label(g, htf, xl - 4, y, c, 'right');
+    }
+    const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, xOf, cw, gp, list, htf, now, e0 };
+    if (HOV && HOV.x >= hit.x0 && HOV.x <= hit.x1 && HOV.y >= hit.y0 && HOV.y <= hit.y1) {
+      let i = Math.floor((HOV.x - x0 + gp / 2) / (cw + gp)); i = Math.max(0, Math.min(list.length - 1, i));
+      card(g, W, H, list[i], htf, xOf(i), cw, now, e0); dbg.card = i;
+    }
+    return Object.assign(hit, { dbg });
+  }
+  // hover card: the candle's numbers
+  function card(g, W, H, k, htf, x, cw, now, e0) {
+    const live = !k.closed, chg = (k.c / k.o - 1) * 100, rng = (k.h / k.l - 1) * 100, pos = k.h > k.l ? (k.c - k.l) / (k.h - k.l) * 100 : 50;
+    const rows = [
+      [`${htf} candle · ${long(k.t, htf)}${live ? ' · forming' : ''}`, COL.text, true],
+      [`O ${fp(k.o)}   H ${fp(k.h)}`, COL.text],
+      [`L ${fp(k.l)}   C ${fp(k.c)}`, COL.text],
+      [`${pctS(chg)} from the open · range ${rng.toFixed(2)}%`, chg >= 0 ? COL.up : COL.down],
+      [`${live ? 'Price is' : 'Closed'} ${k.c >= k.o ? 'above' : 'below'} the open · ${Math.round(pos)}% up the range`, COL.muted],
+    ];
+    if (live) rows.push([`Closes in ${span(e0 - now)}`, COL.muted]);
+    g.font = '500 11px "Geist Mono", ui-monospace, monospace';
+    const w = Math.ceil(Math.max(...rows.map(r => g.measureText(r[0]).width))) + 20, h = rows.length * 16 + 12;
+    let cx = x - w - 10; if (cx < 4) cx = Math.min(W - w - 4, x + cw + 10);
+    const cy = Math.max(4, Math.min(H - h - 4, (HOV ? HOV.y : 40) - h / 2));
+    g.fillStyle = u.hexA(COL.panel && COL.panel.length === 7 ? COL.panel : (COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14'), 0.97);
+    g.strokeStyle = u.hexA(COL.text, 0.16); g.lineWidth = 1;
+    g.beginPath(); if (g.roundRect) g.roundRect(cx + 0.5, cy + 0.5, w, h, 7); else g.rect(cx + 0.5, cy + 0.5, w, h); g.fill(); g.stroke();
+    g.textBaseline = 'middle';
+    rows.forEach((r, i) => { g.font = (r[2] ? '600 ' : '500 ') + '11px "Geist Mono", ui-monospace, monospace'; g.fillStyle = r[1]; g.fillText(r[0], cx + 10, cy + 14 + i * 16); });
+  }
+  // the pointer over the candles: show the card, nudge a redraw only when that changes
+  const box = RD.box;
+  box.addEventListener('pointermove', e => {
+    if (!P.on || e.pointerType === 'touch') return;
+    const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const inside = !!(LAST && x >= LAST.x0 && x <= LAST.x1 && y >= LAST.y0 && y <= LAST.y1);
+    const was = !!(HOV && LAST && HOV.x >= LAST.x0 && HOV.x <= LAST.x1 && HOV.y >= LAST.y0 && HOV.y <= LAST.y1);
+    HOV = { x, y };
+    if (inside || was) RD.req();
+  });
+  box.addEventListener('pointerleave', () => { if (HOV) { HOV = null; if (P.on) RD.req(); } });
+
+  // ---------------------------------------------------------------- legend: the forming candle in one line
+  if (X.legend) X.legend.push(() => {
+    if (!P.on) return '';
+    const htf = usable(U.tf);
+    if (!htf) return `<span class="hc-leg muted" title="Indicators → Live HTF candle">HTF candle: pick one bigger than the chart's ${esc(U.tf)}</span>`;
+    const now = u.nowT(), b0 = u.bucket(now, htf), e0 = u.nextB(now, htf), k = S.bars.length ? formCandle(htf, b0, e0) : null;
+    if (!k || k.loading) return `<span class="hc-leg muted">${htf} candle loading…</span>`;
+    if (k.empty) return `<span class="hc-leg muted">${htf} candle: no trades yet · opens in ${span(e0 - now)}</span>`;
+    const chg = (k.c / k.o - 1) * 100, up = chg >= 0;
+    return `<span class="hc-leg" title="Live ${htf} candle (Indicators). Hover the candle on the chart for its numbers."><i class="hc-dot" style="background:${up ? COL.up : COL.down}"></i>${htf} ${up ? 'above' : 'below'} open <b class="${up ? 'up' : 'down'}">${pctS(chg)}</b> · range ${((k.h / k.l - 1) * 100).toFixed(2)}% · ${span(e0 - now)} left</span>`;
+  });
+
+  // ---------------------------------------------------------------- the menu section (inside Indicators, after Sessions)
+  const sec = document.createElement('div');
+  sec.className = 'ss-box hc-box';
+  const after = pop.querySelector('.ss-box'), note = pop.querySelector(':scope > p');
+  if (after) after.after(document.createElement('hr'), sec);
+  else { pop.insertBefore(document.createElement('hr'), note); pop.insertBefore(sec, note); }
+  function render() {
+    const a = autoOf(U.tf);
+    const chip = (attr, v, txt, on) => `<button type="button" class="ss-chip${on ? ' on' : ''}" data-${attr}="${v}" aria-pressed="${on}">${txt}</button>`;
+    sec.innerHTML = `<label><input type="checkbox" data-hc-on${P.on ? ' checked' : ''}> Live HTF candle <em class="hc-tag">PO3</em></label>
+      <div class="ss-opts" data-hc-opts${P.on ? '' : ' hidden'}>
+        <div class="hc-row"><span>Candle</span><div class="ss-chips">${chip('hc-tf', 'auto', `Auto${a ? ` · ${a}` : ''}`, P.tf === 'auto')}${['4H', '1D', '1W'].map(v => chip('hc-tf', v, v, P.tf === v)).join('')}</div></div>
+        <div class="hc-row" title="How many candles: the forming one, or it and the ones before it"><span>Count</span><div class="ss-chips">${[1, 3, 5].map(n => chip('hc-n', n, String(n), P.n === n)).join('')}</div></div>
+        <label class="ss-sub"><input type="checkbox" data-hc-box${P.box ? ' checked' : ''}> Range box from the candle's start</label>
+        <label class="ss-sub"><input type="checkbox" data-hc-open${P.open ? ' checked' : ''}> Open line</label>
+        <label class="ss-sub"><input type="checkbox" data-hc-mid${P.mid ? ' checked' : ''}> 50% line (premium / discount)</label>
+        <p class="ss-hint">Updates live, scales with zoom and follows the replay clock. Auto: 1D on 1m–1H charts, 1W on 4H–1D. UTC days like the 1D chart. Hover it for the numbers.</p>
+      </div>`;
+  }
+  const changed = () => { save(); RD.req(); if (RD.legend) RD.legend(); };
+  sec.addEventListener('change', e => {
+    const t = e.target;
+    if (t.matches('[data-hc-on]')) {
+      P.on = t.checked; sec.querySelector('[data-hc-opts]').hidden = !P.on;
+      if (P.on && !usable(U.tf)) RD.toast(`Pick a candle bigger than the chart's ${U.tf} to see it.`);
+      changed();
+    } else if (t.matches('[data-hc-box]')) { P.box = t.checked; changed(); }
+    else if (t.matches('[data-hc-open]')) { P.open = t.checked; changed(); }
+    else if (t.matches('[data-hc-mid]')) { P.mid = t.checked; changed(); }
+  });
+  sec.addEventListener('click', e => {
+    const tf = e.target.closest('[data-hc-tf]'), n = e.target.closest('[data-hc-n]');
+    // chips flip in place: re-rendering would detach the clicked button and the menu would read it as a click outside
+    const flip = (attr, cur) => sec.querySelectorAll(`[data-${attr}]`).forEach(b => { const on = b.dataset[attr === 'hc-tf' ? 'hcTf' : 'hcN'] === String(cur); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    if (tf) { P.tf = tf.dataset.hcTf; flip('hc-tf', P.tf); if (!usable(U.tf)) RD.toast(`${P.tf === 'auto' ? 'Auto' : P.tf} isn't bigger than the chart's ${U.tf} — pick a bigger candle.`); changed(); }
+    else if (n) { P.n = +n.dataset.hcN; flip('hc-n', P.n); changed(); }
+  });
+  render();
+  RD.on('load', () => { render(); if (P.on) RD.req(); });   // another timeframe: the Auto chip names its candle
+  window.__rdHtf = { P, S2, get LAST() { return LAST; }, formCandle, usable, autoOf, PREV, GAP };   // for tests
+})();
