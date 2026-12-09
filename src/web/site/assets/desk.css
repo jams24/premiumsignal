@@ -961,6 +961,9 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .hc-pill button { width: 18px; height: 18px; border-radius: 5px; color: var(--muted); font: 600 13px/1 var(--mono); }
 .hc-pill button:hover:not(:disabled) { background: var(--dk-hover); color: var(--text); } .hc-pill button:disabled { opacity: .3; cursor: default; }
 .hc-pill.min .hc-grip { cursor: pointer; color: var(--text); } .hc-pill.min .hc-grip::before { content: none; } .hc-pill.min b.up { color: var(--up); } .hc-pill.min b.down { color: var(--down); }
+.hc-pill .hc-lock { display: inline-flex; align-items: center; justify-content: center; } .hc-pill .hc-lock svg { display: block; }
+.hc-pill .hc-lock.on { color: var(--primary); background: var(--dk-hover); }
+.hc-pill.locked .hc-grip { cursor: default; } .hc-pill.locked .hc-grip::before { content: none; }
 @media (pointer: coarse) { .hc-pill { height: 28px; } .hc-pill button { width: 26px; height: 26px; } }
 
 /* Real ticket: plan-lines switch; legend buttons (bot tags Clear) */

@@ -23,7 +23,7 @@
   // xf: where the user dragged it, as a share of the chart's width (null = right after the newest candle)
   const VIEWS = ['min', 'S', 'M', 'L', 'max'], VNAME = { min: 'Chip', S: 'S', M: 'M', L: 'L', max: 'Max' };
   // view 'free': a width the user set by dragging the candle's edge handles (P.cw px, fixed — zoom doesn't change it)
-  const P = Object.assign({ on: false, tf: 'auto', n: 1, box: true, open: true, mid: false, view: 'M', prev: 'M', xf: null, cw: null, ch: null, yf: null }, store.get('rd-htfc-v1', null) || {});
+  const P = Object.assign({ on: false, tf: 'auto', n: 1, box: true, open: true, mid: false, view: 'M', prev: 'M', xf: null, cw: null, ch: null, yf: null, lock: false }, store.get('rd-htfc-v1', null) || {});
   const CWMIN = 6, CWMAX = 140;
   const okView = v => VIEWS.includes(v) || (v === 'free' && P.cw >= CWMIN && P.cw <= CWMAX);
   if (!['auto', '4H', '1D', '1W'].includes(P.tf)) P.tf = 'auto';
@@ -31,6 +31,7 @@
   if (!okView(P.view)) P.view = 'M';
   if (!okView(P.prev) || P.prev === 'min') P.prev = 'M';
   if (P.xf != null && !(P.xf >= 0 && P.xf <= 1)) P.xf = null;
+  P.lock = P.lock === true;   // locked: no dragging, resizing, − / +, Delete — it can't be moved by mistake
   // floating: squeezed / stretched up-down by its top or bottom handle (P.ch px tall, centre at P.yf of the pane height).
   // Then it has its own price scale and carries its prices; null = on the chart's price axis
   const CHMIN = 24;
@@ -119,6 +120,8 @@
   let SELC = false, RS = null;   // selected like a drawing (outline + side handles) · a handle being dragged
   // the live close: a marker that flashes green / red on every tick, so the stream shows even when the candle is squeezed small
   const LIVE = { key: '', c: null, dir: 1, at: 0, t: 0 };
+  const ICON_LOCK = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  const ICON_OPEN = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.8"/></svg>';
   const NOHOVER = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);   // phones: no hover → the prices stay shown
   function gapW(cw) { return Math.max(5, Math.round(cw * 0.5)); }   // the space between candles
   const S2 = { dbg: null };
@@ -286,10 +289,12 @@
     if (big) pill = tagsLeft ? { x: x0, y: Math.min(H - 26, yBot + 20), side: 'right' } : { x: x0 - 6 - sx, y: pTop, side: 'left' };
     else pill = xr + 6 + sx + (PW || 96) <= W - 2 ? { x: xr + 6 + sx, y: pTop, side: 'right' } : { x: xl - 6 - sx, y: pTop, side: 'left' };
     const c = kk.c >= kk.o ? 'up' : 'down', vi = VIEWS.indexOf(P.view), atMax = max || (free && cw >= CWMAX);
-    pill.html = `<span class="hc-grip ${c}" data-hcgrip title="Drag to move it · click the candle to select it and drag its handles · double-click: put it back">${htf}</span>` +
+    const lockB = `<button type="button" data-hcz="lock" class="hc-lock${P.lock ? ' on' : ''}" aria-pressed="${P.lock}" title="${P.lock ? 'Locked: it can\'t be moved or resized by mistake. Click to unlock' : 'Lock it where it is (no dragging or resizing by mistake)'}" aria-label="${P.lock ? 'Unlock' : 'Lock'}">${P.lock ? ICON_LOCK : ICON_OPEN}</button>`;
+    pill.locked = P.lock;
+    pill.html = P.lock ? `<span class="hc-grip ${c}" title="Locked">${htf}</span>${lockB}` : `<span class="hc-grip ${c}" data-hcgrip title="Drag to move it · click the candle to select it and drag its handles · double-click: put it back">${htf}</span>` +
       `<button type="button" data-hcz="-1" title="${vi === 1 || (free && cw * 0.8 < CWMIN) ? 'Minimise to a chip' : 'Smaller'}" aria-label="Smaller">−</button>` +
       `<button type="button" data-hcz="1" title="${vi === VIEWS.length - 2 ? 'Maximise' : 'Bigger'}" aria-label="Bigger"${atMax ? ' disabled' : ''}>+</button>` +
-      (auto && !fl ? '' : `<button type="button" data-hcz="home" title="${fl ? 'Back on the price axis, beside the newest candle' : 'Back beside the newest candle'}" aria-label="Put it back">↺</button>`);
+      (auto && !fl ? '' : `<button type="button" data-hcz="home" title="${fl ? 'Back on the price axis, beside the newest candle' : 'Back beside the newest candle'}" aria-label="Put it back">↺</button>`) + lockB;
     const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, bx0: x0 - 4, bx1: x0 + TW + 4, by0: yTop, by1: yBot, cx: x0 + TW / 2, L: x0, R: x0 + TW, T: yTop, Bt: yBot, cy: (yTop + yBot) / 2, Hh: H, fl, hl, hr, ht, hb, near, W, xOf, cw, gp, list, htf, now, e0, pill };
     if (HOV && !DRAG && !RS && HOV.x >= hit.x0 && HOV.x <= hit.x1 && HOV.y >= hit.y0 && HOV.y <= hit.y1) {
       let i = Math.floor((HOV.x - x0 + gp / 2) / (cw + gp)); i = Math.max(0, Math.min(list.length - 1, i));
@@ -306,7 +311,7 @@
   let PK = '', PW = 0, DRAG = null;
   function pillSync(o) {
     if (!o) { if (!pill.hidden) pill.hidden = true; return; }
-    if (PK !== o.html) { pill.innerHTML = o.html; PK = o.html; pill.classList.toggle('min', !!o.min); PW = 0; }
+    if (PK !== o.html) { pill.innerHTML = o.html; PK = o.html; pill.classList.toggle('min', !!o.min); pill.classList.toggle('locked', !!o.locked); PW = 0; }
     if (pill.hidden) { pill.hidden = false; PW = 0; }
     const l = Math.round(o.x) + 'px', t = Math.round(o.y) + 'px', tr = o.side === 'left' ? 'translateX(-100%)' : '';
     if (pill.style.left !== l) pill.style.left = l;
@@ -337,13 +342,20 @@
     if (b) {
       const v = b.dataset.hcz;
       if (v === 'home') { putBack(); return; }
+      if (v === 'lock') { setLock(!P.lock); return; }
+      if (P.lock) return;
       stepSize(+v);
       return;
     }
     if (e.target.closest('[data-hcmin]')) setView(P.prev || 'M');
   });
+  function setLock(on) {
+    P.lock = on; if (on) { SELC = false; RS = null; DRAG = null; box.style.cursor = ''; }
+    save(); const cb = sec.querySelector('[data-hc-lock]'); if (cb) cb.checked = on;
+    RD.req(); RD.toast(on ? 'HTF candle locked — it stays where it is. Click the lock on its tag to unlock.' : 'HTF candle unlocked — you can move and resize it again.');
+  }
   function putBack() { P.xf = null; P.ch = null; P.yf = null; save(); RD.req(); }   // beside the newest candle, on the price axis
-  pill.addEventListener('dblclick', e => { if (e.target.closest('[data-hcgrip]') && (P.xf != null || P.ch != null)) putBack(); });
+  pill.addEventListener('dblclick', e => { if (!P.lock && e.target.closest('[data-hcgrip]') && (P.xf != null || P.ch != null)) putBack(); });
   // dragging: the tag (mouse or finger) or the candles themselves (mouse) move it sideways; prices stay on the price axis
   function dragStart(e, body) {
     if (!LAST) return;
@@ -352,7 +364,7 @@
     HOV = null; box.style.cursor = 'grabbing'; pill.classList.add('drag');
   }
   pill.addEventListener('pointerdown', e => {
-    if (!e.target.closest('[data-hcgrip]') || P.view === 'min' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (P.lock || !e.target.closest('[data-hcgrip]') || P.view === 'min' || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault(); dragStart(e, false);
   });
   const nearH = (h, x, y, ax, ay) => !!h && Math.abs(x - h.x) <= ax && Math.abs(y - h.y) <= ay;
@@ -362,7 +374,7 @@
   // the candles and their handles: caught before the chart (capture on its parent) so the press doesn't pan the chart.
   // A press anywhere else on the chart drops the selection and carries on as usual.
   box.parentElement.addEventListener('pointerdown', e => {
-    if (!P.on || !LAST || P.view === 'min' || e.button !== 0) { if (SELC) { SELC = false; RD.req(); } return; }
+    if (!P.on || !LAST || P.lock || P.view === 'min' || e.button !== 0) { if (SELC) { SELC = false; RD.req(); } return; }
     const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const tool = box.classList.contains('c-draw') || box.classList.contains('c-pick');   // a drawing tool / a price pick is active
     const h = !tool && e.pointerType !== 'touch' ? handleAt(x, y) : null;
@@ -422,7 +434,7 @@
   // selected: Delete / Backspace minimise it to the chip (click the chip to bring it back), Esc unselects.
   // Capture phase, so the desk's own Delete (for drawings) doesn't also fire.
   document.addEventListener('keydown', e => {
-    if (!SELC || !P.on || !LAST) return;
+    if (!SELC || !P.on || !LAST || P.lock) return;
     const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.key === 'Escape') { e.stopPropagation(); SELC = false; RD.req(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -463,7 +475,7 @@
     const inN = p => !!(p && LAST && LAST.near && p.x >= LAST.near.x0 && p.x <= LAST.near.x1 && p.y >= LAST.near.y0 && p.y <= LAST.near.y1);
     const nearFlip = inN({ x, y }) !== inN(HOV);
     const tool = box.classList.contains('c-draw') || box.classList.contains('c-pick');
-    const ha = tool ? null : handleAt(x, y), cur = tool ? '' : ha ? (ha === 't' || ha === 'b' ? 'ns-resize' : 'ew-resize') : onBody(x, y) ? 'grab' : '';
+    const ha = tool || P.lock ? null : handleAt(x, y), cur = tool || P.lock ? '' : ha ? (ha === 't' || ha === 'b' ? 'ns-resize' : 'ew-resize') : onBody(x, y) ? 'grab' : '';
     if (box.style.cursor !== cur) box.style.cursor = cur;
     HOV = { x, y };
     if (inside || was || nearFlip) RD.req();
@@ -499,6 +511,7 @@
         <label class="ss-sub"><input type="checkbox" data-hc-box${P.box ? ' checked' : ''}> Range box from the candle's start</label>
         <label class="ss-sub"><input type="checkbox" data-hc-open${P.open ? ' checked' : ''}> Open line</label>
         <label class="ss-sub"><input type="checkbox" data-hc-mid${P.mid ? ' checked' : ''}> 50% line (premium / discount)</label>
+        <label class="ss-sub" title="Same as the lock on the candle's tag"><input type="checkbox" data-hc-lock${P.lock ? ' checked' : ''}> Lock it in place (no moving or resizing by mistake)</label>
         <p class="ss-hint">Works like a drawing: click the candle to select it, then drag a side handle to make it narrower or wider, or the top / bottom handle to squeeze it shorter or taller (it then floats as a mini candle with its own prices, off the price axis, and moves up and down too; the box and open line stay at the real prices), or press Delete to tuck it away as a chip (click the chip to bring it back); Esc or a click elsewhere lets go. Drag the candle or its ${esc(usable(U.tf) || '1D')} tag sideways to move it; double-click the tag (or ↺) puts it back beside the newest candle, on the price axis. − / + on the tag: smaller / bigger, down to a chip, up to Max. Its prices show only while the mouse is over it. The little ◀ marks the live close and flashes green / red on each tick. Updates live, follows the replay clock; UTC days like the 1D chart. Hover the candle for its full card.</p>
       </div>`;
   }
@@ -517,6 +530,7 @@
     } else if (t.matches('[data-hc-box]')) { P.box = t.checked; changed(); }
     else if (t.matches('[data-hc-open]')) { P.open = t.checked; changed(); }
     else if (t.matches('[data-hc-mid]')) { P.mid = t.checked; changed(); }
+    else if (t.matches('[data-hc-lock]')) setLock(t.checked);
   });
   sec.addEventListener('click', e => {
     const tf = e.target.closest('[data-hc-tf]'), n = e.target.closest('[data-hc-n]'), v = e.target.closest('[data-hc-v]');
