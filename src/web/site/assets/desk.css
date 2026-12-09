@@ -1092,6 +1092,17 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .tt-opts { padding: 0 6px 6px 30px; } .tt-opts[hidden] { display: none; }
 .tt-cap { padding: 5px 0 3px; font-size: 11px; color: var(--muted); }
 .tt-opts .dk-smcall { margin: 0; }
+/* Directional bias (deskbias.js): the Trend table's look with three columns and two sections */
+.tt.db { grid-template-columns: auto auto auto; min-width: 250px; }
+.db-h2 { border-top: 1px solid var(--dk-line); }
+.tt-r.db-th > span { padding: 4px 8px; font-size: 10px; color: var(--muted); text-align: center; background: color-mix(in srgb, var(--dk-hover) 50%, transparent); }
+.tt-r.db-th > span:first-child { text-align: left; }
+.db-x { padding: 5px 8px; border-bottom: 1px solid var(--dk-line); font-style: normal; white-space: nowrap; color: var(--text-2); }
+.db-f { grid-column: 1 / -1; padding: 6px 8px; text-align: center; font-weight: 600; color: var(--muted); border-top: 1px solid var(--dk-line); }
+.db-f.up { color: var(--up); } .db-f.down { color: var(--down); }
+.db-f.on.up { color: #fff; background: color-mix(in srgb, var(--up) 72%, transparent); }
+.db-f.on.down { color: #fff; background: color-mix(in srgb, var(--down) 72%, transparent); }
+.db-box .ss-hint { margin: 6px 0 0; }
 
 /* ---- paper journal (deskjournal.js): replay score, result card, Stats tab ---- */
 .rj-tally { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px; font: 500 11.5px var(--mono); color: var(--text-2); white-space: nowrap; background: color-mix(in oklab, var(--warn) 10%, transparent); }
