@@ -148,7 +148,7 @@
     const nyo = p.setup === 'nyo';
     const res = { target: '✓ Target', stop: '✗ Stop', time: nyo ? '14:30 out' : '6 h out', be: 'Out at entry', manual: 'Closed by hand', nofill: nyo ? 'Not filled by 10:30' : 'Not filled', gone: 'Gone', closed: 'Closed' };
     let r, tone = 'muted', sub = '';
-    if (p.st === 'skip') { r = 'Skipped'; sub = p.why; }
+    if (p.st === 'skip') { r = nyo ? 'Not taken' : 'Skipped'; sub = p.why; if (nyo) tone = 'down'; }
     else if (p.st === 'fail') { r = 'Not placed'; tone = 'down'; sub = p.why; }
     else if (p.st === 'placing') r = 'Placing…';
     else if (p.st === 'wait') { r = 'Limit waiting'; tone = ''; }
@@ -178,7 +178,8 @@
     if (!A.d) { box.innerHTML = `<p class="au-empty">${A.err ? esc(A.err) : 'Loading auto trade…'}</p>`; return; }
     if (!A.form || A.fkey !== U.sym + '|' + exNow()) resetForm();
     const c = cfg(), st = A.d.status, liveOn = charts().some(x => x.on && x.mode === 'live');
-    const plans = st.plans.filter(p => A.skips || p.st !== 'skip'), nskip = st.plans.filter(p => p.st === 'skip').length;
+    // a NY open plan day it skipped always shows (one a day at most: the plan had a trade and it wasn't taken); A+ / RD skips on the tick box
+    const plans = st.plans.filter(p => A.skips || p.st !== 'skip' || p.setup === 'nyo'), nskip = st.plans.filter(p => p.st === 'skip' && p.setup !== 'nyo').length;
     const pnl = st.today.pnl || {}, pnlW = ['paper', 'live'].filter(k => pnl[k]).map(k => `${k} ${money(pnl[k], true)}`).join(' · ');
     box.innerHTML = `
       <div class="au-head"><span class="au-badge${c.on ? ' on' : ''}"><i></i>Auto trade</span>
@@ -197,7 +198,7 @@
         </div>
         <p class="au-plan">The day stop counts paper and live trades separately (0 = off). New trades stop until the New York day ends.</p></section>
       <section class="au-card"><h4>Activity <label class="au-sk"><input type="checkbox" data-au-skips${A.skips ? ' checked' : ''}> Skipped setups (${nskip})</label></h4>
-        ${plans.length ? plans.map(planRow).join('') : `<p class="au-empty">${st.plans.length ? 'No trades yet: tick Skipped setups to see what it passed on and why.' : 'Nothing yet. Each setup it sees shows here: placed, skipped and why, and how it ended.'}</p>`}</section>
+        ${plans.length ? plans.map(planRow).join('') : `<p class="au-empty">${st.plans.length ? 'No trades yet: tick Skipped setups to see the A+ / RD setups it passed on and why.' : 'Nothing yet. Each setup it sees shows here: placed, skipped and why, and how it ended.'}</p>`}</section>
       ${accCard(st.acc)}
       <p class="rx-note">${esc((A.form && A.form.setup === 'nyo' ? A.d.testedNyo : A.d.tested) || '')} You decide what to run; the bot reports every order in Telegram. Not financial advice.</p>`;
   }
