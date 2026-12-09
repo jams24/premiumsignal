@@ -23,7 +23,7 @@
   // xf: where the user dragged it, as a share of the chart's width (null = right after the newest candle)
   const VIEWS = ['min', 'S', 'M', 'L', 'max'], VNAME = { min: 'Chip', S: 'S', M: 'M', L: 'L', max: 'Max' };
   // view 'free': a width the user set by dragging the candle's edge handles (P.cw px, fixed — zoom doesn't change it)
-  const P = Object.assign({ on: false, tf: 'auto', n: 1, box: true, open: true, mid: false, view: 'M', prev: 'M', xf: null, cw: null }, store.get('rd-htfc-v1', null) || {});
+  const P = Object.assign({ on: false, tf: 'auto', n: 1, box: true, open: true, mid: false, view: 'M', prev: 'M', xf: null, cw: null, ch: null, yf: null }, store.get('rd-htfc-v1', null) || {});
   const CWMIN = 6, CWMAX = 140;
   const okView = v => VIEWS.includes(v) || (v === 'free' && P.cw >= CWMIN && P.cw <= CWMAX);
   if (!['auto', '4H', '1D', '1W'].includes(P.tf)) P.tf = 'auto';
@@ -31,6 +31,11 @@
   if (!okView(P.view)) P.view = 'M';
   if (!okView(P.prev) || P.prev === 'min') P.prev = 'M';
   if (P.xf != null && !(P.xf >= 0 && P.xf <= 1)) P.xf = null;
+  // floating: squeezed / stretched up-down by its top or bottom handle (P.ch px tall, centre at P.yf of the pane height).
+  // Then it has its own price scale and carries its prices; null = on the chart's price axis
+  const CHMIN = 24;
+  if (P.ch != null && !(P.ch >= CHMIN && P.ch <= 4000)) P.ch = null;
+  if (P.yf != null && !(P.yf >= 0 && P.yf <= 1)) P.yf = null;
   const save = () => store.set('rd-htfc-v1', P);
 
   // which candle: Auto = 1D on 1m–1H charts, 1W on 4H–1D; it has to be bigger than the chart's own candles
@@ -140,13 +145,21 @@
     const list = prev.slice(); if (cur && !cur.empty && !cur.loading) list.push(cur);
     if (!list.length) return null;
     const p2y = RD.p2y, t2x = RD.t2x, H = RD.box.clientHeight - RD.chart.timeScale().height();
-    const ys = list.map(k => ({ k, yo: p2y(k.o), yh: p2y(k.h), yl: p2y(k.l), yc: p2y(k.c) }));
+    const fl = P.ch > 0;   // floating with its own scale
+    let Y = p2y, fT = 0, fB = 0;
+    if (fl) {
+      const hi = Math.max(...list.map(k => k.h)), lo = Math.min(...list.map(k => k.l)), ch = Math.max(CHMIN, Math.min(H - 8, P.ch));
+      const yc = Math.max(ch / 2 + 4, Math.min(H - ch / 2 - 4, (P.yf == null ? 0.5 : P.yf) * H));
+      fT = yc - ch / 2; fB = yc + ch / 2;
+      Y = p => (hi > lo ? fT + (hi - p) / (hi - lo) * ch : yc);
+    }
+    const ys = list.map(k => ({ k, yo: Y(k.o), yh: Y(k.h), yl: Y(k.l), yc: Y(k.c) }));
     if (ys.some(q => q.yo == null || q.yh == null || q.yl == null || q.yc == null)) return null;
     // size: S / M / L follow the zoom (the chart's candle spacing × 3, scaled); Max is a big fixed candle
     const bs = RD.chart.timeScale().options().barSpacing || 8, nC = list.length, max = P.view === 'max', free = P.view === 'free' && P.cw > 0;
     const SZ = { S: [0.65, 8, 22], M: [1, 11, 32], L: [1.6, 16, 48] }, sz = SZ[P.view] || SZ.M;
     let cw = free ? Math.round(P.cw) : max ? (nC === 1 ? 56 : nC === 3 ? 40 : 30) : Math.round(Math.max(sz[1], Math.min(sz[2], bs * 3 * sz[0]))), gp = gapW(cw);
-    const big = max || (free && cw >= 44);   // wide enough to carry its prices beside it
+    const big = max || fl || (free && cw >= 44);   // wide enough to carry its prices beside it (floating: always — it's off the price axis)
     // place: where it was dragged (a share of the width), else right after the newest candle, else pinned to the right edge
     const lastX = t2x(B[B.length - 1][0]), lead = Math.max(18, bs * 2.5), auto = P.xf == null;
     const x00 = lastX != null && isFinite(lastX) ? lastX + lead : null;
@@ -160,28 +173,29 @@
     let x0, pinned = false;
     if (!auto) x0 = Math.max(4, Math.min(xMax, P.xf * W - TW / 2));
     else { x0 = x00 != null ? x00 : xMax; pinned = x0 > xMax; if (pinned) x0 = Math.max(4, xMax); }
-    const backdrop = pinned || (!auto && lastX != null && x0 - 8 < lastX);   // sitting over the chart's own candles
+    const backdrop = fl || pinned || (!auto && lastX != null && x0 - 8 < lastX);   // sitting over the chart's own candles, or floating
     const xOf = i => x0 + i * (cw + gp);
     const yTop = Math.min(...ys.map(q => q.yh)), yBot = Math.max(...ys.map(q => q.yl));
-    const cl = colors(), A = u.hexA, ink = COL.text, dbg = { htf, view: P.view, n: list.length, cw, pinned, moved: !auto, sel: SELC, x0: Math.round(x0), TW: Math.round(TW), cur: cur && !cur.empty && !cur.loading ? { o: cur.o, h: cur.h, l: cur.l, c: cur.c } : cur ? (cur.loading ? 'loading' : 'empty') : null };
+    const cl = colors(), A = u.hexA, ink = COL.text, dbg = { htf, view: P.view, n: list.length, cw, pinned, moved: !auto, float: fl, T: Math.round(yTop), B: Math.round(yBot), sel: SELC, x0: Math.round(x0), TW: Math.round(TW), cur: cur && !cur.empty && !cur.loading ? { o: cur.o, h: cur.h, l: cur.l, c: cur.c } : cur ? (cur.loading ? 'loading' : 'empty') : null };
 
     // range box, open line and 50% line of the forming candle, from its start to the candle
     const ci = list.length - 1, curQ = cur && !cur.empty && !cur.loading ? ys[ci] : null;
-    if (curQ) {
+    const ax = curQ ? { yo: p2y(cur.o), yh: p2y(cur.h), yl: p2y(cur.l) } : null;   // always at the real prices, also when the candle floats
+    if (curQ && ax.yo != null && ax.yh != null && ax.yl != null) {
       const cx = xOf(ci) + cw / 2;
       let xb = t2x(b0); if (xb == null || !isFinite(xb) || xb < 0) xb = 0;
       if (xb < cx - 6) {
         if (P.box) {
-          g.fillStyle = A(ink, 0.03); g.fillRect(xb, curQ.yh, cx - xb, curQ.yl - curQ.yh);
+          g.fillStyle = A(ink, 0.03); g.fillRect(xb, ax.yh, cx - xb, ax.yl - ax.yh);
           g.strokeStyle = A(ink, 0.32); g.lineWidth = 1; g.setLineDash([2, 3]);
-          g.strokeRect(Math.round(xb) + 0.5, Math.round(curQ.yh) + 0.5, Math.round(cx - xb), Math.round(curQ.yl - curQ.yh)); g.setLineDash([]);
+          g.strokeRect(Math.round(xb) + 0.5, Math.round(ax.yh) + 0.5, Math.round(cx - xb), Math.round(ax.yl - ax.yh)); g.setLineDash([]);
           dbg.box = true;
         }
         const hline = (y, c, dash, txt, tc) => {
           g.strokeStyle = c; g.lineWidth = 1; g.setLineDash(dash); g.beginPath(); g.moveTo(xb, Math.round(y) + 0.5); g.lineTo(cx - cw / 2 - 3, Math.round(y) + 0.5); g.stroke(); g.setLineDash([]);
           if (txt && cx - xb > 160) RD.label(g, txt, xb + 3, y - 9, tc, 'left');   // on a solid tag: readable over candles
         };
-        if (P.open) { hline(curQ.yo, A(COL.pri, 0.85), [4, 3], `${htf} open ${fp(cur.o)}`, COL.pri); dbg.open = true; }
+        if (P.open) { hline(ax.yo, A(COL.pri, 0.85), [4, 3], `${htf} open ${fp(cur.o)}`, COL.pri); dbg.open = true; }
         if (P.mid) { hline(p2y((cur.h + cur.l) / 2), A(COL.muted, 0.8), [1, 3], `50% ${fp((cur.h + cur.l) / 2)}`, COL.muted); dbg.mid = true; }
       }
     }
@@ -190,6 +204,7 @@
       g.fillStyle = A(COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.86);
       const bx = x0 - 8, by = Math.max(0, yTop - 26), bw = TW + 16, bh = Math.min(H, yBot + 22) - by;
       g.beginPath(); if (g.roundRect) g.roundRect(bx, by, bw, bh, 6); else g.rect(bx, by, bw, bh); g.fill();
+      if (fl) { g.strokeStyle = A(ink, 0.22); g.lineWidth = 1; g.stroke(); }
     }
     // the candles
     ys.forEach((q, i) => {
@@ -207,19 +222,19 @@
       if (sub) {
         g.font = '500 9.5px "Geist Mono", ui-monospace, monospace'; g.fillStyle = A(COL.muted, k.closed ? 0.8 : 1); g.textBaseline = 'top';
         const tw = g.measureText(sub).width, tx = Math.min(W - 4 - tw / 2, cx);
-        g.textAlign = 'center'; g.fillText(sub, tx, Math.min(H - 12, q.yl + 4)); g.textAlign = 'start';
+        g.textAlign = 'center'; g.fillText(sub, tx, Math.min(H - 12, q.yl + (SELC ? 11 : 4)));   // clear of the bottom handle when selected g.textAlign = 'start';
       }
     });
     // selected (clicked, like a drawing): a dashed outline and a handle on each side to drag its width
-    let hl = null, hr = null;
+    let hl = null, hr = null, ht = null, hb = null;
     if (SELC) {
-      const sx0 = Math.round(x0 - 5) + 0.5, sx1 = Math.round(x0 + TW + 5) + 0.5, sy0 = Math.max(1, yTop - 5), sy1 = Math.min(H - 1, yBot + 5), hy = (sy0 + sy1) / 2;
+      const sx0 = Math.round(x0 - 5) + 0.5, sx1 = Math.round(x0 + TW + 5) + 0.5, sy0 = Math.round(Math.max(6, yTop - 5)) + 0.5, sy1 = Math.round(Math.min(H - 6, yBot + 5)) + 0.5;
+      const hy = (sy0 + sy1) / 2, hx = (sx0 + sx1) / 2;
       g.strokeStyle = A(COL.pri, 0.9); g.lineWidth = 1; g.setLineDash([4, 3]); g.strokeRect(sx0, sy0, sx1 - sx0, sy1 - sy0); g.setLineDash([]);
-      for (const hx of [sx0, sx1]) {
-        g.fillStyle = COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14'; g.strokeStyle = COL.pri; g.lineWidth = 1.5;
-        g.beginPath(); if (g.roundRect) g.roundRect(hx - 4, hy - 9, 8, 18, 3); else g.rect(hx - 4, hy - 9, 8, 18); g.fill(); g.stroke();
-      }
-      hl = { x: sx0, y: hy }; hr = { x: sx1, y: hy };
+      const knob = (x, y, w, h) => { g.fillStyle = COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14'; g.strokeStyle = COL.pri; g.lineWidth = 1.5;
+        g.beginPath(); if (g.roundRect) g.roundRect(x - w / 2, y - h / 2, w, h, 3); else g.rect(x - w / 2, y - h / 2, w, h); g.fill(); g.stroke(); };
+      knob(sx0, hy, 8, 18); knob(sx1, hy, 8, 18); knob(hx, sy0, 18, 8); knob(hx, sy1, 18, 8);
+      hl = { x: sx0, y: hy }; hr = { x: sx1, y: hy }; ht = { x: hx, y: sy0 }; hb = { x: hx, y: sy1 };
     }
     // Max (or a hand-set width that's big enough): the forming candle's open / high / low / close beside it, nudged apart
     const kq = curQ || ys[ci], kk = kq.k, xl = xOf(ci), xr = xl + cw;
@@ -242,11 +257,11 @@
     if (big) pill = tagsLeft ? { x: x0, y: Math.min(H - 26, yBot + 20), side: 'right' } : { x: x0 - 6 - sx, y: pTop, side: 'left' };
     else pill = xr + 6 + sx + (PW || 96) <= W - 2 ? { x: xr + 6 + sx, y: pTop, side: 'right' } : { x: xl - 6 - sx, y: pTop, side: 'left' };
     const c = kk.c >= kk.o ? 'up' : 'down', vi = VIEWS.indexOf(P.view), atMax = max || (free && cw >= CWMAX);
-    pill.html = `<span class="hc-grip ${c}" data-hcgrip title="Drag to move it along the chart · click the candle to select it and drag its edges · double-click: back beside the newest candle">${htf}</span>` +
+    pill.html = `<span class="hc-grip ${c}" data-hcgrip title="Drag to move it · click the candle to select it and drag its handles · double-click: put it back">${htf}</span>` +
       `<button type="button" data-hcz="-1" title="${vi === 1 || (free && cw * 0.8 < CWMIN) ? 'Minimise to a chip' : 'Smaller'}" aria-label="Smaller">−</button>` +
       `<button type="button" data-hcz="1" title="${vi === VIEWS.length - 2 ? 'Maximise' : 'Bigger'}" aria-label="Bigger"${atMax ? ' disabled' : ''}>+</button>` +
-      (auto ? '' : '<button type="button" data-hcz="home" title="Back beside the newest candle" aria-label="Back beside the newest candle">↺</button>');
-    const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, bx0: x0 - 4, bx1: x0 + TW + 4, by0: yTop, by1: yBot, cx: x0 + TW / 2, L: x0, R: x0 + TW, hl, hr, W, xOf, cw, gp, list, htf, now, e0, pill };
+      (auto && !fl ? '' : `<button type="button" data-hcz="home" title="${fl ? 'Back on the price axis, beside the newest candle' : 'Back beside the newest candle'}" aria-label="Put it back">↺</button>`);
+    const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, bx0: x0 - 4, bx1: x0 + TW + 4, by0: yTop, by1: yBot, cx: x0 + TW / 2, L: x0, R: x0 + TW, T: yTop, Bt: yBot, cy: (yTop + yBot) / 2, Hh: H, fl, hl, hr, ht, hb, W, xOf, cw, gp, list, htf, now, e0, pill };
     if (HOV && !DRAG && !RS && HOV.x >= hit.x0 && HOV.x <= hit.x1 && HOV.y >= hit.y0 && HOV.y <= hit.y1) {
       let i = Math.floor((HOV.x - x0 + gp / 2) / (cw + gp)); i = Math.max(0, Math.min(list.length - 1, i));
       card(g, W, H, list[i], htf, xOf(i), cw, now, e0); dbg.card = i;
@@ -292,26 +307,28 @@
     const b = e.target.closest('[data-hcz]');
     if (b) {
       const v = b.dataset.hcz;
-      if (v === 'home') { P.xf = null; save(); RD.req(); return; }
+      if (v === 'home') { putBack(); return; }
       stepSize(+v);
       return;
     }
     if (e.target.closest('[data-hcmin]')) setView(P.prev || 'M');
   });
-  pill.addEventListener('dblclick', e => { if (e.target.closest('[data-hcgrip]') && P.xf != null) { P.xf = null; save(); RD.req(); } });
+  function putBack() { P.xf = null; P.ch = null; P.yf = null; save(); RD.req(); }   // beside the newest candle, on the price axis
+  pill.addEventListener('dblclick', e => { if (e.target.closest('[data-hcgrip]') && (P.xf != null || P.ch != null)) putBack(); });
   // dragging: the tag (mouse or finger) or the candles themselves (mouse) move it sideways; prices stay on the price axis
   function dragStart(e, body) {
     if (!LAST) return;
     const r = box.getBoundingClientRect();
-    DRAG = { id: e.pointerId, off: e.clientX - r.left - LAST.cx, sx: e.clientX, moved: false, body };
+    DRAG = { id: e.pointerId, off: e.clientX - r.left - LAST.cx, offY: e.clientY - r.top - LAST.cy, sx: e.clientX, sy: e.clientY, moved: false, body };
     HOV = null; box.style.cursor = 'grabbing'; pill.classList.add('drag');
   }
   pill.addEventListener('pointerdown', e => {
     if (!e.target.closest('[data-hcgrip]') || P.view === 'min' || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault(); dragStart(e, false);
   });
-  const nearH = (h, x, y) => !!h && Math.abs(x - h.x) <= 8 && Math.abs(y - h.y) <= 13;
-  const handleAt = (x, y) => (SELC && LAST ? (nearH(LAST.hl, x, y) ? 'l' : nearH(LAST.hr, x, y) ? 'r' : null) : null);
+  const nearH = (h, x, y, ax, ay) => !!h && Math.abs(x - h.x) <= ax && Math.abs(y - h.y) <= ay;
+  const handleAt = (x, y) => (!SELC || !LAST ? null : nearH(LAST.ht, x, y, 13, 7) ? 't' : nearH(LAST.hb, x, y, 13, 7) ? 'b'
+    : nearH(LAST.hl, x, y, 8, 13) ? 'l' : nearH(LAST.hr, x, y, 8, 13) ? 'r' : null);
   const onBody = (x, y) => !!LAST && x >= LAST.bx0 && x <= LAST.bx1 && y >= LAST.by0 && y <= LAST.by1;
   // the candles and their handles: caught before the chart (capture on its parent) so the press doesn't pan the chart.
   // A press anywhere else on the chart drops the selection and carries on as usual.
@@ -322,13 +339,23 @@
     const h = !tool && e.pointerType !== 'touch' ? handleAt(x, y) : null;
     if (h) {   // resize: the other edge stays where it is
       e.preventDefault(); e.stopPropagation();
-      RS = { id: e.pointerId, side: h, L: LAST.L, R: LAST.R, n: LAST.list.length, auto: P.xf == null, W: LAST.W, off: x - (h === 'l' ? LAST.L : LAST.R) };   // off: the handle sits just outside the edge
-      HOV = null; box.style.cursor = 'ew-resize'; return;
+      const v = h === 't' || h === 'b';
+      RS = { id: e.pointerId, side: h, L: LAST.L, R: LAST.R, T: LAST.T, B: LAST.Bt, H: LAST.Hh, n: LAST.list.length, auto: P.xf == null, W: LAST.W,
+        off: v ? y - (h === 't' ? LAST.T : LAST.Bt) : x - (h === 'l' ? LAST.L : LAST.R) };   // off: the handle sits just outside the edge
+      HOV = null; box.style.cursor = v ? 'ns-resize' : 'ew-resize'; return;
     }
     if (!tool && e.pointerType !== 'touch' && onBody(x, y)) { e.preventDefault(); e.stopPropagation(); dragStart(e, true); return; }
     if (SELC && !pill.contains(e.target)) { SELC = false; RD.req(); }
   }, true);
   window.addEventListener('pointermove', e => {
+    if (RS && e.pointerId === RS.id && (RS.side === 't' || RS.side === 'b')) {   // up / down: it floats with its own scale
+      const r = box.getBoundingClientRect(), y = e.clientY - r.top - RS.off;
+      let T = RS.T, Bv = RS.B;
+      if (RS.side === 't') T = Math.max(4, Math.min(Bv - CHMIN, y)); else Bv = Math.min(RS.H - 4, Math.max(T + CHMIN, y));
+      T = Math.max(4, T); Bv = Math.min(RS.H - 4, Bv);
+      P.ch = Math.round(Math.max(CHMIN, Bv - T)); P.yf = Math.max(0, Math.min(1, (T + Bv) / 2 / RS.H));
+      RD.req(); return;
+    }
     if (RS && e.pointerId === RS.id) {
       const r = box.getBoundingClientRect(), x = e.clientX - r.left - RS.off, n = RS.n;
       let L = RS.L, R = RS.R;
@@ -344,10 +371,11 @@
       RD.req(); return;
     }
     if (!DRAG || e.pointerId !== DRAG.id || !LAST) return;
-    if (!DRAG.moved && Math.abs(e.clientX - DRAG.sx) < 3) return;
+    if (!DRAG.moved && Math.abs(e.clientX - DRAG.sx) < 3 && (!(P.ch > 0) || Math.abs(e.clientY - DRAG.sy) < 3)) return;   // on the price axis only sideways counts
     DRAG.moved = true;
     const r = box.getBoundingClientRect();
     P.xf = Math.max(0, Math.min(1, (e.clientX - r.left - DRAG.off) / LAST.W));
+    if (P.ch > 0) P.yf = Math.max(0, Math.min(1, (e.clientY - r.top - DRAG.offY) / LAST.Hh));   // floating: up / down too
     RD.req();
   }, true);
   const dragEnd = e => {
@@ -400,7 +428,7 @@
     const inside = !!(LAST && x >= LAST.x0 && x <= LAST.x1 && y >= LAST.y0 && y <= LAST.y1);
     const was = !!(HOV && LAST && HOV.x >= LAST.x0 && HOV.x <= LAST.x1 && HOV.y >= LAST.y0 && HOV.y <= LAST.y1);
     const tool = box.classList.contains('c-draw') || box.classList.contains('c-pick');
-    const cur = tool ? '' : handleAt(x, y) ? 'ew-resize' : onBody(x, y) ? 'grab' : '';
+    const ha = tool ? null : handleAt(x, y), cur = tool ? '' : ha ? (ha === 't' || ha === 'b' ? 'ns-resize' : 'ew-resize') : onBody(x, y) ? 'grab' : '';
     if (box.style.cursor !== cur) box.style.cursor = cur;
     HOV = { x, y };
     if (inside || was) RD.req();
@@ -436,7 +464,7 @@
         <label class="ss-sub"><input type="checkbox" data-hc-box${P.box ? ' checked' : ''}> Range box from the candle's start</label>
         <label class="ss-sub"><input type="checkbox" data-hc-open${P.open ? ' checked' : ''}> Open line</label>
         <label class="ss-sub"><input type="checkbox" data-hc-mid${P.mid ? ' checked' : ''}> 50% line (premium / discount)</label>
-        <p class="ss-hint">Works like a drawing: click the candle to select it, then drag the handle on either side to make it narrower or wider, or press Delete to tuck it away as a chip (click the chip to bring it back); Esc or a click elsewhere lets go. Drag the candle or its ${esc(usable(U.tf) || '1D')} tag sideways to move it; double-click the tag (or ↺) puts it back beside the newest candle. − / + on the tag: smaller / bigger, down to a chip, up to Max. Updates live, follows the replay clock; UTC days like the 1D chart. Hover it for the numbers.</p>
+        <p class="ss-hint">Works like a drawing: click the candle to select it, then drag a side handle to make it narrower or wider, or the top / bottom handle to squeeze it shorter or taller (it then floats as a mini candle with its own prices, off the price axis, and moves up and down too; the box and open line stay at the real prices), or press Delete to tuck it away as a chip (click the chip to bring it back); Esc or a click elsewhere lets go. Drag the candle or its ${esc(usable(U.tf) || '1D')} tag sideways to move it; double-click the tag (or ↺) puts it back beside the newest candle, on the price axis. − / + on the tag: smaller / bigger, down to a chip, up to Max. Updates live, follows the replay clock; UTC days like the 1D chart. Hover it for the numbers.</p>
       </div>`;
   }
   // chips flip in place: re-rendering would detach the clicked button and the menu would read it as a click outside
