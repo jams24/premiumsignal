@@ -1952,6 +1952,11 @@
     g.fillStyle = bg || hexA(COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.85); g.fillRect(lx, y - h / 2, w, h);
     g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, lx + 4, y + 0.5);
   }
+  function lockBadge(g, x, y) {   // a small padlock beside a locked drawing that's selected
+    g.save(); g.fillStyle = COL.panel; g.strokeStyle = COL.pri; g.lineWidth = 1.2;
+    g.beginPath(); if (g.roundRect) g.roundRect(x - 8, y - 8, 16, 16, 4); else g.rect(x - 8, y - 8, 16, 16); g.fill(); g.stroke();
+    g.beginPath(); g.arc(x, y - 1.5, 2.6, Math.PI, 0); g.stroke(); g.fillStyle = COL.pri; g.fillRect(x - 4, y - 1, 8, 6); g.restore();
+  }
   function drawOne(g, d, W, sel) {
     const P = d.pts.map(q => [dt2x(d, q.t), p2y(q.p)]);
     if (P.some(q => q[0] == null || q[1] == null)) return;
@@ -1986,7 +1991,12 @@
         label(g, `${pct(ch)} · ${fp(d.pts[1].p - d.pts[0].p)} · ${Math.abs(bars)} bars · ${dur(Math.abs(d.pts[1].t - d.pts[0].t))}`, (x0 + x1) / 2, Math.min(y0, y1) - 12, c, 'center', COL.panel);
       }
     }
-    if (sel) for (const [x, y] of (d.type === 'hline' ? [] : d.type === 'pen' ? [P[0], P[P.length - 1]] : P)) { g.beginPath(); g.arc(x, y, 4.5, 0, Math.PI * 2); g.fillStyle = COL.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = COL.pri; g.stroke(); }
+    if (sel && d.lock && P.length) {   // the padlock just right of the drawing, half way up (clear of its labels)
+      const xs = P.map(q => q[0]), ys = P.map(q => q[1]), one = d.type === 'hline' || d.type === 'ray';
+      const bx = one ? Math.min(Math.max(x0, 12), W - 120) : Math.min(Math.max(...xs) + 14, W - 12), by = one ? y0 - 14 : (Math.min(...ys) + Math.max(...ys)) / 2;
+      lockBadge(g, bx, by);
+    }
+    if (sel && !d.lock) for (const [x, y] of (d.type === 'hline' ? [] : d.type === 'pen' ? [P[0], P[P.length - 1]] : P)) { g.beginPath(); g.arc(x, y, 4.5, 0, Math.PI * 2); g.fillStyle = COL.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = COL.pri; g.stroke(); }
   }
   // fair value gaps: their own indicator, drawn with SMC on or off. Like TradingView's SMC script: a pale box over the gap from
   // its middle candle, FVG_LEN candles long (shorter when price fills the gap first), "FVG" at its right end.
@@ -2424,7 +2434,8 @@
     }
     const L = hitLine(y);
     if (L) { e.stopPropagation(); e.preventDefault(); lock(true); DRAG = { key: L.key, e: L.e, price: L.e.w.price }; PD = { kind: 'line' }; return; }
-    const H = hitDrawing(x, y, PTOUCH, BOXT(SEL) ? SEL : null);
+    const H = hitDrawing(x, y, PTOUCH, BOXT(SEL) && !SEL.lock ? SEL : null);
+    if (H && H.d.lock) { SEL = H.d; selUI(); prim.req(); return; }   // locked: select only (to unlock it); the chart pans as usual
     if (H) {
       e.stopPropagation(); e.preventDefault(); lock(true);
       SEL = H.d; selUI(); prim.req();
@@ -2499,6 +2510,7 @@
       lock(false);
       // a click without a drag inside the selected box: see-through like the rest of it, so it only drops the selection
       if (pd.fill && Math.hypot(x - pd.x, y - pd.y) < 5 && Date.now() - pd.at < 600) { pd.d.pts = pd.orig; SEL = null; selUI(); prim.req(); return; }
+      if (pd.orig && JSON.stringify(pd.orig) !== JSON.stringify(pd.d.pts)) { LASTMOVE = { d: pd.d, pts: pd.orig }; selUI(); }
       saveDraw(); prim.req();
     }
   });
@@ -2557,7 +2569,7 @@
     if (PICK) c = 'c-pick';
     else if (drawTool(TOOL)) c = 'c-draw';
     else if (inPane(x, y) && hitLine(y)) c = 'c-ns';
-    else if (inPane(x, y)) { const H = hitDrawing(x, y, false, BOXT(SEL) ? SEL : null); if (H) c = POS.has(H.d.type) && (H.h === 1 || H.h === 2) ? 'c-ns' : 'c-move'; }
+    else if (inPane(x, y)) { const H = hitDrawing(x, y, false, BOXT(SEL) && !SEL.lock ? SEL : null); if (H && !H.d.lock) c = POS.has(H.d.type) && (H.h === 1 || H.h === 2) ? 'c-ns' : 'c-move'; }   // locked: no move cursor
     if (!c && TOOL === 'cross') c = 'c-cross';
     box.className = 'dk-canvas' + (c ? ' ' + c : '');
   }
@@ -2589,7 +2601,10 @@
   function addDrawing(d) {
     const o = { id: Date.now() + Math.random(), type: d.type, v: d.v === 1 ? 1 : 2, pts: d.pts.map(q => ({ t: q.t, p: q.p })) };
     (DRAW[U.sym] = DRAW[U.sym] || []).push(o);
-    if (DRAW[U.sym].length > 200) DRAW[U.sym].shift();
+    const L = DRAW[U.sym];
+    if (L.length > 200) {   // too many: the oldest unlocked one goes (said, so it isn't a mystery)
+      const i = L.findIndex(x => !x.lock); if (i >= 0) { const g = L.splice(i, 1)[0]; toast(`200 drawings on ${U.sym}: the oldest unlocked one (${DNAME[g.type] || g.type}) was removed.`); }
+    }
     saveDraw(); prim.req();
     return o;
   }
@@ -2613,6 +2628,8 @@
   // arrow keys on a selected drawing: ← → one candle, ↑ ↓ one pixel of price (Shift: 10)
   function nudgeSel(k, big) {
     const d = SEL; if (!d) return; const n = big ? 10 : 1;
+    if (d.lock) { lockedMsg(); return; }
+    if (!LASTMOVE || LASTMOVE.d !== d || !LASTMOVE.nudge) LASTMOVE = { d, pts: d.pts.map(q => Object.assign({}, q)), nudge: true };
     if (k === 'ArrowLeft' || k === 'ArrowRight') {
       const s = (k === 'ArrowRight' ? 1 : -1) * n;
       d.pts = d.pts.map(q => { const l = t2l(q.t), t = l == null ? null : l2t(l + s); return { t: t == null ? q.t : Math.round(t), p: q.p }; });
@@ -2620,11 +2637,35 @@
       const dy = (k === 'ArrowUp' ? -1 : 1) * n;
       d.pts = d.pts.map(q => { const y = p2y(q.p), p = y == null ? null : y2p(y + dy); return { t: q.t, p: p == null || !isFinite(p) ? q.p : +p.toPrecision(10) }; });
     }
-    saveDraw(); prim.req();
+    saveDraw(); selUI(); prim.req();
   }
-  function removeSel() { if (!SEL) return; DRAW[U.sym] = (DRAW[U.sym] || []).filter(d => d !== SEL); SEL = null; saveDraw(); selUI(); prim.req(); }
+  function removeSel() { if (!SEL) return; delDrawing(SEL); }   // the Delete key / button: with Undo
+  // locked drawings: no dragging, nudging or deleting by mistake (click it, then Unlock). Undo puts back the last move.
+  let LASTMOVE = null, FINDI = -1;   // { d, pts, nudge } the drawing before its last drag / nudges · Next's place in the list
+  const lockedMsg = () => toast('This drawing is locked. Click it, then Unlock, to move or delete it.');
+  function setDrawLock(d, on) {
+    if (on) d.lock = true; else delete d.lock;
+    saveDraw(); selUI(); prim.req(); toast(on ? 'Drawing locked: it can\'t be moved or deleted by mistake.' : 'Drawing unlocked.');
+  }
+  function offScreen(d) {   // by candle number, so it's right straight after a scroll
+    const ls = d.pts.map(q => dt2l(d, q.t)), r = chart.timeScale().getVisibleLogicalRange();
+    if (!r || ls.some(v => v == null)) return true;
+    return Math.max(...ls) < r.from || Math.min(...ls) > r.to;
+  }
+  // scroll the chart to a drawing (same zoom), e.g. one nudged or dragged away on another timeframe
+  function showDrawing(d) {
+    const ls = d.pts.map(q => dt2l(d, q.t)).filter(v => v != null); if (!ls.length) return;
+    const ts = chart.timeScale(), r = ts.getVisibleLogicalRange(), w = r ? r.to - r.from : 120, mid = (Math.min(...ls) + Math.max(...ls)) / 2;
+    ts.setVisibleLogicalRange({ from: mid - w / 2, to: mid + w / 2 });
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (SEL === d) selUI(); }));   // the bar again once the chart has scrolled (Show it goes)
+  }
+  function findNext() {
+    const L = DRAW[U.sym] || []; if (!L.length) { toast(`No drawings on ${U.sym}.`); return; }
+    FINDI = (L.indexOf(SEL) + 1) % L.length; SEL = L[FINDI]; showDrawing(SEL); selUI(); prim.req();
+  }
   // the trade menu's "Box here: Delete" (any drawing under the click), with Undo
   function delDrawing(d) {
+    if (d.lock) { lockedMsg(); return; }
     const sym = U.sym, list = DRAW[sym] || [], i = list.indexOf(d); if (i < 0) return;
     list.splice(i, 1); if (SEL === d) SEL = null; saveDraw(); selUI(); prim.req();
     hint(`${DNAME[d.type] || 'Drawing'} deleted`, [['Undo', () => { const l = DRAW[sym] = DRAW[sym] || []; l.splice(Math.min(i, l.length), 0, d); saveDraw(); prim.req(); hint(); }], ['OK', () => hint()]]);
@@ -2637,15 +2678,15 @@
   function tick(i, on) { if (i && i.checked !== on) { i.checked = on; i.dispatchEvent(new Event('change', { bubbles: true })); } }
   function setInd(k, on) { const i = $(`[data-indpop] [data-ind="${k}"]`); if (i) tick(i, on); else U[k] = on; }
   function clearAsk() {
-    const sym = U.sym, n = (DRAW[sym] || []).length, sb = sessBox(), ov = CLEAN.filter(k => U[k]).length + (sb && sb.checked ? 1 : 0), tm = tmCount(false);
+    const sym = U.sym, n = (DRAW[sym] || []).filter(d => !d.lock).length, nl = (DRAW[sym] || []).length - n, sb = sessBox(), ov = CLEAN.filter(k => U[k]).length + (sb && sb.checked ? 1 : 0), tm = tmCount(false);
     const w = [n ? `${n} drawing${n === 1 ? '' : 's'}` : '', ov ? `${ov} indicator${ov === 1 ? '' : 's'} on the candles` : '', tm ? `${tm} trade mark${tm === 1 ? '' : 's'}` : ''].filter(Boolean);
     const what = w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w.join('');
-    if (!what) { hint(`Nothing to clear on ${esc(sym)}: no drawings, no indicators on the candles and no trade marks`, [['OK', () => hint()]]); return; }
-    hint(`Clear ${esc(sym)}? ${what}`, [n ? [`Drawings${ov ? ' only' : ''}`, () => clearRun(false)] : null, ov ? [n ? 'Drawings + indicators' : 'Indicators off', () => clearRun(true)] : null, tm ? ['Trade marks', clearTm] : null, ['Cancel', () => hint()]].filter(Boolean));
+    if (!what) { hint(`Nothing to clear on ${esc(sym)}: no ${nl ? 'unlocked ' : ''}drawings, no indicators on the candles and no trade marks${nl ? ` (${nl} locked drawing${nl === 1 ? ' stays' : 's stay'})` : ''}`, [['OK', () => hint()]]); return; }
+    hint(`Clear ${esc(sym)}? ${what}${nl ? ` (${nl} locked drawing${nl === 1 ? ' stays' : 's stay'})` : ''}`, [n ? [`Drawings${ov ? ' only' : ''}`, () => clearRun(false)] : null, ov ? [n ? 'Drawings + indicators' : 'Indicators off', () => clearRun(true)] : null, tm ? ['Trade marks', clearTm] : null, ['Cancel', () => hint()]].filter(Boolean));
   }
   function clearRun(all) {
-    const sym = U.sym, kept = DRAW[sym] || [], snap = {}, sb = sessBox(), sWas = !!(sb && sb.checked);
-    DRAW[sym] = []; SEL = null; saveDraw(); touchUI();
+    const sym = U.sym, held = (DRAW[sym] || []).filter(d => d.lock), kept = (DRAW[sym] || []).filter(d => !d.lock), snap = {}, sb = sessBox(), sWas = !!(sb && sb.checked);
+    DRAW[sym] = held; SEL = null; saveDraw(); touchUI();   // locked drawings stay
     if (all) { CLEAN.forEach(k => { snap[k] = !!U[k]; }); CLEAN.forEach(k => setInd(k, false)); tick(sb, false); saveUI(); headUI(); legend(); }   // snapshot first: SMC off also unticks CHoCH / BOS / EQ / liquidity
     prim.req();
     const undo = () => {
@@ -2680,7 +2721,11 @@
     touchUI();
     if (SEL) {
       const d = SEL, st = POS.has(d.type) ? [[d.stats ? 'Numbers on hover only' : 'Always show numbers', () => { d.stats = !d.stats; if (!d.stats) delete d.stats; saveDraw(); selUI(); prim.req(); }]] : [];
-      hint(phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it', [...st, ['Delete', removeSel], ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
+      const lk = [[d.lock ? 'Unlock' : 'Lock', () => setDrawLock(d, !d.lock)]];
+      const um = !d.lock && LASTMOVE && LASTMOVE.d === d ? [['Undo move', () => { d.pts = LASTMOVE.pts; LASTMOVE = null; saveDraw(); selUI(); prim.req(); }]] : [];
+      const sh = offScreen(d) ? [['Show it', () => showDrawing(d)]] : [], nx = (DRAW[U.sym] || []).length > 1 ? [['Next', findNext]] : [];
+      const txt = d.lock ? 'Drawing locked' : phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it';
+      hint(txt, [...sh, ...um, ...st, ...lk, ...(d.lock ? [] : [['Delete', removeSel]]), ...nx, ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
     } else if (!PICK && TOOL === 'cursor') hint();
   }
 
@@ -2801,7 +2846,7 @@
       HD ? chips(`${DNAME[HD.d.type] || 'Drawing'} here:`, [['Select', () => { SEL = HD.d; selUI(); prim.req(); }], ['Delete', () => delDrawing(HD.d)]], { icon: 'layers' }) : null,
       chips('Paper ticket:', [['Limit', () => { T.type = 'limit'; fld('price').value = v; renderTicket(); syncLines(); showTicket(); }],
         ['Stop', () => { fld('sl').value = v; renderTicket(); syncLines(); showTicket(); }], ['Target', () => { fld('tp').value = v; renderTicket(); syncLines(); showTicket(); }]], { icon: 'crosshair' }),
-      chips('Chart:', [['Line', () => addDrawing({ type: 'hline', pts: [{ t: sp.t != null ? sp.t : lastBar()[0], p: v }] })], ['Copy', () => copyPrice(v)], ['Clear…', clearAsk]]
+      chips('Chart:', [['Line', () => addDrawing({ type: 'hline', pts: [{ t: sp.t != null ? sp.t : lastBar()[0], p: v }] })], ['Copy', () => copyPrice(v)], ...((DRAW[U.sym] || []).length ? [[`Find drawings (${DRAW[U.sym].length})`, findNext]] : []), ['Clear…', clearAsk]]
         .concat(X.chartChips.map(f => { try { return f(v); } catch (e) { console.error(e); return null; } }).filter(Boolean)), { icon: 'minus' }),
     ], 'tm-tools');
     const el = document.createElement('div');
@@ -3457,6 +3502,8 @@
   function setTF(tf) {
     if (!TF[tf] || tf === U.tf) return;
     U.tf = tf; saveUI(); hoverBar = null; headUI();
+    // drop the selection: on 1D an arrow key or a drag moves a drawing whole days, so a box drawn on 1m went far off its chart
+    if (SEL) { SEL = null; selUI(); }
     if (R.on) rebuildReplay(); else loadLive();
   }
 
