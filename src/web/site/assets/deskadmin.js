@@ -320,27 +320,35 @@
       ask(o);
     }
   }
-  // click a stop / TP / limit in the table: type the new price, Enter asks to confirm (Esc or leaving the box drops it)
+  // click a stop / TP / limit in the table: type the new price, then Enter, Save or clicking anywhere else asks to confirm
+  // (nothing is sent before the confirm dialog's own button). Esc drops it; switching window / tab keeps the box open.
   function editCell(btn) {
     if (!L.web) { RD.toast(offTitle, 'down'); return; }
     const kind = btn.dataset.rxe, id = +btn.dataset.id, isOrd = ['limit', 'ostop', 'otp'].includes(kind);
     const it = isOrd ? ordById(id) : posById(id); if (!it) return;
     const cur = isOrd ? { limit: it.limitPrice, ostop: it.stop, otp: it.tp1 }[kind] : kind === 'stop' ? it.stop : ((it.tps || []).find(t => 'tp' + t.n === kind) || {}).price;
-    const inp = document.createElement('input');
+    const wrap = document.createElement('span'), inp = document.createElement('input'), ok = document.createElement('button');
+    wrap.className = 'rx-inw';
     inp.className = 'rx-in mono'; inp.inputMode = 'decimal'; inp.value = cur != null ? String(cur) : ''; inp.setAttribute('aria-label', 'New price');
-    btn.replaceWith(inp); inp.focus(); inp.select();
+    inp.title = 'Enter or Save to review the change · Esc to cancel';
+    ok.type = 'button'; ok.className = 'rx-ok'; ok.textContent = 'Save'; ok.title = 'Review the change (nothing is sent until you confirm)';
+    wrap.append(inp, ok);
+    btn.replaceWith(wrap); inp.focus(); inp.select();
     let done = false;
     const end = go => {
       if (done) return; done = true;
-      const v = num(inp.value);
+      const v = num(inp.value), typed = inp.value.trim() !== '';
       inp.blur(); RD.renderBottom();
       if (!go) return;
-      if (!(v > 0)) { RD.toast('Type a price.', 'down'); return; }
+      if (!(v > 0)) { if (typed || go === 'enter') RD.toast('Type a price.', 'down'); return; }
       if (cur != null && Math.abs(v - cur) < 1e-12) return;
       if (isOrd) askOrder(it, kind, v); else if (kind === 'stop') askStop(it, v); else askTp(it, +kind.slice(2), v);
     };
-    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); });
-    inp.addEventListener('blur', () => end(false));
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') end('enter'); else if (e.key === 'Escape') end(false); });
+    ok.addEventListener('mousedown', e => e.preventDefault());   // keep the box focused so the click lands on Save
+    ok.addEventListener('click', e => { e.stopPropagation(); end('enter'); });
+    // clicking elsewhere on the page = done typing → review it; the window losing focus (another app, tab, a screenshot) is not
+    inp.addEventListener('blur', () => { if (!done && document.hasFocus()) end('away'); });
   }
 
   // ------------------------------------------------------------------ real levels on the chart (live chart only)

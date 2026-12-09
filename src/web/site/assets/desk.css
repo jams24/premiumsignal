@@ -405,6 +405,9 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .rx-ed:hover:not(:disabled) { border-color: currentColor; }
 .tpc:disabled, .rx-ed:disabled, .pt .acts button:disabled, .pc .acts button:disabled { opacity: .5; cursor: not-allowed; }
 .rx-in { width: 110px; height: 26px; padding: 0 7px; border: 1px solid var(--primary); border-radius: 6px; background: var(--dk-bg); color: var(--text); font-size: 12px; outline: none; box-shadow: 0 0 0 3px var(--ring); }
+.rx-inw { display: inline-flex; align-items: center; gap: 4px; }
+.rx-ok { height: 26px; padding: 0 9px; border-radius: 6px; background: var(--primary); color: #fff; font-size: 11.5px; font-weight: 600; }
+.rx-ok:hover { filter: brightness(1.08); }
 
 /* signals */
 .dk-sigpane { padding: 0; }
