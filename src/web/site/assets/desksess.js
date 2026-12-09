@@ -97,6 +97,9 @@
 
   // ---------------------------------------------------------------- what the chart shows
   const tfOK = tf => u.TF[tf] && u.TF[tf].ms <= 4 * HOUR;
+  // how wide a day must be on screen before the lines are drawn: each session puts 2 lines + a band in every day, and
+  // London opens an hour before Asia closes, so all three need ~72 px a day (4H: zoomed in to ~12 px candles; 1H fits at normal zoom)
+  const needPx = () => Math.max(30, 24 * active().length);
   // c = the chart to draw on: its candles, timeframe, time → x, price → y, time scale and pane height (main or Compare)
   const mainC = () => ({ bars: S.bars, tf: U.tf, t2x: RD.t2x, p2y: RD.p2y, ts: RD.chart.timeScale(), H: () => RD.box.clientHeight - RD.chart.timeScale().height() });
   function view(W, c) {
@@ -127,7 +130,7 @@
   RD.sessPaint = (g, W, z, c) => paint(g, W, z, c);
   function paint(g, W, z, c) {
     if (!tfOK(c.tf) || !active().length) return null;
-    const v = view(W, c); if (!v || v.pxDay < 26) return null;   // too zoomed out: the lines would be a wall
+    const v = view(W, c); if (!v || v.pxDay < needPx()) return null;   // too zoomed out: the lines would be a wall of stripes
     const list = sessions(v.t0, v.t1).filter(x => P[x.s.k]), A = u.hexA, clamp = x => Math.max(-2, Math.min(W + 2, x));
     const row = k => SESS.findIndex(s => s.k === k);
     if (z === 'bottom') {
@@ -161,12 +164,14 @@
     }
     for (const x of list) {
       const y0 = v.H - 12 - (2 - row(x.s.k)) * 17;   // bottom of the chart (the legend and price tags live at the top)
+      // "NY OPEN" + "NY CLOSE" only when both fit between the lines; otherwise just the name at the open
+      const pa = c.t2x(x.open), pb = c.t2x(x.close), both = big && pa != null && pb != null && pb - pa >= 140;
       for (const [t, isOpen] of [[x.open, true], [x.close, false]]) {
         const px = c.t2x(t); if (px == null || px < -1 || px > W + 1) continue;
         g.strokeStyle = A(x.s.color, (isOpen ? 0.85 : 0.6) * (x.wk ? 0.55 : 1)); g.lineWidth = 1; g.setLineDash(isOpen ? [] : [4, 4]);
         g.beginPath(); g.moveTo(Math.round(px) + 0.5, 0); g.lineTo(Math.round(px) + 0.5, v.H); g.stroke(); g.setLineDash([]); dbg.lines++;
         const lc = x.wk ? A(x.s.color, 0.6) : x.s.color;
-        if (big) { RD.label(g, `${x.s.short} ${isOpen ? 'OPEN' : 'CLOSE'}`, isOpen ? px + 3 : px - 3, y0, lc, isOpen ? 'left' : 'right'); dbg.labels++; }
+        if (both) { RD.label(g, `${x.s.short} ${isOpen ? 'OPEN' : 'CLOSE'}`, isOpen ? px + 3 : px - 3, y0, lc, isOpen ? 'left' : 'right'); dbg.labels++; }
         else if (mid && isOpen) { RD.label(g, x.s.short, px + 3, y0, lc, 'left'); dbg.labels++; }
         if (x.wk) dbg.wk = (dbg.wk || 0) + 1;
       }
@@ -190,9 +195,21 @@
   }
   if (X.legend) X.legend.push(() => {
     if (!P.on || !active().length) return '';
-    const st = status(u.nowT());
+    const st = status(u.nowT()), why = hiddenWhy();
     const dots = st.open.map(x => `<i class="ss-dot" style="background:${x.s.color}"></i>`).join('');
-    return `<span class="ss-leg" title="Sessions (each city's own clock)">${dots}${esc(st.text)}</span>`;
+    return `<span class="ss-leg" title="Sessions (each city's own clock)">${dots}${esc(st.text)}${why ? ` <em class="ss-why">· ${esc(why)}</em>` : ''}</span>`;
+  });
+  // why the main chart shows no session lines right now ('' = they're drawn)
+  function hiddenWhy() {
+    if (!tfOK(U.tf)) return 'lines on 1m–4H only';
+    const v = view(0, mainC());
+    return v && v.pxDay < needPx() ? 'lines hidden at this zoom, zoom in to see them' : '';
+  }
+  // zooming in or out can hide or bring back the lines: refresh the legend note only when that flips
+  let lastWhy = null;
+  RD.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    if (!P.on || !active().length) { lastWhy = null; return; }
+    const w = hiddenWhy(); if (w !== lastWhy) { lastWhy = w; if (RD.legend) RD.legend(); }
   });
 
   // ---------------------------------------------------------------- the menu section (inside Indicators)
@@ -216,7 +233,7 @@
           <p class="ss-utc">Today in UTC: ${SESS.map(s => `${s.short} ${utcNow(s)}`).join(' · ')}</p>
           <button type="button" class="ss-reset" data-sess-reset>Reset to the usual times</button>
         </details>
-        <p class="ss-hint">Shown on 1m–4H. Zoom in if the lines disappear.</p>
+        <p class="ss-hint">Shown on 1m–4H when there's room. Zoomed out (most 4H views) they hide so the chart isn't covered in stripes; zoom in to bring them back.</p>
       </div>`;
   }
   const changed = () => { save(); RD.req(); if (RD.legend) RD.legend(); };

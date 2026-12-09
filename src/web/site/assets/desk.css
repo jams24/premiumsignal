@@ -945,6 +945,7 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .ss-reset { padding: 2px 4px; background: none; color: var(--primary); font-size: 11.5px; text-decoration: underline; text-underline-offset: 2px; }
 .ss-leg { display: inline-flex; align-items: center; gap: 4px; }
 .ss-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
+.ss-why { font-style: normal; color: var(--muted); }
 
 /* Real ticket: plan-lines switch; legend buttons (bot tags Clear) */
 .rx-lines { display: flex; align-items: center; gap: 8px; margin: 10px 2px 0; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
