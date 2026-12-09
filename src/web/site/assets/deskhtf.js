@@ -117,6 +117,9 @@
   }
   let HOV = null, LAST = null;   // pointer over the candles (pane px) · what the last frame drew (hit-test + tests)
   let SELC = false, RS = null;   // selected like a drawing (outline + side handles) · a handle being dragged
+  // the live close: a marker that flashes green / red on every tick, so the stream shows even when the candle is squeezed small
+  const LIVE = { key: '', c: null, dir: 1, at: 0, t: 0 };
+  const NOHOVER = !!(window.matchMedia && window.matchMedia('(hover: none)').matches);   // phones: no hover → the prices stay shown
   function gapW(cw) { return Math.max(5, Math.round(cw * 0.5)); }   // the space between candles
   const S2 = { dbg: null };
   X.draw.push((g, W, z) => {
@@ -225,6 +228,22 @@
         g.textAlign = 'center'; g.fillText(sub, tx, Math.min(H - 12, q.yl + (SELC ? 11 : 4)));   // clear of the bottom handle when selected g.textAlign = 'start';
       }
     });
+    // live close marker on the forming candle: a small ◀ at the close, and a flash across the body when the price ticks
+    if (curQ) {
+      const lk = `${U.ex}|${U.sym}|${htf}|${b0}`, tnow = performance.now();
+      if (LIVE.key !== lk) { LIVE.key = lk; LIVE.c = cur.c; LIVE.at = 0; }
+      else if (cur.c !== LIVE.c) {
+        LIVE.dir = cur.c > LIVE.c ? 1 : -1; LIVE.c = cur.c; LIVE.at = tnow;
+        clearTimeout(LIVE.t); LIVE.t = setTimeout(() => RD.req(), 460);   // one more frame to fade the flash out
+      }
+      const xa = xOf(ci), xz = xa + cw, y = Math.round(curQ.yc) + 0.5, lc = LIVE.dir < 0 ? COL.down : COL.up, age = tnow - LIVE.at, fla = age < 450 ? 1 - age / 450 : 0;
+      if (fla > 0) {
+        g.fillStyle = A(lc, 0.28 * fla); g.fillRect(xa - 3, y - 5, cw + 6, 10);
+        g.strokeStyle = A(lc, fla); g.lineWidth = 2; g.beginPath(); g.moveTo(xa - 4, y); g.lineTo(xz + 4, y); g.stroke();
+      }
+      g.fillStyle = A(lc, 0.75 + 0.25 * fla); g.beginPath(); g.moveTo(xz + 2, y); g.lineTo(xz + 9, y - 4.5); g.lineTo(xz + 9, y + 4.5); g.closePath(); g.fill();
+      dbg.live = { c: cur.c, dir: LIVE.dir, flash: fla > 0 };
+    }
     // selected (clicked, like a drawing): a dashed outline and a handle on each side to drag its width
     let hl = null, hr = null, ht = null, hb = null;
     if (SELC) {
@@ -239,15 +258,20 @@
     // Max (or a hand-set width that's big enough): the forming candle's open / high / low / close beside it, nudged apart
     const kq = curQ || ys[ci], kk = kq.k, xl = xOf(ci), xr = xl + cw;
     let tagsLeft = false;
+    const NX = 130, near = { x0: x0 - NX, x1: x0 + TW + NX, y0: yTop - 30, y1: yBot + 30 };
+    const hovNear = !!(HOV && HOV.x >= near.x0 && HOV.x <= near.x1 && HOV.y >= near.y0 && HOV.y <= near.y1);
+    dbg.near = hovNear;
     if (big) {
       const tags = [['H', kk.h, kq.yh, COL.up], ['O', kk.o, kq.yo, COL.pri], ['C', kk.c, kq.yc, kk.c >= kk.o ? COL.up : COL.down], ['L', kk.l, kq.yl, COL.down]]
         .map(t => [t[0], t[1], Math.max(9, Math.min(H - 9, t[2])), t[3]]).sort((a, b) => a[2] - b[2]);
       for (let i = 1; i < tags.length; i++) if (tags[i][2] - tags[i - 1][2] < 16) tags[i][2] = tags[i - 1][2] + 16;
       g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
       const tw = Math.max(...tags.map(t => g.measureText(`${t[0]} ${fp(t[1])}`).width)) + 8;
-      tagsLeft = xr + 6 + tw > W - 2;
-      for (const t of tags) RD.label(g, `${t[0]} ${fp(t[1])}`, tagsLeft ? x0 - 6 : xr + 6, t[2], t[3], tagsLeft ? 'right' : 'left');
-      dbg.tags = tags.length;
+      tagsLeft = xr + 12 + tw > W - 2;   // worked out even while hidden, so the tag doesn't jump when they appear
+      if (NOHOVER || SELC || RS || DRAG || hovNear) {
+        for (const t of tags) RD.label(g, `${t[0]} ${fp(t[1])}`, tagsLeft ? x0 - 6 : xr + 12, t[2], t[3], tagsLeft ? 'right' : 'left');
+        dbg.tags = tags.length;
+      } else dbg.tagsHidden = true;
     }
     // the tag with its controls (a page element over the chart): beside the top of the candle; in Max on the free side,
     // or under the candle when the prices took the left (above it sits the chart's own "High" label)
@@ -261,7 +285,7 @@
       `<button type="button" data-hcz="-1" title="${vi === 1 || (free && cw * 0.8 < CWMIN) ? 'Minimise to a chip' : 'Smaller'}" aria-label="Smaller">−</button>` +
       `<button type="button" data-hcz="1" title="${vi === VIEWS.length - 2 ? 'Maximise' : 'Bigger'}" aria-label="Bigger"${atMax ? ' disabled' : ''}>+</button>` +
       (auto && !fl ? '' : `<button type="button" data-hcz="home" title="${fl ? 'Back on the price axis, beside the newest candle' : 'Back beside the newest candle'}" aria-label="Put it back">↺</button>`);
-    const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, bx0: x0 - 4, bx1: x0 + TW + 4, by0: yTop, by1: yBot, cx: x0 + TW / 2, L: x0, R: x0 + TW, T: yTop, Bt: yBot, cy: (yTop + yBot) / 2, Hh: H, fl, hl, hr, ht, hb, W, xOf, cw, gp, list, htf, now, e0, pill };
+    const hit = { x0: x0 - 6, x1: x0 + TW + 6, y0: yTop - 22, y1: yBot + 16, bx0: x0 - 4, bx1: x0 + TW + 4, by0: yTop, by1: yBot, cx: x0 + TW / 2, L: x0, R: x0 + TW, T: yTop, Bt: yBot, cy: (yTop + yBot) / 2, Hh: H, fl, hl, hr, ht, hb, near, W, xOf, cw, gp, list, htf, now, e0, pill };
     if (HOV && !DRAG && !RS && HOV.x >= hit.x0 && HOV.x <= hit.x1 && HOV.y >= hit.y0 && HOV.y <= hit.y1) {
       let i = Math.floor((HOV.x - x0 + gp / 2) / (cw + gp)); i = Math.max(0, Math.min(list.length - 1, i));
       card(g, W, H, list[i], htf, xOf(i), cw, now, e0); dbg.card = i;
@@ -427,11 +451,13 @@
     const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const inside = !!(LAST && x >= LAST.x0 && x <= LAST.x1 && y >= LAST.y0 && y <= LAST.y1);
     const was = !!(HOV && LAST && HOV.x >= LAST.x0 && HOV.x <= LAST.x1 && HOV.y >= LAST.y0 && HOV.y <= LAST.y1);
+    const inN = p => !!(p && LAST && LAST.near && p.x >= LAST.near.x0 && p.x <= LAST.near.x1 && p.y >= LAST.near.y0 && p.y <= LAST.near.y1);
+    const nearFlip = inN({ x, y }) !== inN(HOV);
     const tool = box.classList.contains('c-draw') || box.classList.contains('c-pick');
     const ha = tool ? null : handleAt(x, y), cur = tool ? '' : ha ? (ha === 't' || ha === 'b' ? 'ns-resize' : 'ew-resize') : onBody(x, y) ? 'grab' : '';
     if (box.style.cursor !== cur) box.style.cursor = cur;
     HOV = { x, y };
-    if (inside || was) RD.req();
+    if (inside || was || nearFlip) RD.req();
   });
   box.addEventListener('pointerleave', () => { if (!DRAG && box.style.cursor) box.style.cursor = ''; if (HOV) { HOV = null; if (P.on) RD.req(); } });
 
@@ -464,7 +490,7 @@
         <label class="ss-sub"><input type="checkbox" data-hc-box${P.box ? ' checked' : ''}> Range box from the candle's start</label>
         <label class="ss-sub"><input type="checkbox" data-hc-open${P.open ? ' checked' : ''}> Open line</label>
         <label class="ss-sub"><input type="checkbox" data-hc-mid${P.mid ? ' checked' : ''}> 50% line (premium / discount)</label>
-        <p class="ss-hint">Works like a drawing: click the candle to select it, then drag a side handle to make it narrower or wider, or the top / bottom handle to squeeze it shorter or taller (it then floats as a mini candle with its own prices, off the price axis, and moves up and down too; the box and open line stay at the real prices), or press Delete to tuck it away as a chip (click the chip to bring it back); Esc or a click elsewhere lets go. Drag the candle or its ${esc(usable(U.tf) || '1D')} tag sideways to move it; double-click the tag (or ↺) puts it back beside the newest candle, on the price axis. − / + on the tag: smaller / bigger, down to a chip, up to Max. Updates live, follows the replay clock; UTC days like the 1D chart. Hover it for the numbers.</p>
+        <p class="ss-hint">Works like a drawing: click the candle to select it, then drag a side handle to make it narrower or wider, or the top / bottom handle to squeeze it shorter or taller (it then floats as a mini candle with its own prices, off the price axis, and moves up and down too; the box and open line stay at the real prices), or press Delete to tuck it away as a chip (click the chip to bring it back); Esc or a click elsewhere lets go. Drag the candle or its ${esc(usable(U.tf) || '1D')} tag sideways to move it; double-click the tag (or ↺) puts it back beside the newest candle, on the price axis. − / + on the tag: smaller / bigger, down to a chip, up to Max. Its prices show when the mouse is near it. The little ◀ marks the live close and flashes green / red on each tick. Updates live, follows the replay clock; UTC days like the 1D chart. Hover the candle for its full card.</p>
       </div>`;
   }
   // chips flip in place: re-rendering would detach the clicked button and the menu would read it as a click outside
