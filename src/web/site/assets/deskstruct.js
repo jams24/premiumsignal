@@ -1,14 +1,15 @@
-/* ReplayDesk · Structure lines (Indicators → Structure lines): market structure drawn the way it looks on the user's
-   screenshot of a TradingView structure script (Lewis Kelly's "Read Market Structure Like a Pro" chart) — two levels:
-     · Swing structure: BOS / CHoCH from the big swings. Solid grey line from the swing high (low) to the candle that CLOSED
-       past it, label in the middle (above for a break up, below for a break down).
-     · Internal structure: iBOS / iCHoCH from the small swings inside them (5 candles). Dotted, fainter, smaller label.
-       A small swing at the same price as the big one is left to the big one (no double line).
-     · Strong / weak high and low: the highest high and lowest low since the last big swing, running to the right. The
-       high that the last big break down started from is "strong" (sellers defended it), the one price is pushing at is "weak".
-   A swing is a candle whose high (low) stays above (below) the next N candles: N = Swing size for the big ones, 5 for the
-   small ones; highs and lows alternate. CHoCH = a break against the current trend of that level, BOS = with it. Only closed
-   candles break (a full body close, a wick through is not a break); in a replay only the candles up to the clock.
+/* ReplayDesk · Structure lines (Indicators → Structure lines): market structure the way Lewis Kelly's "Read Market Structure
+   Like a Pro" indicator draws it (checked against his EURUSD 15m charts of 28 Jul–14 Aug 2026: same breaks, same candles).
+   His "box method": in an up trend only two levels count —
+     · the PROTECTED (strong) low: the lowest point between the high that was broken and the candle that closed through it;
+     · the high made since (weak). It becomes breakable once the pullback from it has broken the internal structure down.
+   A close above that high = BOS (and a new box: the protected low moves up to the lowest point inside it); a close below the
+   protected low = CHoCH (down trend, mirror image). Lows made inside the range are NOT swings — breaking them is only internal.
+   Internal structure (iBOS / iCHoCH, dotted): the same box rule inside the range, started again from every new big high / low
+   (so a pullback's first internal break is an iBOS), its swing points confirmed by Pullback-many candles without a new extreme.
+   Swing structure (BOS / CHoCH): solid grey line from the swing to the candle that CLOSED past it, label in the middle.
+   Strong / weak: the protected level and the high / low price is pushing at, running to the right.
+   Only closed candles break (a wick through is a fake-out, not a break); in a replay only the candles up to the clock.
    Different from SMC's CHoCH / BOS ticks (one level of short swings, dashed colour lines). Settings in this browser: rd-struct-v1. */
 (function () {
   'use strict';
@@ -18,58 +19,72 @@
   const { U, S } = RD, u = RD.util, X = RD.ext, store = RD.store;
   const { esc } = u;
 
-  const SIZES = [20, 50, 100];
-  const P = Object.assign({ on: false, size: 50, internal: true, sw: true, color: false, all: true, lv: false, lvTaken: false, weight: 'normal' }, store.get('rd-struct-v1', null) || {});
-  if (!SIZES.includes(P.size)) P.size = 50;
+  const PBS = [2, 3, 5];
+  const P = Object.assign({ on: false, pb: 3, internal: true, sw: true, color: false, all: true, lv: false, lvTaken: false, weight: 'normal' }, store.get('rd-struct-v1', null) || {});
+  if (!PBS.includes(P.pb)) P.pb = 3;
+  delete P.size;   // the old swing-size setting (every-pivot structure, before his box method)
   const save = () => store.set('rd-struct-v1', P);
-  const IN = 5;
 
   // ---------------------------------------------------------------- the reading (closed candles B[0..n-1])
-  function calc(B, n, size) {
-    const breaks = [];
-    const mk = s => ({ s, leg: null, top: null, btm: null, trend: 0 });
-    const sw = mk(size), it = mk(IN);
-    let trT = null, trB = null;   // trailing extremes since the last big swing high / low: { p, i }
-    const pivots = (T, i) => {
-      const s = T.s, k = i - s; if (k < 0) return;
-      let hi = -Infinity, lo = Infinity;
-      for (let j = k + 1; j <= i; j++) { if (B[j][2] > hi) hi = B[j][2]; if (B[j][3] < lo) lo = B[j][3]; }
-      const leg = B[k][2] > hi ? 0 : B[k][3] < lo ? 1 : T.leg;
-      if (leg == null || leg === T.leg) { T.leg = leg; return; }
-      T.leg = leg;
-      if (leg === 0) { T.top = { p: B[k][2], i: k, x: false }; if (T === sw) trT = { p: B[k][2], i: k }; }
-      else { T.btm = { p: B[k][3], i: k, x: false }; if (T === sw) trB = { p: B[k][3], i: k }; }
-    };
-    const brk = (T, i, tier) => {
-      const c = B[i][4];
-      if (T.top && !T.top.x && c > T.top.p && (tier === 's' || !sw.top || T.top.p !== sw.top.p)) {
-        breaks.push({ tier, kind: T.trend === -1 ? 'CHoCH' : 'BOS', dir: 1, fromT: B[T.top.i][0], t: B[i][0], p: T.top.p });
-        T.top.x = true; T.trend = 1;
+  function calc(B, n, N) {
+    const H = i => B[i][2], L = i => B[i][3], C = i => B[i][4], raw = [];
+    const minL = (a, b) => { let m = { p: Infinity, i: a }; for (let k = a; k <= b; k++) if (L(k) < m.p) m = { p: L(k), i: k }; return m; };
+    const maxH = (a, b) => { let m = { p: -Infinity, i: a }; for (let k = a; k <= b; k++) if (H(k) > m.p) m = { p: H(k), i: k }; return m; };
+    const box = (d, a, b) => (d === 1 ? minL(a, b) : maxH(a, b));   // the protected level after a break in direction d
+    // internal: it = trend (0 = not set yet: first break either way), ip = protected level, ie = the extreme since, iok = confirmed
+    let it = 0, ip = null, ie = null, iok = false, ihi = null, ilo = null, ihiOk = false, iloOk = false;
+    const iStart = r => { it = 0; ip = ie = null; iok = false; ihi = { p: H(r), i: r }; ilo = { p: L(r), i: r }; ihiOk = iloOk = false; };
+    function iStep(i) {
+      const c = C(i);
+      if (it === 0) {
+        if (ihiOk && c > ihi.p) { raw.push(['i', 'BOS', 1, ihi.i, i, ihi.p]); it = 1; ip = box(1, ihi.i, i); ie = { p: H(i), i }; iok = false; return 1; }
+        if (iloOk && c < ilo.p) { raw.push(['i', 'BOS', -1, ilo.i, i, ilo.p]); it = -1; ip = box(-1, ilo.i, i); ie = { p: L(i), i }; iok = false; return -1; }
+        if (!ihiOk) { if (H(i) > ihi.p) ihi = { p: H(i), i }; else if (i - ihi.i >= N) ihiOk = true; }
+        if (!iloOk) { if (L(i) < ilo.p) ilo = { p: L(i), i }; else if (i - ilo.i >= N) iloOk = true; }
+        return 0;
       }
-      if (T.btm && !T.btm.x && c < T.btm.p && (tier === 's' || !sw.btm || T.btm.p !== sw.btm.p)) {
-        breaks.push({ tier, kind: T.trend === 1 ? 'CHoCH' : 'BOS', dir: -1, fromT: B[T.btm.i][0], t: B[i][0], p: T.btm.p });
-        T.btm.x = true; T.trend = -1;
-      }
-    };
-    for (let i = 0; i < n; i++) {
-      pivots(sw, i); pivots(it, i);
-      brk(it, i, 'i'); brk(sw, i, 's');
-      if (trT && B[i][2] > trT.p) trT = { p: B[i][2], i };
-      if (trB && B[i][3] < trB.p) trB = { p: B[i][3], i };
+      const d = it;
+      if (d * c < d * ip.p) { raw.push(['i', 'CHoCH', -d, ip.i, i, ip.p]); it = -d; ip = box(-d, ip.i, i); ie = { p: d === 1 ? L(i) : H(i), i }; iok = false; return -d; }
+      if (iok && d * c > d * ie.p) { raw.push(['i', 'BOS', d, ie.i, i, ie.p]); ip = box(d, ie.i, i); ie = { p: d === 1 ? H(i) : L(i), i }; iok = false; return d; }
+      if (!iok) { const x = d === 1 ? H(i) : L(i); if (d * x > d * ie.p) ie = { p: x, i }; else if (i - ie.i >= N) iok = true; }
+      return 0;
     }
-    return { breaks, trend: sw.trend, itrend: it.trend, trT: trT && { p: trT.p, t: B[trT.i][0], i: trT.i }, trB: trB && { p: trB.p, t: B[trB.i][0], i: trB.i } };
+    // swing (external): t = trend, pr = protected level, ex = the high / low since, ok = confirmed by an internal break against it
+    let t = 0, pr = null, ex = null, ok = false;
+    if (n > 0) iStart(0);
+    for (let i = 1; i < n; i++) {
+      const c = C(i);
+      let brk = false;
+      if (t !== 0 && t * c < t * pr.p) { raw.push(['s', 'CHoCH', -t, pr.i, i, pr.p]); pr = box(-t, pr.i, i); t = -t; ex = { p: t === 1 ? H(i) : L(i), i }; ok = false; brk = true; }
+      else if (t !== 0 && ok && t * c > t * ex.p) { raw.push(['s', 'BOS', t, ex.i, i, ex.p]); pr = box(t, ex.i, i); ex = { p: t === 1 ? H(i) : L(i), i }; ok = false; brk = true; }
+      if (brk) { iStart(i); continue; }
+      const ib = iStep(i);
+      if (t === 0) { if (ib) { const a = raw[raw.length - 1][3]; t = ib; pr = box(ib, a, i); ex = { p: ib === 1 ? H(i) : L(i), i }; ok = false; } continue; }
+      if (!ok) {
+        const x = t === 1 ? H(i) : L(i);
+        if (t * x > t * ex.p) { ex = { p: x, i }; iStart(i); }   // a new big high / low: the internal count starts again from it
+        else if (ib === -t) ok = true;                            // the pullback broke the internal structure: it is a swing now
+      }
+    }
+    const pt = e => e && { p: e.p, t: B[e.i][0], i: e.i };
+    return {
+      breaks: raw.map(([tier, kind, dir, a, b, p]) => ({ tier, kind, dir, fromT: B[a][0], t: B[b][0], p })),
+      trend: t, itrend: it, ok,
+      trT: t === 1 ? pt(ex) : t === -1 ? pt(pr) : null,   // the high line: weak (pushed at) in an up trend, strong (protected) in a down trend
+      trB: t === 1 ? pt(pr) : t === -1 ? pt(ex) : null,
+    };
   }
   let CK = '', CR = null;
   function get() {
     const B = S.bars; if (!B || B.length < 30) return null;
     let n = B.length; if (u.nextB(B[n - 1][0], U.tf) > u.nowT()) n--;   // the forming candle can't break anything yet
-    const key = [S.key, B.length, B[0][0], B[n - 1][0], B[n - 1][4], P.size].join('|');
-    if (key !== CK) { CK = key; CR = calc(B, n, P.size); CR.n = n; }
-    // the strong / weak lines also follow the forming candle (a new high is a new high)
+    const key = [S.key, B.length, B[0][0], B[n - 1][0], B[n - 1][4], P.pb].join('|');
+    if (key !== CK) { CK = key; CR = calc(B, n, P.pb); CR.n = n; }
+    // the weak high / low follows the forming candle while it is still unconfirmed (a confirmed one only moves on a close)
     const r = Object.assign({}, CR);
-    for (let i = CR.n; i < B.length; i++) {
-      if (r.trT && B[i][2] > r.trT.p) r.trT = { p: B[i][2], t: B[i][0], i };
-      if (r.trB && B[i][3] < r.trB.p) r.trB = { p: B[i][3], t: B[i][0], i };
+    if (!r.ok) for (let i = CR.n; i < B.length; i++) {
+      if (r.trend === 1 && r.trT && B[i][2] > r.trT.p) r.trT = { p: B[i][2], t: B[i][0], i };
+      if (r.trend === -1 && r.trB && B[i][3] < r.trB.p) r.trB = { p: B[i][3], t: B[i][0], i };
     }
     return r;
   }
@@ -236,14 +251,14 @@
   const bosL = pop.querySelector('[data-ind="bos"]'), anchor = bosL && bosL.closest('label');
   if (anchor) anchor.after(menu); else pop.appendChild(menu);
   function menuHtml() {
-    const sz = v => `<button type="button" data-st-size="${v}" aria-pressed="${P.size === v}"${P.size === v ? ' class="on"' : ''}>${v}</button>`;
+    const sz = v => `<button type="button" data-st-pb="${v}" aria-pressed="${P.pb === v}"${P.pb === v ? ' class="on"' : ''}>${v}</button>`;
     const cb = (k, txt, tip) => `<label class="dk-sub" title="${esc(tip)}"><input type="checkbox" data-st="${k}"${P[k] !== false ? ' checked' : ''}> ${txt}</label>`;
-    menu.innerHTML = `<label title="Market structure on two levels, like the TradingView structure script on Lewis Kelly's chart: solid grey BOS / CHoCH lines from the big swings, dotted iBOS / iCHoCH from the small ones inside them, and the strong / weak high and low. A line runs from the swing to the candle that CLOSED past it (a wick through is not a break). Separate from SMC's own CHoCH / BOS ticks. Closed candles only; replays see only up to the clock."><input type="checkbox" data-st-on${P.on ? ' checked' : ''}> Structure lines: BOS · iBOS · strong / weak</label>
+    menu.innerHTML = `<label title="Market structure the way Lewis Kelly's indicator draws it (his box method, checked against his EURUSD charts): after a close above a high, the lowest point between that high and the breaking candle is the protected (strong) low — lows made inside the range are not swings. BOS = a close past the swing high / low, CHoCH = a close through the protected level. Solid grey BOS / CHoCH, dotted iBOS / iCHoCH for the structure inside the range, strong / weak high and low. A wick through is a fake-out, not a break. Separate from SMC's own CHoCH / BOS ticks. Closed candles only; replays see only up to the clock."><input type="checkbox" data-st-on${P.on ? ' checked' : ''}> Structure lines: BOS · iBOS · strong / weak</label>
       <div data-st-opts${P.on ? '' : ' hidden'}>
-        <div class="dk-smcall" role="group" aria-label="Swing size"><span>Swing size</span>${SIZES.map(sz).join('')}</div>
-        ${cb('sw', 'Swing BOS / CHoCH (solid)', 'Breaks of the big swings: a swing high (low) stays above (below) the next Swing-size candles.')}
-        ${cb('internal', 'Internal iBOS / iCHoCH (dotted)', 'Breaks of the small swings inside the big ones (5 candles each side of the swing).')}
-        ${cb('strong', 'Strong / weak high & low', 'The highest high and lowest low since the last big swing, running to the right. Strong = the one the last big break started from (defended), weak = the one price is pushing at (likely to be taken).')}
+        <div class="dk-smcall" role="group" aria-label="Pullback candles" title="How many candles without a new high / low make a pullback inside the range (internal swing). 3 matched his charts; 2 marks more small breaks, 5 fewer."><span>Pullback</span>${PBS.map(sz).join('')}</div>
+        ${cb('sw', 'Swing BOS / CHoCH (solid)', 'The big structure: BOS = a close past the swing high (low), CHoCH = a close through the protected low (high). A new high is a swing once the pullback from it broke the internal structure.')}
+        ${cb('internal', 'Internal iBOS / iCHoCH (dotted)', 'The structure inside the range (the pullback): same box rule, started again from every new big high / low.')}
+        ${cb('strong', 'Strong / weak high & low', 'The range he trades inside: strong = the protected low (high) — a close through it is the CHoCH; weak = the high (low) price is pushing at — the target. Running to the right.')}
         ${cb('color', 'Green / red instead of grey', 'Colour the lines by direction instead of the grey on his chart.')}
         <div class="dk-smcall" role="group" aria-label="How much of the chart"><span>Show</span><button type="button" data-st-all="1"${P.all ? ' class="on"' : ''}>Whole chart</button><button type="button" data-st-all="0"${P.all ? '' : ' class="on"'}>Recent</button></div>
         <div class="dk-smcall" role="group" aria-label="Line strength"><span>Lines</span>${[['faint', 'Faint'], ['normal', 'Normal'], ['bold', 'Bold']].map(([v, t]) => `<button type="button" data-st-wt="${v}"${(P.weight || 'normal') === v ? ' class="on"' : ''}>${t}</button>`).join('')}</div>
@@ -268,9 +283,9 @@
     P[k] = e.target.checked; redraw();
   });
   menu.addEventListener('click', e => {
-    const s = e.target.closest('[data-st-size]'), a = e.target.closest('[data-st-all]'), w = e.target.closest('[data-st-wt]');
+    const s = e.target.closest('[data-st-pb]'), a = e.target.closest('[data-st-all]'), w = e.target.closest('[data-st-wt]');
     if (w) { P.weight = w.dataset.stWt; menu.querySelectorAll('[data-st-wt]').forEach(x => x.classList.toggle('on', x.dataset.stWt === P.weight)); redraw(); }
-    if (s) { P.size = +s.dataset.stSize; menu.querySelectorAll('[data-st-size]').forEach(x => { const on = +x.dataset.stSize === P.size; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); }); redraw(); }
+    if (s) { P.pb = +s.dataset.stPb; menu.querySelectorAll('[data-st-pb]').forEach(x => { const on = +x.dataset.stPb === P.pb; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); }); redraw(); }
     if (a) { P.all = a.dataset.stAll === '1'; menu.querySelectorAll('[data-st-all]').forEach(x => x.classList.toggle('on', (x.dataset.stAll === '1') === P.all)); redraw(); }
   });
   RD.structLines = { P, calc, get, get last() { return LAST; }, get levels() { return LVLAST; }, sessLevels, nyAt, nyOff };   // for tests and the curious
