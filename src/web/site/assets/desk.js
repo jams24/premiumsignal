@@ -1712,6 +1712,7 @@
   let PENS = [];   // strokes of this pencil session, newest last (Undo)
   let ZIGDRAWN = [];   // the labels of the last zig-zag drawn (tests)
   let WICKDRAWN = [];   // what the wick lines showed last (tests)
+  let WKTXT = '';   // text typed in the tool bar: the lines placed until Done get it; picking the tool again starts plain
   const FIBS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 
   // ---- long / short position (TradingView's tool). pts: [0] the entry at the left edge, [1] the stop and [2] the target (both on
@@ -1902,8 +1903,8 @@
   // ---- wick line (W), like marking a BOS by hand on TradingView: click a candle's wick and a line runs from that high (or
   // low, whichever tip is nearer the click) to the first later candle that CLOSES beyond it — a full body through is the
   // break (BOS); a wick through and back is only a sweep, so the line carries on. "Ends at: first wick through" stops it at
-  // the first candle that trades past it instead. Not broken yet: dashed to the last candle. Own text (BOS by default, or
-  // none). Stored: pts[0] = the wick candle's middle + the level, side 'H' / 'L', text, end 'close' | 'touch'. Replays: only
+  // the first candle that trades past it instead. Not broken yet: dashed to the last candle. No text unless you type one
+  // (the list offers BOS / CHoCH / Sweep...). Stored: pts[0] = the wick candle's middle + the level, side 'H' / 'L', text, end 'close' | 'touch'. Replays: only
   // the candles up to the clock; the forming candle never counts as a close.
   function wickPt(x, y) {
     const lx = x2l(x); if (lx == null) return null;
@@ -1929,7 +1930,7 @@
     const e = wickEnd(d), [x0, y0] = P[0]; if (!e) return;
     const xe = l2xOf(chart.timeScale(), e.i); if (xe == null) return;
     g.setLineDash(e.hit ? [] : [5, 4]); g.beginPath(); g.moveTo(x0, y0); g.lineTo(xe, y0); g.stroke(); g.setLineDash([]);
-    const txt = d.text == null ? 'BOS' : String(d.text);
+    const txt = d.text == null ? '' : String(d.text);
     if (txt) {
       g.font = '600 10.5px "Geist Mono", ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = c;
       g.fillText(txt, (x0 + xe) / 2, y0 + (d.side === 'L' ? 9 : -8)); g.textAlign = 'left';
@@ -1939,7 +1940,7 @@
   // the label box + "Ends at" switch, in the tool's bar (next lines) and in a selected line's bar (that line)
   const WTXT = ['BOS', 'CHoCH', 'MSS', 'Sweep', 'IDM', 'EQH', 'EQL', 'BSL', 'SSL', 'Liq'];
   function wickBar(txt, end, lock) {
-    return `<label class="dk-wk">Text <input data-wtxt list="dk-wtxt" maxlength="24" placeholder="none" value="${esc(txt)}"${lock ? ' disabled' : ''}></label><datalist id="dk-wtxt">${WTXT.map(v => `<option value="${v}">`).join('')}</datalist>`
+    return `<label class="dk-wk">Text <input data-wtxt list="dk-wtxt" maxlength="24" placeholder="add text" value="${esc(txt)}"${lock ? ' disabled' : ''}></label><datalist id="dk-wtxt">${WTXT.map(v => `<option value="${v}">`).join('')}</datalist>`
       + `<span class="dk-wk-end">${end === 'touch' ? 'Ends at the first wick through' : 'Ends at the first close through (BOS)'}</span>`;
   }
   // HH / HL / LH / LL for a zig-zag's prices: a point above the one before it is a high (the first one: above the next);
@@ -2465,7 +2466,7 @@
     if (TOOL === 'wick') {
       e.stopPropagation(); e.preventDefault();
       const w = wickPt(x, y); if (!w) { toast('Click on a candle: the line starts from its high or low, whichever is nearer'); return; }
-      const o = addDrawing({ type: 'wick', pts: [{ t: w.t, p: w.p }], side: w.side, text: U.wkTxt == null ? 'BOS' : U.wkTxt, end: U.wkEnd === 'touch' ? 'touch' : 'close' });
+      const o = addDrawing({ type: 'wick', pts: [{ t: w.t, p: w.p }], side: w.side, text: WKTXT, end: U.wkEnd === 'touch' ? 'touch' : 'close' });
       PENS.push(o.id); wickHint(); return;
     }
     if (POS.has(TOOL)) {   // one click: the entry; the stop and target start ~7 % of the pane away (2R), the box 24 candles wide
@@ -2757,7 +2758,7 @@
   }
   function wickHint() {
     const n = PENS.length;
-    hint(`<span class="dk-wk-h">Wick line: click a wick${n ? ` · ${n} drawn` : ''}</span>${wickBar(U.wkTxt == null ? 'BOS' : U.wkTxt, U.wkEnd)}`,
+    hint(`<span class="dk-wk-h">Wick line: click a wick${n ? ` · ${n} drawn` : ''}</span>${wickBar(WKTXT, U.wkEnd)}`,
       [[U.wkEnd === 'touch' ? 'End at the close' : 'End at the first wick', () => { U.wkEnd = U.wkEnd === 'touch' ? 'close' : 'touch'; saveUI(); wickHint(); }], ...(n ? [['Undo', () => { penUndo(); wickHint(); }]] : []), ['Done', () => setTool('cursor')]]);
   }
   function setTool(t) {
@@ -2766,7 +2767,7 @@
     TOOL = t; DRAFT = null; PENS = []; lock(drawTool(t)); toolUI();
     if (t === 'pen') hint('Pencil: drag on the chart to draw', [['Undo', penUndo], ['Done', () => setTool('cursor')]]);
     else if (t === 'zig') zigHint();
-    else if (t === 'wick') wickHint();
+    else if (t === 'wick') { WKTXT = ''; wickHint(); }
     else if (t !== 'cursor' && t !== 'cross') { hint(`${{ trend: 'Trend line', hline: 'Horizontal line', ray: 'Horizontal ray', rect: 'Rectangle', fib: 'Fibonacci', measure: 'Measure', long: 'Long position', short: 'Short position' }[t]}: ${POS.has(t) ? 'tap the chart at the entry price' : ONE.has(t) ? 'tap the chart at the price' : 'drag across the chart, or tap two points'}`, [['Cancel', () => setTool('cursor')]]); }
     else hint();
     if (phone()) root.classList.toggle('tools-open', false);
@@ -2787,7 +2788,7 @@
     const i = e.target.closest('[data-wtxt]'); if (!i) return;
     const v = i.value.slice(0, 24);
     if (SEL && SEL.type === 'wick' && !SEL.lock) { SEL.text = v; saveDraw(); prim.req(); }
-    else if (TOOL === 'wick') { U.wkTxt = v; saveUI(); }
+    else if (TOOL === 'wick') WKTXT = v;
   });
 
   function selUI() {
@@ -2798,7 +2799,7 @@
       const um = !d.lock && LASTMOVE && LASTMOVE.d === d ? [['Undo move', () => { d.pts = LASTMOVE.pts; if (LASTMOVE.side) d.side = LASTMOVE.side; LASTMOVE = null; saveDraw(); selUI(); prim.req(); }]] : [];
       const sh = offScreen(d) ? [['Show it', () => showDrawing(d)]] : [], nx = (DRAW[U.sym] || []).length > 1 ? [['Next', findNext]] : [];
       const wk = d.type === 'wick' && !d.lock ? [[d.end === 'touch' ? 'End at the close' : 'End at the first wick', () => { d.end = d.end === 'touch' ? 'close' : 'touch'; saveDraw(); selUI(); prim.req(); }]] : [];
-      const txt = d.type === 'wick' ? wickBar(d.text == null ? 'BOS' : d.text, d.end, d.lock) : d.lock ? 'Drawing locked' : phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it';
+      const txt = d.type === 'wick' ? wickBar(d.text || '', d.end, d.lock) : d.lock ? 'Drawing locked' : phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it';
       hint(txt, [...sh, ...um, ...wk, ...st, ...lk, ...(d.lock ? [] : [['Delete', removeSel]]), ...nx, ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
     } else if (!PICK && TOOL === 'cursor') hint();
   }
