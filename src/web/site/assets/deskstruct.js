@@ -98,6 +98,20 @@
   function haloText(g, txt, x, y, fill) {   // text with an outline in the chart background, so it reads over candles
     g.save(); g.lineJoin = 'round'; g.lineWidth = 3; g.strokeStyle = hexA(COL.bg && COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.9); g.strokeText(txt, x, y); g.fillStyle = fill; g.fillText(txt, x, y); g.restore();
   }
+  // the main pane's height (the chart may have indicator panes under it)
+  function paneH(g) {
+    try { const h = RD.chart.paneSize(0).height; if (h > 0) return h; } catch (e) { /* older chart */ }
+    return g.canvas.height / (window.devicePixelRatio || 1);
+  }
+  // top line: the big structure in words (its lines are often off screen on 15m–1H — the range can be days wide)
+  let LEG = '';
+  if (X.legend) X.legend.push(() => {
+    if (!P.on || !P.sw) return '';
+    const r = get(); if (!r || !r.trend) return '';
+    const up = r.trend === 1, hi = r.trT, lo = r.trB, last = r.breaks.filter(b => b.tier === 's').pop();
+    const day = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return `<span class="tt-leg" title="His box method on this chart: the big structure is ${up ? 'bullish' : 'bearish'} until a candle closes ${up ? 'under the strong low' : 'over the strong high'} (CHoCH). Everything inside the range is internal (dotted iBOS / iCHoCH).">Structure <b class="${up ? 'up' : 'down'}">${up ? '▲' : '▼'}</b> ${up ? 'weak high' : 'strong high'} ${hi ? u.fp(hi.p) : '—'} · ${up ? 'strong low' : 'weak low'} ${lo ? u.fp(lo.p) : '—'}${last ? ` · last ${esc(last.kind)}${last.dir > 0 ? '↑' : '↓'} ${day(last.t)}` : ''}</span>`;
+  });
   X.draw.push((g, W, z) => {
     if (z !== 'top') return;
     LAST = null;
@@ -122,10 +136,18 @@
     }
     if (P.sw && P.strong !== false) {
       const ts = RD.chart.timeScale(), xr = Math.min(W, u.l2xOf(ts, S.bars.length - 1 + 25) ?? W);
+      const PH = paneH(g);
       const one = (e, high) => {
         if (!e) return;
         const x0 = t2x(e.t), y = p2y(e.p); if (x0 == null || y == null || x0 > W) return;
         const strong = high ? r.trend === -1 : r.trend === 1, txt = `${strong ? 'Strong' : 'Weak'} ${high ? 'High' : 'Low'}`;
+        if (y < 0 || y > PH) {   // off the top / bottom of the view: a tag on that edge, so the range is never out of sight
+          const top = y < 0, ty = top ? 12 : PH - 10, tag = `${top ? '▲' : '▼'} ${txt} ${u.fp(e.p)}`;
+          g.font = '700 10px "Geist Mono", ui-monospace, monospace'; g.textAlign = 'right';
+          haloText(g, tag, xr - 2, ty, ink(high ? -1 : 1, A(0.95))); g.textAlign = 'center';
+          out.strong.push({ txt, p: e.p, t: e.t, edge: top ? 'top' : 'bottom', y: ty });
+          return;
+        }
         g.strokeStyle = ink(high ? -1 : 1, A(0.85)); g.lineWidth = WT().w; g.setLineDash([]);
         g.beginPath(); g.moveTo(Math.max(0, x0), y + 0.5); g.lineTo(xr, y + 0.5); g.stroke();
         g.font = '700 10px "Geist Mono", ui-monospace, monospace'; g.textAlign = 'right';
@@ -137,6 +159,8 @@
     g.textAlign = 'left';
     out.trend = r.trend; out.itrend = r.itrend;
     LAST = out;
+    const lg = [r.trend, r.trT && r.trT.p, r.trB && r.trB.p, r.breaks.length].join('|');
+    if (lg !== LEG) { LEG = lg; setTimeout(() => RD.legend(), 0); }   // the top line follows a new reading
   });
 
   // ---------------------------------------------------------------- key levels (liquidity), as on his chart
