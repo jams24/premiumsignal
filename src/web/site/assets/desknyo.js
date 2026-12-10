@@ -171,7 +171,7 @@
   const RD = window.__rd, pop = document.querySelector('[data-indpop]');
   if (!RD || !pop) return;
   const { U, R } = RD, u = RD.util, X = RD.ext, store = RD.store, { esc } = u;
-  const P = Object.assign({ on: false, sell: true, buy: true, thin: true, days: 90, risk: 50, today: true, pause: true, calls: false }, store.get('rd-nyo-v1', null) || {});
+  const P = Object.assign({ on: false, sell: true, buy: true, thin: true, days: 90, risk: 50, today: true, pause: true, calls: false, past: true }, store.get('rd-nyo-v1', null) || {});
   const save = () => store.set('rd-nyo-v1', P);
   const SPANS = [30, 90, 180, 365];
   if (!SPANS.includes(P.days)) P.days = 90;
@@ -193,6 +193,8 @@
   function make(HO) {
     const P = HO.P || PM, usd = r => (r >= 0 ? '+$' : '−$') + Math.abs(r * P.risk).toFixed(0);   // this chart's sides / thin / today / days / risk
     const fp = v => HO.fp(v), focus = () => (HO.focus ? HO.focus() : null), hide = d0 => !!(HO.hideDay && HO.hideDay(d0));
+    // 'Past days' off: the chart draws only the day on the clock (and a trade picked from the list); the list and the numbers keep every day
+    const onChart = r => !(P.past === false && r.d0 < dayOf(u.nowT()) && r.d0 !== focus());
     const tfOk = () => !!(u.TF[HO.tf()] && u.TF[HO.tf()].ms <= 4 * HOUR);
     const want = () => HO.on() && HO.ex() !== 'fx';
     // ---------------------------------------------------------------- data: 1-hour candles + each setup day's 1-minute candles
@@ -293,14 +295,14 @@
     // ---------------------------------------------------------------- marks on the candles
     function marks() {
       if (!HO.on() || !tfOk()) return [];
-      const out = trades().map(r => {
+      const out = trades().filter(onChart).map(r => {
         // the arrow points the trade's way; its colour is the result (green won, red lost, grey break-even)
         const up = r.trade.side === 1, st = state(r), x = r.trade.res;
         const c = st === 'win' ? RD.COL.up : st === 'loss' ? RD.COL.down : st === 'open' ? (up ? RD.COL.up : RD.COL.down) : (RD.COL.muted || '#8b93a7');
         return { t: r.trade.fillT, position: up ? 'belowBar' : 'aboveBar', color: c, shape: up ? 'arrowUp' : 'arrowDown', size: 1.5, text: `NY ${up ? 'BUY' : 'SELL'} ${st === 'open' ? '…' : `${SIGN[st]} ${sg(x.Ra, 1)}R`}` };
       });
-      for (const r of noFills()) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
-      for (const r of records()) {   // faint: a record, not a trade
+      for (const r of noFills().filter(onChart)) out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.7), shape: 'circle', text: r.skip === 'above' ? `no trade · POC ${fp(r.poc)} above open ${fp(r.open)} (1m)` : `no trade · buy limit ${fp(r.limit.px)} not filled` });   // the plan's own POC: from 1-minute candles, so it can differ from a 15m / 30m volume profile
+      for (const r of records().filter(onChart)) {   // faint: a record, not a trade
         const x = r.acc.res, c = !x.done ? RD.COL.up : x.Ra > 0 ? RD.COL.up : x.Ra < 0 ? RD.COL.down : (RD.COL.muted || '#8b93a7');
         out.push({ t: r.T.ny, position: 'belowBar', color: u.hexA(c, 0.5), shape: 'arrowUp', size: 1, text: `ACC BUY ${!x.done ? '…' : `${x.Ra > 0 ? '✓' : x.Ra < 0 ? '✗' : 'BE'} ${sg(x.Ra, 1)}R`} (record)` });
       }
@@ -311,7 +313,7 @@
     // ---------------------------------------------------------------- boxes, fills and results
     function layout(W) {
       const ok = (...v) => v.every(q => q != null && isFinite(q)), out = [], xs = t => { const x = HO.t2x(t); return x == null ? null : Math.max(-60, Math.min(W + 60, x)); };
-      for (const r of trades()) {
+      for (const r of trades().filter(onChart)) {
         const t = r.trade, x0 = xs(t.fillT), open = !t.res.done, x1 = open ? W : xs(exitT(r));
         if (!ok(x0, x1) || x1 < -20 || x0 > W + 20) continue;
         const top = t.tps[t.res.done ? Math.max(0, t.res.tp - 1) : 0];
@@ -623,6 +625,7 @@
     const sc = new Map(callRows().map(q => [q.d0, q]));
     for (const k in m) {
       const d0 = +k, c = m[k], t = times(d0).ny, chg = c.was != null ? ' (changed)' : ''; if (d0 < from || t > clock) continue;
+      if (P.past === false && d0 < dayOf(clock) && d0 !== F.d0) continue;
       if (!c.side) { out.push({ t, position: 'aboveBar', color: u.hexA(RD.COL.muted || '#8b93a7', 0.8), shape: 'square', text: 'YOU skip' + chg }); continue; }
       const q = sc.get(d0), x = q && q.x.you, st = !x || !x.done ? '…' : `${x.Ra > 0 ? '✓' : '✗'} ${sg(x.Ra, 1)}R`;
       out.push({ t, position: c.side > 0 ? 'belowBar' : 'aboveBar', color: col, shape: 'circle', size: 1.3, text: `YOU ${c.side > 0 ? 'BUY' : 'SELL'}${chg} ${st}` });
@@ -711,6 +714,7 @@
         <label class="dk-sub"><input type="checkbox" data-nyo="buy"${P.buy ? ' checked' : ''}> ▲ BUY: broke PDH, POC held above it</label>
         <label class="dk-sub" title="Thin = the morning traded under 80% of its usual volume (the average of the 20 weekday mornings before it). In our BTC test SELL trades made about nothing on thin mornings and +0.15R a trade on the rest."><input type="checkbox" data-nyo="thin"${P.thin ? ' checked' : ''}> Thin-morning trades too</label>
         <label class="dk-sub" title="Yesterday’s high / low, the morning POC and the 08:00 New York line for the day on the clock, and the read in the top line"><input type="checkbox" data-nyo="today"${P.today ? ' checked' : ''}> Today’s levels and read</label>
+        <label class="dk-sub" title="Off: the chart shows only today’s plan — the past days’ NY BUY / SELL results, your 🎯 YOU calls, no-trade notes and their boxes are hidden (a trade you pick from the list below still shows). The list and the numbers keep every day."><input type="checkbox" data-nyo="past"${P.past !== false ? ' checked' : ''}> Past days on the chart (results, calls, no-trade notes)</label>
         <label class="dk-sub"><input type="checkbox" data-nyo="pause"${P.pause ? ' checked' : ''}> Pause the replay at 08:00 NY on a setup day</label>
         <label class="dk-sub" title="Test your own read without hindsight. On every weekday at 08:00 New York the replay stops and asks: Buy, Sell or Skip? (live: the call opens at 07:00, closes 08:05). The plan’s read for that day shows only after you call. Each call is played out like the plan: in at the 08:00 open, stop 1%, TP1–TP4 at 1–4%, stop to entry at TP1, flat at 14:30 NY, fees in — next to the plan’s trade and a coin flip on the same days. The first call for a day stands (a misclick can be changed within 30 s; it shows as changed). Saved to your account; Export gives every call with the morning’s numbers."><input type="checkbox" data-nyo-callson${P.calls ? ' checked' : ''}> 🎯 My calls: I call Buy / Sell / Skip at 08:00 NY, then see the plan</label>
         <div class="dk-smcall" role="group" aria-label="How far back"><span>Back</span>${SPANS.map(d => `<button type="button" data-nyo-days="${d}" class="${P.days === d ? 'on' : ''}" aria-pressed="${P.days === d}">${d === 365 ? '1y' : d + 'd'}</button>`).join('')}</div>
