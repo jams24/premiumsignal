@@ -780,9 +780,12 @@ class TelegramBot {
       [Markup.button.callback('🛡 Breakeven', `mt_be_${id}`), Markup.button.callback('💰 Take profit', `mt_nw_tk_${id}`), Markup.button.callback('✏️ Stop', `mt_nw_sl_${id}`)],
     ]).reply_markup;
     const orderKb = (id) => Markup.inlineKeyboard([[Markup.button.callback('🔄 Check order', `mt_nw_od_${id}`), Markup.button.callback(`❌ Cancel order #${id}`, `mt_cancelorder_${id}`)]]).reply_markup;
-    // A live open returns the trade without its DB id — find it by coin (one open trade per coin)
-    const openTradeId = async (te, trade, symbol, exchangeId) => trade?.id
-      || (await db.getOpenTrades(te.settingsKey).catch(() => [])).find(t => t.symbol === symbol && t.exchange === exchangeId)?.id;
+    // A live open returns the trade without its DB id — find it by coin and account (one open trade per coin per account:
+    // a bot-paper trade, e.g. the desk NY plan's, can sit beside a live one on the same coin), newest first
+    const openTradeId = async (te, trade, symbol, exchangeId, mode) => trade?.id
+      || (await db.getOpenTrades(te.settingsKey).catch(() => []))
+        .filter(t => t.symbol === symbol && t.exchange === exchangeId && (!mode || t.mode === mode))
+        .sort((a, b) => b.id - a.id)[0]?.id;
     const pairOf = (symbol) => `${symbol}/USDT:USDT`;
     const grid = (items, perRow) => {
       const rows = [];
@@ -1049,7 +1052,11 @@ class TelegramBot {
       if (!exIds.length) {
         return { html: `⚠️ ${escapeHtml(symbol)}/USDT perpetual not found on ${Object.keys(te.exchanges).join(', ')}.` };
       }
-      const open = (await db.getOpenTrades(te.settingsKey)).find(t => t.symbol === symbol);
+      // one open trade per coin. The dashboard (opts.transient, its account fixed per order) counts only the same account:
+      // a bot-paper trade (e.g. the desk NY plan's) never touches the exchange, so it doesn't stop a live one, nor the other
+      // way round. The Telegram panel keeps any open trade blocking (its account can still be switched after this check).
+      const sameAcct = t => !opts.transient || !opts.mode || (t.mode === 'live') === (opts.mode === 'live');
+      const open = (await db.getOpenTrades(te.settingsKey)).find(t => t.symbol === symbol && sameAcct(t));
       if (open) {
         return {
           open,
@@ -1725,7 +1732,7 @@ class TelegramBot {
         const levNote = lev > st.leverage && st.marginSaver
           ? ` (🏦 margin saver: locks $${(size / lev).toFixed(2)}, liq ≈ ${liquidationPct(lev).toFixed(1)}%)`
           : lev !== st.leverage ? ` (exchange allowed ${lev}x, not ${st.leverage}x)` : '';
-        const tid = await openTradeId(te, trade, st.symbol, st.exchangeId);
+        const tid = await openTradeId(te, trade, st.symbol, st.exchangeId, st.mode);
         await ctx.editMessageText(
           `${isLong ? '🟢' : '🔴'} <b>MANUAL ${st.direction.toUpperCase()} OPENED</b> — ${escapeHtml(st.symbol)}\n\n` +
           `${modeLabel} · ${st.exchangeId.toUpperCase()}\n` +
@@ -1827,7 +1834,7 @@ class TelegramBot {
         }
         return;
       }
-      if ((await db.getOpenTrades(te.settingsKey)).some(t => t.symbol === o.symbol)) {
+      if ((await db.getOpenTrades(te.settingsKey)).some(t => t.symbol === o.symbol && t.mode === o.mode)) {   // same account only: paper and live are separate
         if (await finishOrder(o, 'cancelled')) await notifyChat(o.chatId, `⚠️ Limit order cancelled: ${label}\nYou already have an open ${escapeHtml(o.symbol)} position.`);
         return;
       }
@@ -1858,7 +1865,7 @@ class TelegramBot {
         await notifyChat(o.chatId, `⚠️ Limit order triggered but NOT executed: ${label}\nCheck the bot notification for the reason.`);
         return;
       }
-      const tid = await openTradeId(te, trade, o.symbol, o.exchangeId);
+      const tid = await openTradeId(te, trade, o.symbol, o.exchangeId, o.mode);
       await notifyChat(o.chatId,
         `📍✅ <b>LIMIT ORDER FILLED</b> — ${escapeHtml(o.symbol)} (#${o.id})\n\n` +
         `${isLong ? '🟢 LONG' : '🔴 SHORT'} · ${o.mode === 'live' ? '💰 LIVE' : '📝 PAPER'} · ${o.exchangeId.toUpperCase()}\n` +
@@ -2961,6 +2968,7 @@ class TelegramBot {
       webBusy.add(st.symbol);
       try {
         const before = new Set(this.pendingLimitOrders.keys());
+        const beforeT = new Set((await db.getOpenTrades(mtExec().settingsKey)).map(t => t.id));   // a paper and a live trade can share a coin: report the new one
         const msgs = [];
         const say = (html, extra) => { msgs.push(html); return webSend(uid, html, extra?.reply_markup, via); };
         // executeManual reports through ctx: here every message goes to the owner's chat. from.id is not the owner's id,
@@ -2974,7 +2982,7 @@ class TelegramBot {
         const text = plainText(msgs[msgs.length - 1]);
         const order = [...this.pendingLimitOrders.values()].find(x => !before.has(x.id) && x.symbol === st.symbol);
         if (order) return { ok: true, kind: 'limit', id: order.id, onBook: !!order.real, stopEntry: !!order.stopEntry, text, setup: w.setup };
-        const trade = (await db.getOpenTrades(mtExec().settingsKey)).find(t => t.symbol === st.symbol);
+        const trade = (await db.getOpenTrades(mtExec().settingsKey)).find(t => !beforeT.has(t.id) && t.symbol === st.symbol && t.mode === st.mode);
         if (trade) return { ok: true, kind: 'trade', id: trade.id, entry: parseFloat(trade.entry_price), text, setup: w.setup };
         return { error: text || 'Not placed — see Telegram for the reason.' };
       } finally {

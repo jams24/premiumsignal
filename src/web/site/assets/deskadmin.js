@@ -655,7 +655,7 @@
     const errs = check();
     if (errs.length) { RD.toast(errs[0], 'down'); return; }
     review().then(() => {   // refused before the dialog: say why where you clicked
-      if (T.pvOpen) RD.toast(`You already have a real ${T.pvOpen.direction || ''} on ${base(RD.U.sym)} — one real trade per coin. It is in the Real tab below.`, 'down');
+      if (T.pvOpen) RD.toast(T.pvOpen.mode === 'live' ? `You already have a real ${T.pvOpen.direction || ''} on ${base(RD.U.sym)} — one real trade per coin. It is in the Real tab below.` : `You already have a bot-paper ${T.pvOpen.direction || ''} on ${base(RD.U.sym)} — one bot-paper trade per coin (a live one is fine beside it).`, 'down');
       else if (T.pvErr && xm.hidden) RD.toast('The bot did not accept it: ' + T.pvErr, 'down');
     });
   };
