@@ -1,6 +1,8 @@
 /* ReplayDesk · Market panel (side tab "Market", every user). Collapsible sections, each with a one-line summary in its
    header so they read at a glance while closed:
      Overview   24h change, where price sits in the 24h range, volume vs its 7-day average, mark / index
+     Fear&Greed the crypto market's Fear & Greed index (CoinMarketCap, live, or alternative.me, daily): a dial, yesterday / last week /
+                last month, the year's high and low, the last 30 days; also a chip on the chart legend (through /api/site/fng)
      Funding    rate now, who pays, countdown, yearly rate, the last 12 rates, what it costs your size
      Open int.  value and 1h / 4h / 24h change, the last 24 hours
      Long/short whales vs retail as the classic's 🐋 line: Binance top traders by position and by accounts, every account on
@@ -69,10 +71,11 @@
   }
 
   // ---------------------------------------------------------------- state
-  const OPEN0 = { ov: true, fu: true, oi: false, ls: false, nw: true, al: true, tr: false, hr: false, pa: false, zr: false, eq: false };
+  const OPEN0 = { ov: true, fg: true, fu: true, oi: false, ls: false, nw: true, al: true, tr: false, hr: false, pa: false, zr: false, eq: false };
   const M = { open: Object.assign({}, OPEN0, store.get('rd-mk-v1', null) || {}), d: {}, err: {}, at: {}, busy: {}, key: '', nwTab: store.get('rd-mk-nwtab', 'cal'),
     imp: store.get('rd-mk-imp', 'hm'), zrTf: store.get('rd-mk-zrtf', '15m'), zrDays: [1, 2, 7, 30, 90].includes(+store.get('rd-mk-zrdays', 30)) ? +store.get('rd-mk-zrdays', 30) : 30, zrMarks: !!store.get('rd-mk-zrmk', false), again: {}, hlCoin: !!store.get('rd-mk-hlcoin', false), warn: !!store.get('rd-mk-warn', false), warned: new Set(), news: null, newsAt: 0, newsErr: '' };
   const saveOpen = () => store.set('rd-mk-v1', M.open);
+  M.fg = null; M.fgAt = 0; M.fgErr = ''; M.fgSrc = store.get('rd-mk-fgsrc', 'cmc') === 'alt' ? 'alt' : 'cmc';
   M.calCur = Array.isArray(store.get('rd-mk-calcur', [])) ? store.get('rd-mk-calcur', []) : [];   // [] = every currency
   M.calTz = store.get('rd-mk-caltz', 'utc') === 'local' ? 'local' : 'utc';
   const zrDays = () => (M.zrTf === '5m' ? Math.min(M.zrDays, 30) : M.zrDays);   // 5m: 30 days at most (8,640 candles)
@@ -271,6 +274,15 @@
     finally { M.newsBusy = false; M.newsAt = Date.now(); }
     paintSec('nw'); legendSoon(); if (calM && !calM.hidden) calPaint();
   }
+  // crypto Fear & Greed: one market-wide reading (not per coin), from our server (it caches 10 min), read every 10 min at most
+  async function loadFg(force) {
+    if (M.fgBusy || Date.now() - M.fgAt < (force ? 60e3 : M.fg ? 10 * 60e3 : 2 * 60e3)) return;
+    M.fgBusy = true;
+    try { const d = await getJSON('/api/site/fng', 20000); if (!d.cmc && !d.alt) throw new Error((d.errors || []).join(' · ') || 'no reading'); M.fg = d; M.fgErr = ''; }
+    catch (e) { M.fgErr = e.status === 401 ? 'Sign in to see the Fear & Greed index.' : e.status === 429 ? 'Too many requests — try again in a few minutes.' : 'Fear & Greed did not load: ' + e.message; }
+    finally { M.fgBusy = false; M.fgAt = Date.now(); }
+    paintSec('fg'); legendSoon();
+  }
   // ---------------------------------------------------------------- the full-week economic calendar (a window over the desk)
   let calM = null, calSel = '';
   function calOpen() {
@@ -342,11 +354,12 @@
     if (M.zrMarks && !M.open.zr) loadSec('zr', force);
     if (M.eqMarks && !M.open.eq) loadSec('eq', force);
     if (M.open.nw) loadNews(force);
+    if (M.open.fg) loadFg(force);
   }
 
   // ---------------------------------------------------------------- sections
   const SECS = [
-    ['ov', 'Overview', 'activity'], ['fu', 'Funding', 'percent'], ['oi', 'Open interest', 'layers'], ['ls', 'Long / short', 'users'],
+    ['ov', 'Overview', 'activity'], ['fg', 'Fear & Greed', 'gauge'], ['fu', 'Funding', 'percent'], ['oi', 'Open interest', 'layers'], ['ls', 'Long / short', 'users'],
     ['nw', 'News', 'newspaper'], ['al', 'Alerts', 'bell'], ['tr', 'Trend · 4H 1H 15m', 'trending-up'], ['hr', 'When the coin moves', 'clock'],
     ['pa', 'Price action · 24h / 48h', 'activity'], ['zr', 'SMC zones · how this coin reacts', 'target'],
     ['eq', 'EQL / EQH · how this coin reacts', 'minus'],
@@ -409,7 +422,43 @@
       : `Best run so far: ${bR}`;
     return plan + '\n' + end + (run ? '\n' + run : '');
   }
+  // Fear & Greed: the five bands (0 extreme fear … 4 extreme greed), named the same for both sources; colour by the source's own band name
+  const FGN = ['Extreme fear', 'Fear', 'Neutral', 'Greed', 'Extreme greed'];
+  const fgBand = p => { const i = FGN.findIndex(n => n.toLowerCase() === String(p.name || '').toLowerCase()); return i >= 0 ? i : Math.max(0, Math.min(4, Math.floor(p.v / 20))); };
+  const fgDot = p => `<i class="fg-dot fg${fgBand(p)}" aria-hidden="true"></i>`;
+  const fgTxt = p => (p ? `${fgDot(p)}<b>${Math.round(p.v)}</b> ${FGN[fgBand(p)]}` : '—');
+  const FGSRC = { cmc: 'CoinMarketCap', alt: 'alternative.me' };
+  const fgPick = () => { const d = M.fg; if (!d) return null; const k = d[M.fgSrc] && d[M.fgSrc].now ? M.fgSrc : M.fgSrc === 'cmc' ? 'alt' : 'cmc'; return d[k] && d[k].now ? { k, x: d[k] } : null; };
+  function fgGauge(p) {
+    const cx = 100, cy = 98, r = 80, pt = t => { const a = Math.PI * (1 - t / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+    const arc = (a, b) => { const [x1, y1] = pt(a), [x2, y2] = pt(b); return `M${x1.toFixed(1)},${y1.toFixed(1)}A${r},${r} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}`; };
+    const segs = [0, 1, 2, 3, 4].map(i => `<path class="fg-arc fg${i}" d="${arc(i * 20 + (i ? 1 : 0), i * 20 + 20 - (i < 4 ? 1 : 0))}"/>`).join('');
+    const v = Math.max(0, Math.min(100, p.v)), [mx, my] = pt(v), b = fgBand(p);
+    return `<svg class="fg-g" viewBox="0 0 200 112" role="img" aria-label="Fear and Greed ${Math.round(p.v)} of 100: ${FGN[b]}">${segs}
+      <circle class="fg-mk fg${b}" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="8"/>
+      <text class="fg-v" x="100" y="86" text-anchor="middle">${Math.round(p.v)}</text><text class="fg-l" x="100" y="106" text-anchor="middle">${FGN[b]}</text>
+      <text class="fg-e" x="20" y="110" text-anchor="middle">0</text><text class="fg-e" x="180" y="110" text-anchor="middle">100</text></svg>`;
+  }
   const P = {
+    fg() {
+      const s = fgPick();
+      if (!s) return { html: M.fgErr ? errBox('fg', M.fgErr) : spin };
+      const { k, x } = s, n = x.now, o = M.fg[k === 'cmc' ? 'alt' : 'cmc'], dt = p => (p ? ` <em>${day(p.t)}</em>` : '');
+      const last = x.hist.slice(-30);
+      const bars = last.map(p => `<i class="fg${fgBand(p)}" style="height:${Math.max(3, p.v / 100 * 44).toFixed(1)}px" data-tip="${esc(day(p.t) + ' · ' + Math.round(p.v) + ' ' + FGN[fgBand(p)])}"></i>`).join('');
+      const upd = k === 'cmc' ? `CoinMarketCap · updated ${ago(n.t)}` : `alternative.me · one reading a day${x.next ? ` · next in <span data-cd="${x.next}"></span>` : ''}`;
+      return {
+        sum: `${fgDot(n)}${Math.round(n.v)} · ${FGN[fgBand(n)]}`,
+        html: `<div class="mk-seg sm fg-src" role="group" aria-label="Which index">${['cmc', 'alt'].map(q => `<button type="button" data-mk-fgsrc="${q}" class="${q === k ? 'on' : ''}" aria-pressed="${q === k}"${M.fg[q] ? '' : ' disabled title="Did not load"'}>${FGSRC[q]}</button>`).join('')}</div>
+          <div class="fg-top">${fgGauge(n)}<p class="fg-u">${upd}</p></div>
+          ${row('Yesterday', fgTxt(x.yesterday))}${row('Last week', fgTxt(x.week))}${row('Last month', fgTxt(x.month))}
+          ${x.yearHigh ? row('Year high', fgTxt(x.yearHigh) + dt(x.yearHigh)) : ''}${x.yearLow ? row('Year low', fgTxt(x.yearLow) + dt(x.yearLow)) : ''}
+          ${o && o.now ? row(FGSRC[k === 'cmc' ? 'alt' : 'cmc'] + ' now', fgTxt(o.now), '', 'The other index, for comparison: they use different inputs, so they can differ by a few points') : ''}
+          ${last.length > 1 ? `<div class="mk-fh"><div class="mk-fh-h"><span>Last ${last.length} days</span><span class="mk-read" data-mk-read="fg">hover a bar</span></div><div class="fg-bars" data-mk-tips="fg">${bars}</div></div>` : ''}
+          <p class="mk-p m">The whole crypto market's mood, the same on every coin: 0 = extreme fear, 100 = extreme greed, from price moves, volatility, volume and social data. It is not a buy or sell signal on its own.</p>`,
+        after: b => tips(b, 'fg'),
+      };
+    },
     ov() {
       const d = M.d.ov;
       if (!d) return { html: M.err.ov ? errBox('ov', M.err.ov) : spin };
@@ -994,6 +1043,8 @@
     if (R.on) return deaf;   // a replay chart is in the past: today's funding / news would mislead
     const parts = deaf ? [deaf] : [], ov = M.d.ov, now = Date.now();
     if (ov && ov.key === keyNow() && ov.fund && isFinite(ov.fund.rate)) parts.push(`<span>Funding <b class="${tone(ov.fund.rate)}">${fr4(ov.fund.rate)}</b>${ov.fund.next ? ' · ' + inT(ov.fund.next) : ''}</span>`);
+    const fg = U.ex !== 'fx' && fgPick();
+    if (fg) parts.push(`<span title="Crypto Fear & Greed (${FGSRC[fg.k]}): the whole market's mood, the same on every coin. Market panel → Fear & Greed for yesterday, last week and the last 30 days.">F&amp;G ${fgDot(fg.x.now)}<b>${Math.round(fg.x.now.v)}</b> ${FGN[fgBand(fg.x.now)]}</span>`);
     const nr = M.news && M.news.events.find(e => e.impact === 'High' && e.t > now && e.t - now < 6 * HOUR);
     if (nr) parts.push(`<span class="${nr.t - now < HOUR ? 'down' : ''}">📰 ${esc(nr.cur)} ${esc(short(nr.title))} in ${inT(nr.t)}</span>`);
     return parts.join('');
@@ -1022,8 +1073,9 @@
   // ---------------------------------------------------------------- events
   pane.addEventListener('click', e => {
     const h = e.target.closest('[data-mk-h]');
-    if (h) { const k = h.dataset.mkH; M.open[k] = !M.open[k]; saveOpen(); openUI(); delete body(k).dataset.html; paintSec(k); if (M.open[k]) { if (k === 'nw') loadNews(); else if (L[k]) loadSec(k); if (k === 'fu' || k === 'oi') loadSec('ov'); } return; }
-    const rt = e.target.closest('[data-mk-retry]'); if (rt) { const k = rt.dataset.mkRetry; if (k === 'nw') loadNews(true); else { M.d[k] = null; M.err[k] = ''; paintSec(k); loadSec(k, true); } return; }
+    if (h) { const k = h.dataset.mkH; M.open[k] = !M.open[k]; saveOpen(); openUI(); delete body(k).dataset.html; paintSec(k); if (M.open[k]) { if (k === 'nw') loadNews(); else if (k === 'fg') loadFg(); else if (L[k]) loadSec(k); if (k === 'fu' || k === 'oi') loadSec('ov'); } return; }
+    const rt = e.target.closest('[data-mk-retry]'); if (rt) { const k = rt.dataset.mkRetry; if (k === 'nw') loadNews(true); else if (k === 'fg') { M.fgAt = 0; M.fgErr = ''; paintSec('fg'); loadFg(true); } else { M.d[k] = null; M.err[k] = ''; paintSec(k); loadSec(k, true); } return; }
+    const fs = e.target.closest('[data-mk-fgsrc]'); if (fs && !fs.disabled) { M.fgSrc = fs.dataset.mkFgsrc; store.set('rd-mk-fgsrc', M.fgSrc); paintSec('fg'); legendSoon(); return; }
     const nt = e.target.closest('[data-mk-nt]'); if (nt) { M.nwTab = nt.dataset.mkNt; store.set('rd-mk-nwtab', M.nwTab); paintSec('nw'); return; }
     const zt = e.target.closest('[data-mk-zrtf]'); if (zt) { M.zrTf = zt.dataset.mkZrtf; store.set('rd-mk-zrtf', M.zrTf); M.err.zr = ''; paintSec('zr'); loadSec('zr', true); return; }
     const zd = e.target.closest('[data-mk-zrd]'); if (zd && !zd.disabled) { M.zrDays = +zd.dataset.mkZrd; store.set('rd-mk-zrdays', M.zrDays); M.err.zr = ''; paintSec('zr'); loadSec('zr', true); return; }
@@ -1111,5 +1163,7 @@
   if (M.zrMarks) setTimeout(() => loadSec('zr'), 2000);
   if (M.eqMarks) setTimeout(() => loadSec('eq'), 2500);
   if (M.warn) loadNews(false); else setTimeout(() => loadNews(false), 4000);   // the legend's red-news glance
-  window.__rdMkt = { M, AL, AR, refresh, loadSec, loadNews, calOpen, calPaint, addAlert, checkAt, pollAlerts, findCoin, openAlerts, stopRing, audioOK, P };   // for tests
+  setTimeout(() => loadFg(false), 3000);   // the legend's Fear & Greed chip, then every 10 minutes while the page is on screen
+  setInterval(() => { if (!document.hidden) loadFg(false); }, 60e3);
+  window.__rdMkt = { M, AL, AR, refresh, loadSec, loadNews, loadFg, calOpen, calPaint, addAlert, checkAt, pollAlerts, findCoin, openAlerts, stopRing, audioOK, P };   // for tests
 })();

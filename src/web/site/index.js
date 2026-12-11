@@ -18,6 +18,7 @@ const LRN = require('./learn');
 const ADM = require('./admin');
 const { ASSETS, FAVICON, safeNext } = require('./html');
 const NEWS = require('./news');
+const FNG = require('./sentiment');   // crypto Fear & Greed (CoinMarketCap + alternative.me) for the Market panel
 const FX = require('./fx');   // interbank FX candles for the desk (server-side: the source has no CORS)
 const BIG = require('./bigtrades');   // past days' big trades for the desk's bubbles (the exchanges' daily trade files)
 const PAPER = require('./paper');   // the desk's paper journal (closed paper trades saved to the account)
@@ -96,7 +97,7 @@ function serveAsset(req, res, url) {
 }
 
 const PAGES = new Set(['/', '/learn', '/terms', '/privacy', '/risk', '/signin', '/signup', '/check-email', '/forgot', '/reset', '/app', '/account',
-  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/paper', '/api/site/nyocalls', '/api/site/bigtrades']);
+  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/fng', '/api/site/paper', '/api/site/nyocalls', '/api/site/bigtrades']);
 
 async function handle(req, res, url, opts = {}) {
   const p = url.pathname;
@@ -172,6 +173,11 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
     if (!who) { json(res, 401, { error: 'auth' }); return true; }
     if (!A.limit(`nw:${A.clientIp(req)}`, 40, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many requests. Wait a few minutes.' }); return true; }
     json(res, 200, await NEWS.news(newsEvents)); return true;
+  }
+  if (p === '/api/site/fng') {   // the desk's Market panel + chart legend: crypto Fear & Greed (signed in, rate limited, cached 10 min)
+    if (!who) { json(res, 401, { error: 'auth' }); return true; }
+    if (!A.limit(`fg:${A.clientIp(req)}`, 60, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many requests. Wait a few minutes.' }); return true; }
+    json(res, 200, await FNG.fng()); return true;
   }
 
   if (p.startsWith('/learn/')) {   // one lesson; unknown, or admin-only for a visitor → not found

@@ -782,6 +782,23 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .mk-fbars i.pos { align-self: flex-end; margin-bottom: 25px; border-radius: 3px 3px 1px 1px; background: color-mix(in oklab, var(--up) 70%, transparent); }
 .mk-fbars i.neg { align-self: flex-start; margin-top: 25px; border-radius: 1px 1px 3px 3px; background: color-mix(in oklab, var(--down) 70%, transparent); }
 .mk-fbars i.hov, .mk-hbars i.hov { outline: 2px solid var(--text); outline-offset: 1px; }
+/* Fear & Greed (Market panel + legend chip): the five bands in the colours CoinMarketCap's dial uses */
+:root { --fg0: #ea3943; --fg1: #ea8c00; --fg2: #f3d42f; --fg3: #93d900; --fg4: #16c784; }
+.fg0 { --fgc: var(--fg0); } .fg1 { --fgc: var(--fg1); } .fg2 { --fgc: var(--fg2); } .fg3 { --fgc: var(--fg3); } .fg4 { --fgc: var(--fg4); }
+.fg-dot { display: inline-block; width: 8px; height: 8px; margin: 0 5px 1px 0; border-radius: 99px; background: var(--fgc); vertical-align: middle; }
+.fg-src { margin: 4px 0 2px; }
+.fg-top { display: grid; justify-items: center; margin: 2px 0 6px; }
+.fg-g { width: 100%; max-width: 230px; height: auto; overflow: visible; }
+.fg-arc { fill: none; stroke: var(--fgc); stroke-width: 12; }
+.fg-mk { fill: var(--fgc); stroke: var(--dk-panel); stroke-width: 3; }
+.fg-v { font: 600 30px var(--sans); fill: var(--text); letter-spacing: -.02em; }
+.fg-l { font: 600 12px var(--sans); fill: var(--text-2); }
+.fg-e { font: 10px var(--mono); fill: var(--muted); }
+.fg-u { margin: 0; font-size: 11px; color: var(--muted); text-align: center; }
+.mk-row b em { font-style: normal; font-weight: 400; color: var(--muted); }
+.fg-bars { display: flex; align-items: flex-end; gap: 2px; height: 46px; border-bottom: 1px solid var(--dk-line); }
+.fg-bars i { flex: 1; min-width: 3px; border-radius: 3px 3px 0 0; background: var(--fgc); cursor: crosshair; }
+.fg-bars i.hov { outline: 2px solid var(--text); outline-offset: 1px; }
 .mk-chips3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
 .mk-chips3 span { display: grid; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--dk-hover); }
 .mk-chips3 em { font-style: normal; font-size: 10.5px; color: var(--muted); } .mk-chips3 b { font: 600 12.5px var(--mono); color: var(--text); }

@@ -16,7 +16,7 @@ const TOOLS = [
 ];
 // icons the browser code builds rows with
 const JS_ICONS = ['x', 'star', 'chevron-right', 'arrow-up-right', 'arrow-down-right', 'shield', 'circle-x', 'play', 'pause', 'trending-up', 'zap', 'minus', 'target', 'crosshair', 'search', 'chevron-left', 'chevron-up', 'chevron-down',
-  'bell', 'clock', 'layers', 'users', 'activity', 'info', 'percent', 'newspaper', 'circle-check'];
+  'bell', 'clock', 'layers', 'users', 'activity', 'info', 'percent', 'newspaper', 'circle-check', 'gauge'];
 // the admin layer's extra icons (only sent to admins)
 const ADMIN_ICONS = ['rewind', 'refresh-cw', 'send', 'zap', 'triangle-alert', 'circle-check', 'external-link', 'chart-candlestick', 'bot', 'radio', 'users', 'activity', 'crosshair', 'info', 'trending-down'];
 
