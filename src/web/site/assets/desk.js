@@ -1871,10 +1871,30 @@
   // magnet the other way for a moment.
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   const MODK = IS_MAC ? '⌘' : 'Ctrl';
-  const ptOpts = e => ({ flip: !!(IS_MAC ? e.metaKey : e.ctrlKey), touch: e.pointerType && e.pointerType !== 'mouse' });
+  const ptOpts = (e, ty) => ({ flip: !!(IS_MAC ? e.metaKey : e.ctrlKey), touch: e.pointerType && e.pointerType !== 'mouse', edge: !!ty && EDGET(ty) });
+  const EDGET = ty => ty === 'rect' || POS.has(ty);   // drawings whose time edges snap to candle edges (tp o.edge)
+
+  // a box edge dropped near a candle's edge goes exactly onto it (that candle's open / close time), so a box drawn round a
+  // daily candle covers 00:00–24:00 on 1m. A candle body is only ~80 % of its slot, so an edge drawn on the body's edge sat a
+  // tenth of a candle inside — ~2 h on 1D, and the 1m box began at ~01:40 (user, 11 Dec). Snaps within the gap between two
+  // candles plus 4 px inside the body (8 on touch); further in, the edge follows the mouse.
+  function bodyW(sp) {   // the chart library's candle body width at bar spacing sp (its optimalCandlestickWidth)
+    const pr = window.devicePixelRatio || 1;
+    if (sp >= 2.5 && sp <= 4) return Math.floor(3 * pr) / pr;
+    const k = 1 - 0.2 * Math.atan(Math.max(4, sp) - 4) / (Math.PI / 2);
+    return Math.max(Math.floor(pr), Math.min(Math.floor(sp * k * pr), Math.floor(sp * pr))) / pr;
+  }
+  function edgeBand(touch) {
+    const ts = chart.timeScale(), a = ts.logicalToCoordinate(0), b = ts.logicalToCoordinate(1);
+    const sp = a != null && b != null ? Math.abs(b - a) : (ts.options().barSpacing || 6), w = bodyW(sp);
+    return { sp, band: Math.min(sp * 0.35, (sp - w) / 2 + Math.min(touch ? 8 : 4, 0.15 * w)) };
+  }
+  // l in drawing units (candle i spans i − 0.5 … i + 0.5): the candle edge it snaps to, or null
+  function edgeL(l, touch) { if (l == null) return null; const { sp, band } = edgeBand(touch), e = Math.round(l - 0.5) + 0.5; return Math.abs(l - e) * sp <= band ? e : null; }
   function tp(x, y, o = {}) {
     const lx = x2l(x), te = dl2t(lx);
-    let t = te == null ? x2t(x) : te, p = y2p(y);
+    let t = te == null ? x2t(x) : te, p = y2p(y), stuck = false;
+    if (o.edge && !(U.magnet !== !!o.flip)) { const e = edgeL(lx, o.touch), tb = e == null ? null : dl2t(e); if (tb != null) t = tb; }
     if (U.magnet !== !!o.flip && t != null && p != null) {
       const ts = chart.timeScale(), l0 = Math.round(lx ?? t2l(t)), rad = o.touch ? 22 : 12;
       const a = ts.logicalToCoordinate(l0), b = ts.logicalToCoordinate(l0 + 1), gap = a != null && b != null ? Math.abs(b - a) : 0;
@@ -1885,7 +1905,8 @@
         const cx = ts.logicalToCoordinate(i); if (cx == null || Math.abs(cx - x) > rad) continue;
         for (const v of [c[1], c[2], c[3], c[4]]) { const cy = p2y(v); if (cy == null) continue; const d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = [dl2t(i) ?? c[0], v]; } }
       }
-      if (best) { t = best[0]; p = best[1]; }   // on that candle's wick: its middle
+      if (best) { t = best[0]; p = best[1]; stuck = true; }   // on that candle's wick: its middle
+      if (!stuck && o.edge) { const e = edgeL(lx, o.touch), tb = e == null ? null : dl2t(e); if (tb != null) t = tb; }
     }
     return { t, p };
   }
@@ -2501,7 +2522,7 @@
     }
     if (POS.has(TOOL)) {   // one click: the entry; the stop and target start ~7 % of the pane away (2R), the box 24 candles wide
       e.stopPropagation(); e.preventDefault();
-      const pt = tp(x, y, ptOpts(e)); if (pt.t == null || pt.p == null) return;
+      const pt = tp(x, y, ptOpts(e, TOOL)); if (pt.t == null || pt.p == null) return;
       const ty = TOOL, o = addDrawing({ type: ty, pts: posNew(ty, pt) }); setTool('cursor');
       SEL = o; selUI(); prim.req();
       toast(`${ty === 'long' ? 'Long' : 'Short'} position: drag the green line for the target, the red one for the stop, the right edge for how long · drag inside the box to move it while it's selected (otherwise a click inside opens the trade menu)`);
@@ -2509,7 +2530,7 @@
     }
     if (TWO.has(TOOL) || ONE.has(TOOL)) {
       e.stopPropagation(); e.preventDefault();
-      const pt = tp(x, y, ptOpts(e)); if (pt.t == null || pt.p == null) return;
+      const pt = tp(x, y, ptOpts(e, TOOL)); if (pt.t == null || pt.p == null) return;
       if (ONE.has(TOOL)) { addDrawing({ type: TOOL, pts: [pt] }); setTool('cursor'); return; }
       if (!DRAFT) { DRAFT = { type: TOOL, pts: [pt, Object.assign({}, pt)] }; PD = { kind: 'draft', x, y }; if (TOOL === 'measure') MEASURE = null; prim.req(); }
       else { DRAFT.pts[1] = pt; finishDraft(); }
@@ -2547,7 +2568,7 @@
       prim.req(); return;
     }
     if (DRAFT && DRAFT.type === 'zig') { if (inPane(x, y)) { const pt = zigPt(x, y, ptOpts(e)); if (pt.t != null && pt.p != null) { DRAFT.pts[DRAFT.pts.length - 1] = pt; prim.req(); } } return; }
-    if (DRAFT) { const pt = tp(x, y, ptOpts(e)); if (pt.t != null && pt.p != null) { DRAFT.pts[1] = pt; prim.req(); } return; }
+    if (DRAFT) { const pt = tp(x, y, ptOpts(e, DRAFT.type)); if (pt.t != null && pt.p != null) { DRAFT.pts[1] = pt; prim.req(); } return; }
     if (!PD) { hover(x, y); return; }
     if (PD.kind === 'line' && DRAG) {
       const v = rt(y2p(y)); if (!isFinite(v)) return;
@@ -2556,12 +2577,16 @@
     } else if (PD.kind === 'drawing') {
       const d = PD.d;
       if (d.type === 'wick') { const w = wickPt(x + PD.off[0], y + PD.off[1]); if (w) { d.pts[0] = { t: w.t, p: w.p }; d.side = w.side; } }
-      else if (PD.h >= 0) { const pt = (d.type === 'zig' ? zigPt : tp)(x + PD.off[0], y + PD.off[1], ptOpts(e)); if (pt.t != null && pt.p != null) { d.pts[PD.h] = pt; if (POS.has(d.type)) posFix(d, PD.h); } }
+      else if (PD.h >= 0) { const pt = (d.type === 'zig' ? zigPt : tp)(x + PD.off[0], y + PD.off[1], ptOpts(e, d.type)); if (pt.t != null && pt.p != null) { d.pts[PD.h] = pt; if (POS.has(d.type)) posFix(d, PD.h); } }
       else {
         // the whole drawing follows the hand smoothly (it used to move a whole candle at a time); moved in candles, not
         // in clock time, so it keeps its width across a weekend gap
         const l = x2l(x), p = y2p(y); if (l == null || p == null || PD.l0 == null) return;
-        const dl = l - PD.l0, dp = p - PD.p0;
+        let dl = l - PD.l0; const dp = p - PD.p0;
+        if (EDGET(d.type)) {   // a box moved near a candle edge lands on it with its left side, like a drawn edge
+          const ls = PD.orig.map(q => t2l(q.t)).filter(v => v != null), l0 = ls.length ? Math.min(...ls) : null;
+          if (l0 != null) { const to = l0 + dl, k = Math.round(to), { sp, band } = edgeBand(ptOpts(e).touch); if (Math.abs(to - k) * sp <= band) dl = k - l0; }
+        }
         d.pts = PD.orig.map(q => { const lq = t2l(q.t), t = lq == null ? null : l2t(lq + dl); return { t: t == null ? q.t : Math.round(t), p: q.p + dp }; });
       }
       prim.req();
