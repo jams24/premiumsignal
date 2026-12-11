@@ -1727,8 +1727,10 @@
 
   // ---- long / short position (TradingView's tool). pts: [0] the entry at the left edge, [1] the stop and [2] the target (both on
   // the left edge), [3] the right edge at the entry price. Dollars use the paper ticket's size (margin × leverage), before fees.
-  // Inside the box it shows what price did: filled when a candle reaches the entry, then the stop or the target, whichever a
+  // From the box's left edge it shows what price did: filled when a candle reaches the entry, then the stop or the target, whichever a
   // candle reaches first (both in one candle = the stop; on the fill candle only the stop counts). Replays: only candles up to the clock.
+  // The right edge is only the box's size: the entry waits like a resting order and the trade runs until its stop or target, the box
+  // continuing fainter past the edge (a 24-candle box on 1m read "entry never reached" when price came to it an hour later).
   let POSDRAWN = [];   // what the position boxes showed last (tests)
   // like TradingView, a box's numbers show only while the mouse is over it, while it's selected, or when "Always show numbers" is on
   let HOVPOS = null;
@@ -1762,23 +1764,21 @@
     if (h === 3) { const l0 = t2l(P[0].t), l3 = t2l(P[3].t); if (l0 != null && l3 != null && l3 < l0 + 1) P[3].t = Math.round(l2t(l0 + 1)); }
     P[1].t = P[2].t = P[0].t; P[3].p = P[0].p;
   }
-  // st: wait (entry not reached yet) · miss (the box ended first) · stop · target · open (still inside the box) · ended (box over, neither hit)
+  // st: wait (entry not reached yet) · stop · target · open (filled, neither hit yet). endT = the last candle the plan was followed to.
   function posResult(d) {
     const B = S.bars, n = B.length; if (!n) return null;
-    const L = d.type === 'long', E = d.pts[0].p, SL = d.pts[1].p, TG = d.pts[2].p, t1 = d.pts[3].t, l0 = t2l(d.pts[0].t);
+    const L = d.type === 'long', E = d.pts[0].p, SL = d.pts[1].p, TG = d.pts[2].p, l0 = t2l(d.pts[0].t);
     if (l0 == null) return null;
     let f = -1;
-    const inBox = i => d.v === 1 ? B[i][0] <= t1 : B[i][0] < t1;   // new drawings: t1 is the box edge, a candle opening there is outside
-    for (let i = Math.max(0, Math.floor(l0 + 1e-9)); i < n && inBox(i); i++) if (B[i][3] <= E && B[i][2] >= E) { f = i; break; }
-    if (f < 0) return { st: inBox(n - 1) ? 'wait' : 'miss' };
-    const out = (st, j, px) => ({ st, ft: B[f][0], xt: B[j][0], px, R: (L ? px - E : E - px) / Math.abs(E - SL) });
+    for (let i = Math.max(0, Math.floor(l0 + 1e-9)); i < n; i++) if (B[i][3] <= E && B[i][2] >= E) { f = i; break; }
+    if (f < 0) return { st: 'wait', endT: B[n - 1][0] };
+    const out = (st, j, px) => ({ st, ft: B[f][0], xt: B[j][0], endT: B[j][0], px, R: (L ? px - E : E - px) / Math.abs(E - SL) });
     if (L ? B[f][3] <= SL : B[f][2] >= SL) return out('stop', f, SL);
-    let j = f + 1;
-    for (; j < n && inBox(j); j++) {
+    for (let j = f + 1; j < n; j++) {
       if (L ? B[j][3] <= SL : B[j][2] >= SL) return out('stop', j, SL);
       if (L ? B[j][2] >= TG : B[j][3] <= TG) return out('target', j, TG);
     }
-    return out(j < n ? 'ended' : 'open', j - 1, B[j - 1][4]);
+    return out('open', n - 1, B[n - 1][4]);
   }
   function drawPos(g, d, P, W, sel) {
     const L = d.type === 'long', E = d.pts[0].p, SL = d.pts[1].p, TG = d.pts[2].p, dir = L ? 1 : -1;
@@ -1787,10 +1787,19 @@
     g.fillStyle = hexA(COL.up, 0.13); g.fillRect(xl, Math.min(yE, yT), w, Math.abs(yT - yE));
     g.fillStyle = hexA(COL.down, 0.13); g.fillRect(xl, Math.min(yE, yS), w, Math.abs(yS - yE));
     const r = posResult(d);
+    // still waiting, or the trade runs past the right edge: the box carries on to the latest candle (or the exit), fainter and dashed
+    const xe = r && r.endT != null ? t2x(r.endT) : null, xr2 = xe != null && xe > xr ? xe : xr;
+    if (xr2 > xr) {
+      g.fillStyle = hexA(COL.up, 0.06); g.fillRect(xr, Math.min(yE, yT), xr2 - xr, Math.abs(yT - yE));
+      g.fillStyle = hexA(COL.down, 0.06); g.fillRect(xr, Math.min(yE, yS), xr2 - xr, Math.abs(yS - yE));
+      g.lineWidth = 1; g.setLineDash([3, 3]);
+      for (const [y, c] of [[yT, COL.up], [yS, COL.down], [yE, hexA(COL.text, 0.8)]]) { g.strokeStyle = c; g.beginPath(); g.moveTo(xr, y); g.lineTo(xr2, y); g.stroke(); }
+      g.setLineDash([]);
+    }
     if (r && r.ft != null) {   // from the fill to the exit (or the latest candle): a deeper shade on the side price went, a dashed path
       const xa = t2x(r.ft), xb = t2x(r.xt), yb = p2y(r.px);
       if (xa != null && xb != null && yb != null) {
-        const a = Math.max(xl, xa), b = Math.min(xr, Math.max(xb, xa + 1));
+        const a = Math.max(xl, xa), b = Math.min(xr2, Math.max(xb, xa + 1));
         g.fillStyle = hexA(r.R >= 0 ? COL.up : COL.down, 0.22); g.fillRect(a, Math.min(yE, yb), Math.max(1, b - a), Math.abs(yb - yE));
         g.strokeStyle = hexA(COL.text, 0.75); g.lineWidth = 1; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(xa, yE); g.lineTo(xb, yb); g.stroke(); g.setLineDash([]);
       }
@@ -1807,9 +1816,7 @@
       if (r.st === 'target') { res = `✓ target in ${dur(r.xt - r.ft)}${pnl(TG)}`; rc = COL.up; }
       else if (r.st === 'stop') { res = `✗ stopped in ${dur(r.xt - r.ft)}${pnl(SL)}`; rc = COL.down; }
       else if (r.st === 'open') { res = `open ${r.R >= 0 ? '+' : '−'}${Math.abs(r.R).toFixed(2)}R${pnl(r.px)}`; rc = r.R >= 0 ? COL.up : COL.down; }
-      else if (r.st === 'ended') { res = `box ended ${r.R >= 0 ? '+' : '−'}${Math.abs(r.R).toFixed(2)}R${pnl(r.px)}`; rc = COL.muted; }
       else if (r.st === 'wait') res = 'waiting for the entry';
-      else res = 'entry never reached';
     }
     const e1 = `${L ? 'Long' : 'Short'} ${fp(E)} · R:R ${rr.toFixed(2)}${N ? ' · size ' + money(N) : ''}`;
     // centred on the box but kept on screen; the entry and the result sit just above / below the entry line, clear of its handles
@@ -1824,7 +1831,7 @@
       if (res) label(g, res, cx, yE + 11, rc, 'center', COL.panel);
     }
     const eTxt = e1 + (res ? ' · ' + res : '');
-    POSDRAWN.push({ id: d.id, type: d.type, rr, r, tTxt, sTxt, eTxt, res, xl, xr, yE, yS, yT, shown,
+    POSDRAWN.push({ id: d.id, type: d.type, rr, r, tTxt, sTxt, eTxt, res, xl, xr: xr2, yE, yS, yT, shown,
       lx0: Math.min(xl, cx - half), lx1: Math.max(xr, cx + half), ly0: Math.min(yS, yT) - 20, ly1: Math.max(yS, yT) + 20 });
   }
 
