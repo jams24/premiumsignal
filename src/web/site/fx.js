@@ -14,7 +14,10 @@
    (6E = EUR/USD …; Yahoo's continuous front month, in contracts), summed on the same candle grid. Volume only: no buy / sell
    split, so no order flow. The yen, Canadian dollar, Swiss franc and peso futures are quoted the other way round (USD per
    unit), which doesn't matter for volume. No future (crosses, DXY on ICE): volume 0. CME's daily break (22:00–23:00 UTC in
-   winter) and its holidays have no volume. */
+   winter) and its holidays have no volume.
+   Spot gold XAUUSD (11 Dec 2026) is the exception: Yahoo has no spot gold, so its prices come from Dukascopy's chart feed
+   with Swissquote's live quote for the minute in progress (see "spot gold"), any date back to ~2003 on every timeframe;
+   volume = COMEX gold futures (GC) like the pairs above. */
 const https = require('https');
 
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5, WEEK = 7 * DAY, WEEK_OFF = 4 * DAY;
@@ -46,6 +49,10 @@ const PAIRS = new Map(LIST.map(([s, y, name, fut]) => [s, { s, y, name, d: /JPY$
 // replay, backtests and levels, not live timing (QQQUSDT on Binance / Bybit is live and moves with it). Yahoo's daily futures
 // bars close at the settlement, so the FX fix for old daily bars (close = next day's open) is not used here (idx).
 PAIRS.set('NAS100', { s: 'NAS100', y: 'NQ=F', name: 'Nasdaq 100 (US100, NDX) · CME futures NQ, ~10 min delayed', d: 2, k: '0.25', fut: 'NQ', F: null, vol: true, idx: true, cat: 'Index' });
+// Spot gold (added 11 Dec 2026): the XAU/USD forex traders chart. Brokers quote it, not an exchange, and Yahoo dropped
+// XAUUSD=X, so its prices come from Dukascopy (a Swiss forex bank) — see "spot gold" below. Volume: COMEX gold futures (GC).
+PAIRS.set('XAUUSD', { s: 'XAUUSD', duka: 'XAU/USD', sq: 'XAU/USD', name: 'Gold / US dollar (spot gold, forex XAU/USD)', d: 2, k: '0.01', fut: 'GC',
+  F: { s: 'GC', y: 'GC=F', d: 8, vol: true }, cat: 'Metals' });
 
 // desk timeframe → Yahoo interval, how far back Yahoo keeps it, and how candles are bucketed
 const IV = {
@@ -159,6 +166,123 @@ function dedupe(rows) {
   return out;
 }
 
+// ---------------------------------------------------------------- spot gold (XAU/USD)
+// Prices: Dukascopy's chart feed (the one its own web charts use), BID side like forex charts: finished candles of every
+// size back to ~2003, a finished minute within ~10 s, nothing at the weekend or in the daily 22:00–23:00 UTC break (21:00
+// in summer) — the same shape as a broker's chart. It sends no forming candle, so the newest candle is built here from the
+// finished minutes in it plus, for the minute in progress, Swissquote's public live quote (bid; within ~$0.30 of
+// Dukascopy's in a check on 11 Dec 2026), sampled when viewers ask. Days on 00:00 UTC like the rest of the desk (brokers'
+// daily candles end 17:00 New York). Volume comes from the GC future in klines below, for the windows Yahoo keeps.
+function makeQueue(max) {
+  let run = 0; const wait = [];
+  return fn => new Promise((ok, no) => {
+    const go = () => { run++; fn().then(ok, no).finally(() => { run--; const n = wait.shift(); if (n) n(); }); };
+    if (run < max) go(); else wait.push(go);
+  });
+}
+const gQueue = makeQueue(3);
+function getText(url, headers) {
+  return gQueue(() => new Promise((ok, no) => {
+    const req = https.get(url, { headers: Object.assign({ 'User-Agent': UA, Accept: '*/*' }, headers), timeout: 15000 }, res => {
+      let body = '', size = 0;
+      res.setEncoding('utf8');
+      res.on('data', d => { size += d.length; if (size > 12e6) { req.destroy(new Error('Gold feed answer too big')); return; } body += d; });
+      res.on('end', () => (res.statusCode === 200 ? ok(body) : no(new Error('The gold feed answered HTTP ' + res.statusCode))));
+    });
+    req.on('timeout', () => req.destroy(new Error('The gold feed did not answer in time')));
+    req.on('error', no);
+  }));
+}
+const DIV = { '1m': '1MIN', '5m': '5MIN', '15m': '15MIN', '30m': '30MIN', '1H': '1HOUR', '4H': '4HOUR', '1D': '1DAY', '1W': '1DAY', '1M': '1DAY' };
+const DUKA = 'https://freeserv.dukascopy.com/2.0/?path=chart/', DREF = { Referer: DUKA + 'index' };
+// one call: up to `limit` (≤ 5,000) finished candles from ts forward (N, open time ≥ ts) or back (P, ≤ ts), oldest first
+function duka(P, iv, ts, dir, limit, ttl) {
+  return remember(`d|${P.duka}|${iv}|${dir}|${ts}|${limit}`, ttl, async () => {
+    const txt = await getText(`${DUKA}json3&splits=true&stocks=true&time_direction=${dir}&jsonp=_cb&offer_side=B&instrument=${encodeURIComponent(P.duka)}&interval=${iv}&timestamp=${Math.round(ts)}&limit=${limit}`, DREF);
+    const m = /_cb\((\[[\s\S]*\])\)/.exec(txt);
+    if (!m) throw new Error('The gold feed answered oddly');
+    const f = 10 ** P.d, rd = v => Math.round(v * f) / f, out = [];
+    for (const x of JSON.parse(m[1])) {
+      const [t, o, h, l, c] = x.map(Number);
+      if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0)) continue;
+      out.push([t, rd(o), rd(Math.max(o, h, c)), rd(Math.min(o, l, c)), rd(c), 0]);
+    }
+    return dedupe(out);
+  });
+}
+// up to `need` finished candles from ts (forward or back), in calls of ≤ 5,000
+async function dukaPage(P, iv, ts, dir, need, ttl) {
+  let rows = [], cur = ts;
+  while (rows.length < need) {
+    const n = Math.min(5000, need - rows.length), got = await duka(P, iv, cur, dir, n, ttl);
+    if (!got.length) break;
+    rows = dir === 'N' ? rows.concat(got) : got.concat(rows);
+    if (got.length < n) break;
+    cur = dir === 'N' ? got[got.length - 1][0] + 1 : got[0][0] - 1;
+  }
+  return dedupe(rows);
+}
+// Swissquote's live quote (bid), shared for 1.5 s
+function sqQuote(P) {
+  return remember('sq|' + P.s, 1500, async () => {
+    const j = JSON.parse(await getText(`https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${P.sq}`, { Accept: 'application/json' }));
+    const x = (Array.isArray(j) && (j.find(z => z.topo && z.topo.platform === 'SwissquoteLtd') || j[0])) || null;
+    const pr = x && x.spreadProfilePrices && (x.spreadProfilePrices.find(z => z.spreadProfile === 'prime') || x.spreadProfilePrices[0]);
+    if (!pr || !(pr.bid > 0)) throw new Error('no quote');
+    return { bid: +pr.bid, ts: +x.ts || 0 };
+  });
+}
+// the minute in progress from Swissquote samples, while the market trades. `mins` = the newest finished minutes. Shown
+// only once the minute before it is out (Dukascopy's lag ~10 s), so no finished minute is ever skipped on the chart.
+const SQM = new Map();
+async function sqMinute(P, mins) {
+  const now = Date.now(), t = Math.floor(now / MIN) * MIN, last = mins[mins.length - 1];
+  if (!last || last[0] >= t || last[0] < t - 3 * MIN) return null;   // the market is shut or in its daily break
+  let q = null; try { q = await sqQuote(P); } catch (e) { return null; }
+  if (!(now - q.ts < 60e3)) return null;
+  let m = SQM.get(P.s);
+  if (!m || m.t !== t) { const o = last[0] === t - MIN ? last[4] : q.bid; m = { t, o, h: o, l: o, c: o }; SQM.set(P.s, m); }
+  m.c = q.bid; m.h = Math.max(m.h, q.bid); m.l = Math.min(m.l, q.bid);
+  if (last[0] !== t - MIN) return null;
+  const f = 10 ** P.d, rd = v => Math.round(v * f) / f;
+  return [t, rd(m.o), rd(m.h), rd(m.l), rd(m.c), 0];
+}
+// spot gold candles for the desk's window (oldest first; volume 0, added in klines). Live windows end with the forming
+// candle built from the finished minutes in it (+ the Swissquote minute).
+async function goldRows(P, tf, o) {
+  const { fwd, start, to, limit, now } = o, I = IV[tf], day = tf === '1D' || tf === '1W' || tf === '1M', iv = DIV[tf];
+  const per = tf === '1W' ? 6 : tf === '1M' ? 23 : tf === '1D' ? 1.2 : 1;   // source candles per chart candle (days incl. Sunday's hour)
+  const need = Math.min(30000, Math.ceil(limit * per) + 2), H6 = 6 * HOUR, tsLive = Math.ceil(now / 5000) * 5000;
+  const live = !fwd && now - to < 2 * HOUR;
+  let rows;
+  if (fwd) {   // a forward window that may reach today gets the short cache
+    const reach = start + limit * I.ms * 1.6 + 3 * DAY >= now - 2 * HOUR;
+    rows = await dukaPage(P, iv, start, 'N', need, reach ? 5000 : H6);
+  } else rows = await dukaPage(P, iv, live ? tsLive : to, 'P', need, live ? 5000 : H6);
+  rows = rows.slice();
+  if (live) {
+    const key = day ? dayKey : (t => Math.floor(t / I.ms) * I.ms), k0 = key(now);
+    const from = day ? k0 - 3 * HOUR : k0;   // a Monday's day starts with Sunday evening's hour
+    const want = Math.ceil((now - from) / MIN) + 3, n = [20, 70, 250, 1700].find(x => x >= want) || 1700;
+    const mins = await duka(P, '1MIN', tsLive, 'P', n, 5000);
+    const sq = await sqMinute(P, mins);
+    const cur = mins.concat(sq ? [sq] : []).filter(r => key(r[0]) === k0);
+    if (tf === '1m') rows = dedupe(rows.concat(cur));
+    else if (day) rows = rows.concat(cur);   // merged into days below
+    else if (cur.length) rows = dedupe(rows.filter(r => r[0] < k0).concat(merge(cur, key)));
+  }
+  if (day) { rows = merge(rows, dayKey); if (tf === '1W') rows = merge(rows, weekKey); if (tf === '1M') rows = merge(rows, monthKey); }
+  return rows;
+}
+async function goldTicker(P) {
+  const now = Date.now();
+  const [mins, days] = await Promise.all([duka(P, '1MIN', Math.ceil(now / 5000) * 5000, 'P', 3, 5000), duka(P, '1DAY', Math.ceil(now / HOUR) * HOUR, 'P', 6, 10 * MIN)]);
+  if (!mins.length) throw new Error('no gold price');
+  const sq = await sqMinute(P, mins), px = sq ? sq[4] : mins[mins.length - 1][4];
+  const d = merge(days.slice(), dayKey).filter(r => r[0] < dayKey(now)), prev = d.length ? d[d.length - 1][4] : null;
+  return { px, chg: prev > 0 ? (px / prev - 1) * 100 : null, vol: 0 };
+}
+
 // the desk's klines call: up to `limit` candles, either from `start` forward or ending at `end` (default: now)
 async function klines(sym, tf, o = {}) {
   const P = PAIRS.get(sym), I = IV[tf];
@@ -168,9 +292,19 @@ async function klines(sym, tf, o = {}) {
   const fwd = o.start != null;
   let to = fwd ? (o.end != null ? o.end : o.start + limit * I.ms) : (o.end != null ? o.end : now);
   to = Math.min(to, now);
+  // spot gold: the prices come from Dukascopy over any span; the GC future's volume (Yahoo) only where Yahoo keeps it
+  let gold = null;
+  if (P.duka) {
+    gold = await goldRows(P, tf, { fwd, start: o.start, to: fwd && o.end == null ? now : to, limit, now });
+    if (fwd) gold = gold.filter(r => r[0] >= o.start && (o.end == null || r[0] <= o.end)).slice(0, limit);
+    else gold = gold.filter(r => r[0] <= to).slice(-limit);
+    if (!gold.length) return [];
+    to = Math.min(now, gold[gold.length - 1][0] + I.ms);
+  }
   // the markets are shut ~2 days a week: ask for 1.45× the time plus a weekend so `limit` candles come back
-  let from = fwd ? o.start : to - limit * I.ms * 1.45 - 3 * DAY;
+  let from = gold ? gold[0][0] : fwd ? o.start : to - limit * I.ms * 1.45 - 3 * DAY;
   from = Math.max(from, now - I.keep, to - I.span);
+  if (gold && !(from < to)) return gold.map(r => r.slice());
   if (!(from < to)) return [];
   const live = now - to < 2 * HOUR;
   const ttl = live ? (I.ms <= MIN ? 6e3 : I.ms <= 15 * MIN ? 10e3 : 20e3) : 6 * HOUR;
@@ -199,7 +333,7 @@ async function klines(sym, tf, o = {}) {
   };
   // the pair's candles; the main USD pairs take their CME future's volume, candle by candle (a failed futures call:
   // volume 0, the chart still loads — the desk fills the last half hour again on its live checks)
-  const [spot, fut] = await Promise.all([build(P), P.F ? build(P.F).catch(() => null) : null]);
+  const [spot, fut] = await Promise.all([gold || build(P), P.F ? build(P.F).catch(() => null) : null]);
   let rows = spot.map(r => r.slice());   // the cache's rows stay as they are
   if (fut) { const v = new Map(fut.map(r => [r[0], r[5]])); for (const r of rows) r[5] = v.get(r[0]) || 0; }
   rows = rows.filter(r => r[0] >= (fwd ? o.start : -Infinity) && r[0] <= to);
@@ -207,10 +341,12 @@ async function klines(sym, tf, o = {}) {
   return rows.map(r => [r[0], r[1], r[2], r[3], r[4], r[5] || 0]);   // volume: the CME future's (contracts), 0 without one
 }
 
-// last price + change on the day for every pair (Yahoo's spark call, 20 symbols a request)
+// last price + change on the day for every pair (Yahoo's spark call, 20 symbols a request; spot gold from its own feed)
 async function tickers() {
   return remember('tickers', 30e3, async () => {
-    const all = [...PAIRS.values()], out = {};
+    const all = [...PAIRS.values()].filter(P => P.y), out = {};
+    const gold = await Promise.all([...PAIRS.values()].filter(P => P.duka).map(P => goldTicker(P).then(t => [P.s, t], () => null)));
+    for (const g of gold) if (g) out[g[0]] = g[1];
     for (let i = 0; i < all.length; i += 20) {
       const part = all.slice(i, i + 20);
       const j = await getJSON(`https://query1.finance.yahoo.com/v8/finance/spark?symbols=${part.map(p => encodeURIComponent(p.y)).join(',')}&range=1d&interval=15m`);
