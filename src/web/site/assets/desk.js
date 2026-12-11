@@ -288,7 +288,7 @@
   const SYMS = {}, T24 = {};
   async function symList(ex) {
     if (SYMS[ex]) return SYMS[ex];
-    const key = 'rd-syms2-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains markets (2: NAS100, 30 Nov 2026)
+    const key = 'rd-syms3-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains markets (2: NAS100, 30 Nov 2026; 3: XAUUSD, 11 Dec)
     try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.at < 6 * HOUR && c.list.length) return (SYMS[ex] = c.list); } catch (e) { /* none */ }
     const list = await EX[ex].symbols();
     try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch (e) { /* too big or private */ }
