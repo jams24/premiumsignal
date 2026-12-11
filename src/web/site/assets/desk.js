@@ -88,7 +88,7 @@
   const FXFUT = { EURUSD: '6E', GBPUSD: '6B', USDJPY: '6J', AUDUSD: '6A', NZDUSD: '6N', USDCAD: '6C', USDCHF: '6S', USDMXN: '6M', XAUUSD: 'GC' };
   // spot gold on the FX feed (site/fx.js): the XAU/USD forex charts show, from Dukascopy (Yahoo has no spot gold)
   const GOLD = { XAUUSD: 1 };
-  const GOLDTIP = 'Spot gold (XAU/USD): the price forex brokers and TradingView’s OANDA / FX gold charts show (bid side). Dukascopy’s feed through our server: each finished candle within ~10 s, the minute in progress from Swissquote’s live quote. Shut at the weekend and in the daily 22:00–23:00 UTC break (21:00 in summer) like a broker. Daily candles end 00:00 UTC (brokers’ end 17:00 New York, so their daily high / low can differ). Volume: COMEX gold futures (GC). Chart and paper trades only; the gold perpetual XAUUSDT (Binance / Bybit) is a separate market that also trades at the weekend.';
+  const GOLDTIP = 'Spot gold (XAU/USD): the price forex brokers and TradingView’s gold charts show — the middle of the buy and sell price, like TradingView’s “Gold Spot / U.S. Dollar” (Pyth), within a few cents. Dukascopy’s feed through our server: each finished candle within ~10 s, the minute in progress from Swissquote’s live quote. Shut at the weekend and in the daily 22:00–23:00 UTC break (21:00 in summer) like a broker. Daily candles end 00:00 UTC (brokers’ end 17:00 New York, so their daily high / low can differ). Volume: COMEX gold futures (GC). Chart and paper trades only; the gold perpetual XAUUSDT (Binance / Bybit) is a separate market that also trades at the weekend.';
   // index futures on the FX feed (site/fx.js): the chart IS the CME future (its own volume), from a free feed ~10 min behind
   const FXIDX = { NAS100: 'NQ' };
   const IDXTIP = 'CME E-mini Nasdaq-100 futures (NQ, front month) — the free stand-in for a US100 / NAS100 cash CFD. It sits a little above the cash index and jumps when it rolls to the next quarter’s contract. The free CME feed is about 10 minutes behind: use it for replay, backtests and levels; for live prices or trading use QQQUSDT (Binance / Bybit), which moves with it. Chart and paper trades only.';
@@ -288,7 +288,7 @@
   const SYMS = {}, T24 = {};
   async function symList(ex) {
     if (SYMS[ex]) return SYMS[ex];
-    const key = 'rd-syms3-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains markets (2: NAS100, 30 Nov 2026; 3: XAUUSD, 11 Dec)
+    const key = 'rd-syms4-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains or changes markets (2: NAS100, 30 Nov 2026; 3: XAUUSD, 11 Dec; 4: XAUUSD 3 decimals, 11 Dec)
     try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.at < 6 * HOUR && c.list.length) return (SYMS[ex] = c.list); } catch (e) { /* none */ }
     const list = await EX[ex].symbols();
     try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch (e) { /* too big or private */ }
@@ -1022,7 +1022,14 @@
   }
   // a fresh coin / timeframe always re-fits the price axis: dragging the chart up or down switches the axis's auto-fit off,
   // and a new coin at another price would then sit outside the old range (a blank chart until a reload)
-  function showRecent() { const n = S.bars.length; cs.priceScale().applyOptions({ autoScale: true }); chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (phone() ? 90 : 160)), to: n + 10 }); fitUI(); }
+  // the newest candles at TradingView's default size: 6 px a candle and 10 empty candles on the right whatever the screen
+  // width (a fixed 160 candles made them ~10 px wide on a big screen); phones keep the last 90 candles
+  function showRecent() {
+    const n = S.bars.length, ts = chart.timeScale(); cs.priceScale().applyOptions({ autoScale: true });
+    if (phone()) ts.setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 10 });
+    else { ts.applyOptions({ barSpacing: 6 }); ts.scrollToPosition(10, false); }
+    fitUI();
+  }
   // "Auto" on the price axis while the auto-fit is off (after a drag up / down or a squeeze of the axis): one click re-fits
   const fitBtn = document.createElement('button');
   fitBtn.type = 'button'; fitBtn.className = 'dk-autofit'; fitBtn.hidden = true; fitBtn.textContent = 'Auto';
@@ -2357,12 +2364,32 @@
       g.fillStyle = COL.text; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(txt, lx + 5, ly + 0.5);
     }
   }
+  // countdown to the candle's close just under the price label, like TradingView's: mm:ss, hh:mm:ss, then days. Live charts
+  // only (hidden in a replay, and while a market is shut: its newest candle has already ended)
+  const CD_GAP = 17;   // the price label's height with the 11 px axis font
+  function cdText() {
+    if (R.on || !S.bars.length) return '';
+    const b = S.bars[S.bars.length - 1], left = nextB(b[0], U.tf) - Date.now();
+    if (!(left > 0)) return '';
+    const t = Math.floor(left / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), p = v => String(v).padStart(2, '0');
+    return d >= 1 ? `${d}d ${h}h` : h >= 1 ? `${p(h)}:${p(m)}:${p(t % 60)}` : `${p(m)}:${p(t % 60)}`;
+  }
+  const cdCol = () => { const b = S.bars[S.bars.length - 1], o = candleOpts(); return b && b[4] < b[1] ? o.downColor : o.upColor; };
+  const lightCol = c => { const m = /^#([0-9a-f]{6})$/i.exec(c || ''); if (!m) return false; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) > 170; };
+  const CDV = {
+    coordinate() { const b = S.bars[S.bars.length - 1], y = b ? cs.priceToCoordinate(b[4]) : null; return y == null ? -999 : y + CD_GAP; },
+    text: () => cdText(), visible: () => !!cdText(), tickVisible: () => false,
+    backColor: () => cdCol(), textColor: () => (lightCol(cdCol()) ? '#131722' : '#ffffff'),
+  };
+  let cdWas = '';
+  setInterval(() => { if (document.hidden) return; const t = cdText(); if (t !== cdWas) { cdWas = t; prim.req(); } }, 1000);
   const prim = {
     _p: null,
     attached(p) { this._p = p; }, detached() { this._p = null; },
     req() { if (this._p) this._p.requestUpdate(); },
     updateAllViews() { /* drawn from state */ },
     paneViews() { return VIEWS; },
+    priceAxisViews() { return [CDV]; },
   };
   const VIEWS = [
     { zOrder: () => 'bottom', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(s => { if (U.vp && volOK()) { s.context.save(); drawVP(s.context, s.mediaSize.width); s.context.restore(); } else if (VPM.X) VPM.clear(); if (U.smcFvg && FVGS && !X.smcOff) { s.context.save(); drawFVG(s.context, s.mediaSize.width); s.context.restore(); } if (smcAny() && !X.smcOff) drawSMC(s.context, s.mediaSize.width); xDraw(s.context, s.mediaSize.width, 'bottom'); }) }) },
@@ -3502,7 +3529,7 @@
   const WLD = {};
   const saveWL = () => { store.set('rd-wl-v1', WL); emit('watchlist', WL); };
   const exFor = s => { for (const ex of [U.ex, 'binance', 'bybit', 'fx']) if (SYMS[ex] && SYMS[ex].some(x => x.s === s)) return ex; return /USDT$/.test(s) ? (U.ex === 'fx' ? 'binance' : U.ex) : 'fx'; };
-  const wlDec = (s, px) => (exFor(s) === 'fx' ? (FXIDX[s] || GOLD[s] ? 2 : /JPY$|^DXY$/.test(s) ? 3 : 5) : px >= 100 ? 2 : px >= 1 ? 4 : 6);
+  const wlDec = (s, px) => (exFor(s) === 'fx' ? (FXIDX[s] ? 2 : GOLD[s] || /JPY$|^DXY$/.test(s) ? 3 : 5) : px >= 100 ? 2 : px >= 1 ? 4 : 6);
   function renderWatch() {
     $('[data-watch]').innerHTML = WL.map(s => { const d = WLD[s]; return `<div class="wl-row${s === U.sym ? ' on' : ''}" data-s="${esc(s)}"><b>${esc(coin(s))}${X.wlMark ? X.wlMark(s) : ''}</b><span class="mono">${d ? fp(d.px, wlDec(s, d.px)) : '…'}</span><span class="chg ${d && d.chg < 0 ? 'down' : 'up'}">${d ? pct(d.chg) : ''}</span></div>`; }).join('') || '<p class="wl-note">Your watchlist is empty.</p>';
   }

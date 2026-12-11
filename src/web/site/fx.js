@@ -51,7 +51,7 @@ const PAIRS = new Map(LIST.map(([s, y, name, fut]) => [s, { s, y, name, d: /JPY$
 PAIRS.set('NAS100', { s: 'NAS100', y: 'NQ=F', name: 'Nasdaq 100 (US100, NDX) · CME futures NQ, ~10 min delayed', d: 2, k: '0.25', fut: 'NQ', F: null, vol: true, idx: true, cat: 'Index' });
 // Spot gold (added 11 Dec 2026): the XAU/USD forex traders chart. Brokers quote it, not an exchange, and Yahoo dropped
 // XAUUSD=X, so its prices come from Dukascopy (a Swiss forex bank) — see "spot gold" below. Volume: COMEX gold futures (GC).
-PAIRS.set('XAUUSD', { s: 'XAUUSD', duka: 'XAU/USD', sq: 'XAU/USD', name: 'Gold / US dollar (spot gold, forex XAU/USD)', d: 2, k: '0.01', fut: 'GC',
+PAIRS.set('XAUUSD', { s: 'XAUUSD', duka: 'XAU/USD', sq: 'XAU/USD', name: 'Gold / US dollar (spot gold, forex XAU/USD)', d: 3, k: '0.001', fut: 'GC',
   F: { s: 'GC', y: 'GC=F', d: 8, vol: true }, cat: 'Metals' });
 
 // desk timeframe → Yahoo interval, how far back Yahoo keeps it, and how candles are bucketed
@@ -167,11 +167,13 @@ function dedupe(rows) {
 }
 
 // ---------------------------------------------------------------- spot gold (XAU/USD)
-// Prices: Dukascopy's chart feed (the one its own web charts use), BID side like forex charts: finished candles of every
+// Prices: Dukascopy's chart feed (the one its own web charts use), the MIDDLE of its bid and ask candles — TradingView's
+// "Gold Spot / U.S. Dollar" (Pyth) matched to cents on a checked candle (9 Dec 04:30 30m: O/C +0.001/+0.006; bid alone sat
+// $0.25 under, ask $0.25 over). Finished candles of every
 // size back to ~2003, a finished minute within ~10 s, nothing at the weekend or in the daily 22:00–23:00 UTC break (21:00
 // in summer) — the same shape as a broker's chart. It sends no forming candle, so the newest candle is built here from the
-// finished minutes in it plus, for the minute in progress, Swissquote's public live quote (bid; within ~$0.30 of
-// Dukascopy's in a check on 11 Dec 2026), sampled when viewers ask. Days on 00:00 UTC like the rest of the desk (brokers'
+// finished minutes in it plus, for the minute in progress, Swissquote's public live quote (mid of bid / ask; within ~$0.30
+// of Dukascopy's in a check on 11 Dec 2026), sampled when viewers ask. Days on 00:00 UTC like the rest of the desk (brokers'
 // daily candles end 17:00 New York). Volume comes from the GC future in klines below, for the windows Yahoo keeps.
 function makeQueue(max) {
   let run = 0; const wait = [];
@@ -196,14 +198,20 @@ function getText(url, headers) {
 const DIV = { '1m': '1MIN', '5m': '5MIN', '15m': '15MIN', '30m': '30MIN', '1H': '1HOUR', '4H': '4HOUR', '1D': '1DAY', '1W': '1DAY', '1M': '1DAY' };
 const DUKA = 'https://freeserv.dukascopy.com/2.0/?path=chart/', DREF = { Referer: DUKA + 'index' };
 // one call: up to `limit` (≤ 5,000) finished candles from ts forward (N, open time ≥ ts) or back (P, ≤ ts), oldest first
-function duka(P, iv, ts, dir, limit, ttl) {
-  return remember(`d|${P.duka}|${iv}|${dir}|${ts}|${limit}`, ttl, async () => {
-    const txt = await getText(`${DUKA}json3&splits=true&stocks=true&time_direction=${dir}&jsonp=_cb&offer_side=B&instrument=${encodeURIComponent(P.duka)}&interval=${iv}&timestamp=${Math.round(ts)}&limit=${limit}`, DREF);
+function dukaSide(P, iv, ts, dir, limit, side) {
+  return getText(`${DUKA}json3&splits=true&stocks=true&time_direction=${dir}&jsonp=_cb&offer_side=${side}&instrument=${encodeURIComponent(P.duka)}&interval=${iv}&timestamp=${Math.round(ts)}&limit=${limit}`, DREF).then(txt => {
     const m = /_cb\((\[[\s\S]*\])\)/.exec(txt);
     if (!m) throw new Error('The gold feed answered oddly');
+    return new Map(JSON.parse(m[1]).map(x => [+x[0], x.map(Number)]));
+  });
+}
+function duka(P, iv, ts, dir, limit, ttl) {
+  return remember(`d|${P.duka}|${iv}|${dir}|${ts}|${limit}`, ttl, async () => {
+    const [B, A] = await Promise.all([dukaSide(P, iv, ts, dir, limit, 'B'), dukaSide(P, iv, ts, dir, limit, 'A')]);
     const f = 10 ** P.d, rd = v => Math.round(v * f) / f, out = [];
-    for (const x of JSON.parse(m[1])) {
-      const [t, o, h, l, c] = x.map(Number);
+    for (const [t, b] of B) {
+      const a = A.get(t); if (!a) continue;   // a candle only one side has (rare, at the edges): left out
+      const [o, h, l, c] = [1, 2, 3, 4].map(i => (b[i] + a[i]) / 2);
       if (!(t > 0 && o > 0 && h > 0 && l > 0 && c > 0)) continue;
       out.push([t, rd(o), rd(Math.max(o, h, c)), rd(Math.min(o, l, c)), rd(c), 0]);
     }
@@ -222,14 +230,14 @@ async function dukaPage(P, iv, ts, dir, need, ttl) {
   }
   return dedupe(rows);
 }
-// Swissquote's live quote (bid), shared for 1.5 s
+// Swissquote's live quote (mid of bid / ask), shared for 1.5 s
 function sqQuote(P) {
   return remember('sq|' + P.s, 1500, async () => {
     const j = JSON.parse(await getText(`https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${P.sq}`, { Accept: 'application/json' }));
     const x = (Array.isArray(j) && (j.find(z => z.topo && z.topo.platform === 'SwissquoteLtd') || j[0])) || null;
     const pr = x && x.spreadProfilePrices && (x.spreadProfilePrices.find(z => z.spreadProfile === 'prime') || x.spreadProfilePrices[0]);
-    if (!pr || !(pr.bid > 0)) throw new Error('no quote');
-    return { bid: +pr.bid, ts: +x.ts || 0 };
+    if (!pr || !(pr.bid > 0) || !(pr.ask >= pr.bid)) throw new Error('no quote');
+    return { bid: (+pr.bid + +pr.ask) / 2, ts: +x.ts || 0 };   // bid = the mid here
   });
 }
 // the minute in progress from Swissquote samples, while the market trades. `mins` = the newest finished minutes. Shown
