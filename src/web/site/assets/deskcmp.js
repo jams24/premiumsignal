@@ -430,7 +430,7 @@
       if (I.hilo) one(() => { PAINT.hilo(g, W, { bars: C.bars, ts: ch.timeScale(), p2y, fp: fpc, covers: () => PAINT.covers(box, [$('.cmp-bar', pane), pickEl, ipop, sumEl], [lgEl]) }); DRAWN.hilo = true; });
       if (I.sess && RD.sessPaint) one(() => { DRAWN.sess = RD.sessPaint(g, W, 'top', sctx()); });
       if (I.tline && C.TL) one(() => { DRAWN.tl = PAINT.tl(g, W, { ts: ch.timeScale(), bars: C.bars, lines: C.TL, t2l, p2y, fp: fpc }); });
-      const pd = pdNow(); if (pd) one(() => { PAINT.pd(g, W, { pd, all: I.pdhlAll, t2x, p2y, fp: fpc }); DRAWN.pd = true; });
+      const pd = pdNow(); if (pd) one(() => { PAINT.pd(g, W, { pd, all: I.pdhlAll, t2x, p2y, fp: fpc, ph: box.clientHeight - ch.timeScale().height() }); DRAWN.pd = true; });
       if (I.bt && C.ex !== 'fx') one(() => { BTc.draw(g); DRAWN.bt = BTc.hits.length; }); else if (BTc.hits.length) BTc.clearHits();
       if (I.poi && C.rd) one(() => C.rd.draw(g, W, 'top'));
       ext(g, W, z, one);

@@ -2330,7 +2330,7 @@
       pdCheck();   // more candles loaded (scrolled back) while this was on its way
     }).catch(() => { if (PDBUSY === busy) { PDBUSY = ''; PDFAIL = { key, at: Date.now() }; } });
   }
-  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, all: U.pdhlAll, t2x, p2y, fp }); }
+  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, all: U.pdhlAll, t2x, p2y, fp, ph: paneH() }); }
   function paintPD(g, W, o) {
     const pd = o.pd, t2x = o.t2x, p2y = o.p2y, fp = o.fp, past = !!(o.all && pd.past && pd.past.length);
     g.font = '600 10px "Geist Mono", ui-monospace, monospace';
@@ -2350,8 +2350,12 @@
     }
     // today's: from yesterday's open to now — or, with the earlier days drawn, from today's open (each day its own pair)
     const xa = t2x(past ? pd.d0 : pd.t), x0 = xa == null ? 0 : Math.max(0, xa); if (x0 >= W) return;
+    const PH = o.ph > 0 ? o.ph : Infinity;
     for (const [p, name] of [[pd.h, 'PDH'], [pd.l, 'PDL']]) {
       const y = p2y(p); if (y == null) continue;
+      // above / below the view (a big day: 11 Dec BTC's PDH sat 3,000 over price): a tag on that edge so it's never out of
+      // sight; one row in from the edge, clear of the structure lines' Strong / Weak tag there
+      if (y < 0 || y > PH) { const top = y < 0; label(g, (top ? '▲ ' : '▼ ') + name + ' ' + fp(p), W - 4, top ? 30 : PH - 28, COL.pri, 'right', COL.bg); continue; }
       g.strokeStyle = hexA(COL.pri, 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
       label(g, name + ' ' + fp(p), W - 4, y + (name === 'PDH' ? -9 : 9), COL.pri, 'right', COL.bg);   // solid: readable over the newest candles
     }
