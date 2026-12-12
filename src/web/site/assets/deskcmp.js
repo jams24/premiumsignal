@@ -30,7 +30,7 @@
   // the sub-settings (VP range, big-trade size, SMC Recent / Whole chart, A+ / RD / trade-mark / NY plan options): this chart's own,
   // starting from the main chart's (Same as main copies them again)
   const SUBS = () => { const N = Object.assign({ sell: true, buy: true, thin: true, today: true, days: 90, risk: 50 }, RD.store.get('rd-nyo-v1', null) || {}, window.__rdNyo ? window.__rdNyo.P : {});
-    return { smcAll: !!U.smcAll, smcTaken: U.smcTaken !== false, btMin: U.btMin || 'auto', vpMode: U.vpMode === 'day' ? 'day' : 'vis', aplusDone: U.aplusDone !== false, poiAll: !!U.poiAll,
+    return { smcAll: !!U.smcAll, smcTaken: U.smcTaken !== false, btMin: U.btMin || 'auto', vpMode: U.vpMode === 'day' ? 'day' : 'vis', vpLook: U.vpLook === 'classic' ? 'classic' : 'desk', vpPrev: U.vpPrev === 'vol' || U.vpPrev === 'tpo' ? U.vpPrev : 'off', aplusDone: U.aplusDone !== false, poiAll: !!U.poiAll,
       winsAp: U.winsAp !== false, winsRd: U.winsRd !== false, winsLoss: !!U.winsLoss, nySell: N.sell !== false, nyBuy: N.buy !== false, nyThin: N.thin !== false, nyToday: N.today !== false,
       nyDays: [30, 90, 180, 365].includes(+N.days) ? +N.days : 90, nyRisk: +N.risk > 0 ? +N.risk : 50 }; };
   for (const [k, v] of Object.entries(SUBS())) if (!(k in I)) I[k] = v;
@@ -62,6 +62,8 @@
     { opt: 'btMin', parent: 'bt', label: 'Size', aria: 'Big trade size', tip: 'Auto: about 40 orders an hour for this coin (at most 4 a candle), or a fixed $ size.', vals: [['auto', 'Auto'], ['50000', '$50k'], ['250000', '$250k'], ['1000000', '$1M']] },
     ['vp', 'Volume profile', 'How much traded at each price, as rows; POC = the fullest row, VAH / VAL = the 70% value area. Range: the candles in view, or each day on its own (1H charts and lower).'],
     { opt: 'vpMode', parent: 'vp', label: 'Range', aria: 'Volume profile range', vals: [['vis', 'Candles in view'], ['day', 'Each day']] },
+    { opt: 'vpLook', parent: 'vp', label: 'Colours', aria: 'Volume profile colours', tip: 'Buy / sell: rows split into market buys (green) and sells (red), pink POC. Classic: TradingView\'s session-profile look, grey rows, red POC line, blue VAH / VAL lines.', vals: [['desk', 'Buy / sell'], ['classic', 'Classic']] },
+    { opt: 'vpPrev', parent: 'vp', label: 'Yesterday', aria: 'Yesterday\'s levels', tip: 'Yesterday\'s POC and value area carried across today as dashed lines, labelled pPOC / pVAH / pVAL (1H charts and below), from its volume profile or its TPO profile (time at each price, 30-minute periods). With Each day, today\'s own lines get dPOC / dVAH / dVAL.', vals: [['off', 'Off'], ['vol', 'Volume'], ['tpo', 'Time (TPO)']] },
     ['ema20', 'EMA 20'], ['ema50', 'EMA 50'], ['ema200', 'EMA 200'],
     ['hilo', 'High / low of the candles in view'],
     ['pdhl', 'Previous day high / low (PDH / PDL)', 'Yesterday\'s high and low (UTC days) of this chart\'s coin. In a replay: the day before the replay clock. Not shown on 1W / 1M.'],
@@ -152,7 +154,7 @@
     OFc = ofMake(Object.assign({}, host, { ind: () => ({ of: I.of && C.on, cvd: I.cvd, ofAbs: I.ofAbs }), marks: () => marks(), layout: () => cLayout() }));
     RSIc = rsiMake(Object.assign({}, host, { ind: () => ({ rsi: I.rsi && C.on }), layout: () => cLayout() }));
     BTc = btMake(Object.assign({}, host, { ind: () => ({ bt: I.bt && C.on, btMin: I.btMin || 'auto' }), req: () => prim.req(), hover: () => C.hp, exName: () => api(C.ex).name }));
-    VPc = vpMake(Object.assign({}, host, { ind: () => ({ vpMode: I.vpMode }), vb: b => OFc.vb(b) }));
+    VPc = vpMake(Object.assign({}, host, { ind: () => ({ vpMode: I.vpMode, vpLook: I.vpLook, vpPrev: I.vpPrev }), vb: b => OFc.vb(b), req: () => prim.req(), ph: () => box.clientHeight - ch.timeScale().height() }));
     for (const k in EMAS) es[k] = ch.addSeries(LC.LineSeries, { color: EMAS[k][1], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: !!I[k] });
     mk = typeof LC.createSeriesMarkers === 'function' ? LC.createSeriesMarkers(cs, []) : null;
     cs.attachPrimitive(prim);
@@ -553,7 +555,7 @@
     else if (k === 'vp') prim.req();
     else if (k === 'poi' || k === 'aplus' || k === 'wins' || k === 'nyo') { extLoad(); marks(); prim.req(); }
     else if (k === 'tmarks') { marks(); prim.req(); }
-    else if (k === 'btMin' || k === 'vpMode' || k === 'smcTaken' || k === 'aplusDone') prim.req();
+    else if (k === 'btMin' || k === 'vpMode' || k === 'vpLook' || k === 'vpPrev' || k === 'smcTaken' || k === 'aplusDone') prim.req();
     else if (k === 'pdhlAll') { pdCheck(); prim.req(); }
     else if (k === 'poiAll' || k === 'winsAp' || k === 'winsRd' || k === 'winsLoss') {
       if (k === 'poiAll' && C.rd && C.rd.M.out) { C.rd.M.n = -1; C.rd.analyze(); }   // the hours filter runs inside the read: read again

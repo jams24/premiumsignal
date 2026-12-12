@@ -43,7 +43,7 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } },
   };
-  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
+  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', vpLook: 'desk', vpPrev: 'off', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
     lg: 'all', tmarks: true, magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
   if (!TF[U.tf]) U.tf = '15m';
   // frozen trend lines, per exchange | coin | timeframe: { at (when drawn: the clock), tf, last (newest candle used), atr, lines }
@@ -912,29 +912,101 @@
   // candle, like a session profile; 1H charts and below). Built from the chart's candles: a 1m chart's profile is finer.
   // vpMake(H): one chart's volume profile. H = the chart: { chart, bars(), tf(), ex(), ind() (vpMode), p2y(p), vb(bar) ([volume,
   // market buys] or null), fp(v), legend() }
+  // Colours (vpLook): Buy / sell (the desk's) or Classic (TradingView's session profile look: grey rows, red POC, blue VAH / VAL).
+  // Yesterday (vpPrev, 1H charts and below): the day before's POC / VAH / VAL carried across today as dashed lines, labelled
+  // pPOC / pVAH / pVAL, from its volume profile (100 rows) or its TPO profile (time at each price: 30-minute periods, 100 rows,
+  // 70% value area), the two levels traders quote as "prev POC" / "prev VA". Each day: today's own lines get dPOC / dVAH / dVAL
+  // (developing: they move until the day ends).
   function vpMake(H) {
     let VPX = null, vpSig = '', vpRq = null;   // the profile the legend reads: { poc, vah, val, day } · its last numbers · legend refresh
+    let PV = { key: '', v: null };   // yesterday's levels, kept until the candles they come from change
     const vpCol = () => isLight() ? '#c026d3' : '#e879f9';
-    function vpBuild(i0, i1, lo, hi, N) {
+    const classic = () => H.ind().vpLook === 'classic';
+    const pocCol = () => classic() ? '#f23645' : vpCol();   // Classic: TradingView's red POC and blue value area
+    const vaHex = () => classic() ? (isLight() ? '#2962ff' : '#5b8def') : COL.muted;
+    function vaOf(tot, N, lo, bw, tpo) {   // the fullest row (TPO ties: the one nearest the middle) and the 70% around it
+      const mid = (N - 1) / 2; let poc = 0, sum = 0;
+      for (let j = 0; j < N; j++) { sum += tot[j]; if (tot[j] > tot[poc] || (tpo && tot[j] === tot[poc] && Math.abs(j - mid) < Math.abs(poc - mid))) poc = j; }
+      if (!(sum > 0)) return null;
+      let up = poc, dn = poc, va = tot[poc];
+      while (va < 0.7 * sum && (up < N - 1 || dn > 0)) { const a = up < N - 1 ? tot[up + 1] : -1, c = dn > 0 ? tot[dn - 1] : -1; if (a >= c) va += tot[++up]; else va += tot[--dn]; }
+      return { poc, up, dn, max: tot[poc], pocP: lo + (poc + 0.5) * bw, vah: lo + (up + 1) * bw, val: lo + dn * bw };
+    }
+    function vpBuild(i0, i1, lo, hi, N, arr) {   // arr: other candles than the chart's (yesterday's levels)
       const bw = (hi - lo) / N, tot = new Float64Array(N), buy = new Float64Array(N), sell = new Float64Array(N); let split = false;   // a candle without the split counts in tot only
+      const B = arr || H.bars();
       for (let i = i0; i <= i1; i++) {
-        const b = H.bars()[i], v = b[5]; if (!(v > 0)) continue;
+        const b = B[i], v = b[5]; if (!(v > 0)) continue;
         const f = H.vb(b), share = f ? f[1] / f[0] : null; if (f) split = true;
         const x = Math.max(0, Math.min(N - 1, Math.floor((b[3] - lo) / bw))), y = Math.max(0, Math.min(N - 1, Math.floor((b[2] - lo) / bw))), k = v / (y - x + 1);
         for (let j = x; j <= y; j++) { tot[j] += k; if (share != null) { buy[j] += k * share; sell[j] += k * (1 - share); } }
       }
-      let poc = 0, sum = 0; for (let j = 0; j < N; j++) { sum += tot[j]; if (tot[j] > tot[poc]) poc = j; }
-      if (!(sum > 0)) return null;
-      let up = poc, dn = poc, va = tot[poc];
-      while (va < 0.7 * sum && (up < N - 1 || dn > 0)) { const a = up < N - 1 ? tot[up + 1] : -1, c = dn > 0 ? tot[dn - 1] : -1; if (a >= c) va += tot[++up]; else va += tot[--dn]; }
-      return { lo, bw, N, tot, buy, sell, split, poc, up, dn, max: tot[poc], pocP: lo + (poc + 0.5) * bw, vah: lo + (up + 1) * bw, val: lo + dn * bw };
+      const V = vaOf(tot, N, lo, bw, false);
+      return V && Object.assign({ lo, bw, N, tot, buy, sell, split }, V);
+    }
+    function tpoBuild(i0, i1, lo, hi, N, per, arr) {   // TPO: each period (30 min) marks every row its range touched
+      const B = arr || H.bars(), bw = (hi - lo) / N, tot = new Float64Array(N);
+      for (let i = i0; i <= i1;) {
+        const p = Math.floor(B[i][0] / per); let ph = -Infinity, pl = Infinity;
+        for (; i <= i1 && Math.floor(B[i][0] / per) === p; i++) { if (B[i][2] > ph) ph = B[i][2]; if (B[i][3] < pl) pl = B[i][3]; }
+        const x = Math.max(0, Math.min(N - 1, Math.floor((pl - lo) / bw))), y = Math.max(0, Math.min(N - 1, Math.floor((ph - lo) / bw)));
+        for (let j = x; j <= y; j++) tot[j]++;
+      }
+      return vaOf(tot, N, lo, bw, true);
+    }
+    // Yesterday = the UTC day before the newest candle's (in a replay: before the replay day), read from its own 5-minute
+    // candles, fetched once: the same numbers on every timeframe, and a 1m chart needn't have yesterday loaded.
+    let PVC = { dk: '', bars: null, day: null, busy: '', failAt: 0 };
+    function prevLevels() {   // { mode, day, s (today's first candle on the chart), poc, vah, val }
+      const mode = H.ind().vpPrev; if (mode !== 'vol' && mode !== 'tpo') return null;
+      const B = H.bars(), n = B.length; if (!n || TF[H.tf()].ms > HOUR) return null;
+      const dN = Math.floor(B[n - 1][0] / DAY); let s = n - 1; while (s > 0 && Math.floor(B[s - 1][0] / DAY) === dN) s--;
+      const dk = [H.ex(), H.sym(), dN].join('|');
+      if (PVC.dk !== dk || (!PVC.bars && PVC.failAt && Date.now() - PVC.failAt > 60e3)) { if (PVC.busy !== dk) pvLoad(dk, dN); return null; }
+      if (PV.key !== dk + '|' + mode) {
+        const D = PVC.bars; let P = null;
+        if (D && D.length) {
+          let lo = Infinity, hi = -Infinity; for (const b of D) { if (b[3] < lo) lo = b[3]; if (b[2] > hi) hi = b[2]; }
+          if (hi > lo) P = mode === 'tpo' ? tpoBuild(0, D.length - 1, lo, hi, 100, 30 * MIN, D) : vpBuild(0, D.length - 1, lo, hi, 100, D);
+        }
+        PV = { key: dk + '|' + mode, v: P ? { mode, day: PVC.day, poc: P.pocP, vah: P.vah, val: P.val } : null };
+      }
+      return PV.v && Object.assign({ s }, PV.v);
+    }
+    async function pvLoad(dk, dN) {
+      PVC.busy = dk; let bars = null, day = null, failed = false;
+      try {
+        for (let back = 1; back <= 4 && !bars; back++) {   // the last day with trading before it (FX / gold: Monday's is Friday)
+          const d0 = (dN - back) * DAY, k = await fetchRange(H.sym(), '5m', d0, d0 + DAY, H.ex());
+          if (k.length >= 12) { bars = k; day = d0; }
+        }
+      } catch (e) { failed = true; }
+      if (PVC.busy !== dk) return;   // the chart moved to another coin or day meanwhile
+      PVC = { dk, bars, day, busy: '', failAt: failed ? Date.now() : 0 }; PV = { key: '', v: null };
+      if (H.req) H.req(); H.legend();
+    }
+    function vpPrevDraw(g, W) {
+      const L = prevLevels(); if (!L) return;
+      const ts = H.chart.timeScale(), half = (ts.options().barSpacing || 6) / 2, xa = ts.logicalToCoordinate(L.s);
+      const x0 = xa == null ? 0 : Math.max(0, xa - half); if (x0 > W - 60) return;
+      g.textAlign = 'left';   // label() lays its text out from the left
+      const PH = H.ph ? H.ph() : Infinity;
+      for (const [p, name, isPoc] of [[L.vah, 'pVAH', false], [L.poc, 'pPOC', true], [L.val, 'pVAL', false]]) {
+        const y = H.p2y(p); if (y == null) continue;
+        const c = isPoc ? pocCol() : vaHex();
+        // yesterday's POC above / below the view: a tag on that edge, one row in from the PDH / PDL edge tag
+        if (y < 0 || y > PH) { if (isPoc) { const top = y < 0; label(g, `${top ? '▲' : '▼'} pPOC ${H.fp(p)}`, W - 4, top ? 48 : PH - 46, c, 'right', COL.bg); } continue; }
+        g.strokeStyle = hexA(c, isPoc ? 0.8 : 0.7); g.lineWidth = isPoc ? 1.25 : 1; g.setLineDash([6, 4]);
+        g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke(); g.setLineDash([]);
+        label(g, `${name} ${H.fp(p)}${L.mode === 'tpo' ? ' TPO' : ''}`, W - 4, y - 9, c, 'right');
+      }
     }
     function vpRows(g, P, x0, wMax, toLeft) {   // the rows: buy part then sell part, from x0 (rightwards, or leftwards from x0)
       for (let j = 0; j < P.N; j++) {
         if (!P.tot[j]) continue;
         const ya = H.p2y(P.lo + j * P.bw), yb = H.p2y(P.lo + (j + 1) * P.bw); if (ya == null || yb == null) continue;
         const y = Math.min(ya, yb) + 0.5, h = Math.max(1, Math.abs(ya - yb) - 1), w = wMax * P.tot[j] / P.max, a = j >= P.dn && j <= P.up ? 0.5 : 0.22, xs = toLeft ? x0 - w : x0;
-        if (P.split) {   // buys, sells, then any volume without the split (grey)
+        if (P.split && !classic()) {   // buys, sells, then any volume without the split (grey)
           const wb = w * P.buy[j] / P.tot[j], wsl = w * P.sell[j] / P.tot[j], wn = w - wb - wsl;
           g.fillStyle = hexA(COL.up, a); g.fillRect(xs, y, wb, h); g.fillStyle = hexA(COL.down, a); g.fillRect(xs + wb, y, wsl, h);
           if (wn > 0.5) { g.fillStyle = hexA(COL.muted, a + 0.12); g.fillRect(xs + wb + wsl, y, wn, h); }
@@ -945,8 +1017,9 @@
     const vpDays = () => H.ind().vpMode === 'day' && TF[H.tf()].ms <= HOUR;
     function drawVP(g, W) {
       VPX = null;
-      try { vpDraw(g, W); } finally {   // the legend follows when the numbers change (scroll, zoom, new candles)
-        const sig = VPX ? [VPX.poc, VPX.vah, VPX.val, VPX.day].join('|') : '';
+      try { vpDraw(g, W); if (VPX) vpPrevDraw(g, W); } finally {   // the legend follows when the numbers change (scroll, zoom, new candles)
+        const L = VPX && PV.v && PV.key ? PV.v : null;
+        const sig = VPX ? [VPX.poc, VPX.vah, VPX.val, VPX.day, L ? L.poc : ''].join('|') : '';
         if (sig !== vpSig) { vpSig = sig; if (!vpRq) vpRq = setTimeout(() => { vpRq = null; H.legend(); }, 0); }
       }
     }
@@ -967,10 +1040,15 @@
             if (P) {
               const xs = Math.max(x0, 0);   // a day that began off the left edge: its profile starts at the edge
               vpRows(g, P, xs, Math.min(Math.max(0, x1 - xs) * 0.45, xs > x0 ? 170 : 220), false);
-              const yp = H.p2y(P.pocP); if (yp != null) { g.strokeStyle = vpCol(); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, yp); g.lineTo(x1, yp); g.stroke(); }
-              g.strokeStyle = hexA(COL.muted, 0.55); g.lineWidth = 1; g.setLineDash([3, 3]);
+              const yp = H.p2y(P.pocP); if (yp != null) { g.strokeStyle = pocCol(); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, yp); g.lineTo(x1, yp); g.stroke(); }
+              g.strokeStyle = hexA(vaHex(), classic() ? 0.85 : 0.55); g.lineWidth = 1; if (!classic()) g.setLineDash([3, 3]);
               for (const p of [P.vah, P.val]) { const y = H.p2y(p); if (y != null) { g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke(); } }
               g.setLineDash([]);
+              if (b === n - 1 && H.ind().vpPrev && H.ind().vpPrev !== 'off') {   // the newest day: developing levels, named like traders say them
+                g.font = '600 9.5px "Geist Mono", ui-monospace, monospace'; g.textAlign = 'left'; g.textBaseline = 'middle';
+                const xl = Math.min(x1 + 4, W - 34);
+                for (const [p, txt, c] of [[P.vah, 'dVAH', vaHex()], [P.pocP, 'dPOC', pocCol()], [P.val, 'dVAL', vaHex()]]) { const y = H.p2y(p); if (y != null) { g.fillStyle = c; g.fillText(txt, xl, y); } }
+              }
               VPX = { poc: P.pocP, vah: P.vah, val: P.val, day: day * DAY };
             }
           }
@@ -984,11 +1062,11 @@
       const wMax = Math.min(W * (phone() ? 0.3 : 0.22), 260), xR = W - 2;
       vpRows(g, P, xR, wMax, true);
       const yp = H.p2y(P.pocP);
-      if (yp != null) { g.strokeStyle = hexA(vpCol(), 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, yp); g.lineTo(W, yp); g.stroke(); }
+      if (yp != null) { g.strokeStyle = hexA(pocCol(), 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, yp); g.lineTo(W, yp); g.stroke(); }
       g.font = '600 9.5px "Geist Mono", ui-monospace, monospace'; g.textAlign = 'right'; g.textBaseline = 'middle';
-      for (const [p, txt, c] of [[P.vah, 'VAH', COL.muted], [P.pocP, 'POC', vpCol()], [P.val, 'VAL', COL.muted]]) {
+      for (const [p, txt, c] of [[P.vah, 'VAH', vaHex()], [P.pocP, 'POC', pocCol()], [P.val, 'VAL', vaHex()]]) {
         const y = H.p2y(p); if (y == null) continue;
-        if (txt !== 'POC') { g.strokeStyle = hexA(COL.muted, 0.6); g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xR - wMax, y); g.lineTo(xR, y); g.stroke(); g.setLineDash([]); }
+        if (txt !== 'POC') { g.strokeStyle = hexA(vaHex(), 0.6); g.lineWidth = 1; if (!classic()) g.setLineDash([3, 3]); g.beginPath(); g.moveTo(xR - wMax, y); g.lineTo(xR, y); g.stroke(); g.setLineDash([]); }
         g.fillStyle = c; g.fillText(txt, xR - wMax - 4, y);
       }
       VPX = { poc: P.pocP, vah: P.vah, val: P.val, day: null };
@@ -997,11 +1075,13 @@
       if (H.ex() === 'fx' && !volOK(H.ex(), H.sym())) return `<span title="Spot FX has no shared volume. The main USD pairs (EUR/USD, GBP/USD, USD/JPY, AUD/USD, NZD/USD, USD/CAD, USD/CHF, USD/MXN) use their CME future’s volume; this pair has no busy future.">Volume profile: <b class="warn">no volume for ${esc(mktName(H.sym(), 'fx'))}</b></span>`;
       if (!VPX) return '';
       const note = H.ind().vpMode === 'day' && !vpDays() ? ' <em title="Each day needs a 1H chart or lower; this is the candles in view.">in view</em>' : VPX.day != null ? ` <em>${new Date(VPX.day).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })}</em>` : '';
-      return `<span title="Volume profile${VPX.day != null ? ' of the newest day on screen' : ' of the candles in view'}: POC = the price with the most volume, VA = the range holding 70% of it.${H.ex() === 'fx' ? ' ' + esc(fxVolTip(H.sym())) : ''}">POC <b class="vp-poc">${H.fp(VPX.poc)}</b> · VA <b>${H.fp(VPX.val)}–${H.fp(VPX.vah)}</b>${note}</span>`;
+      const L = prevLevels(), cl = classic() ? ' cl' : '';
+      const prev = L ? ` · <span title="Yesterday's (${new Date(L.day).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })}, from its 5-minute candles) ${L.mode === 'tpo' ? 'TPO (time at each price, 30-minute periods)' : 'volume'} profile, carried across today as dashed lines: pPOC, and pVAL–pVAH = its 70% value area.">yday POC <b class="vp-poc${cl}">${H.fp(L.poc)}</b> · VA <b>${H.fp(L.val)}–${H.fp(L.vah)}</b>${L.mode === 'tpo' ? ' <em>TPO</em>' : ''}</span>` : '';
+      return `<span title="Volume profile${VPX.day != null ? ' of the newest day on screen' : ' of the candles in view'}: POC = the price with the most volume, VA = the range holding 70% of it.${H.ex() === 'fx' ? ' ' + esc(fxVolTip(H.sym())) : ''}">POC <b class="vp-poc${cl}">${H.fp(VPX.poc)}</b> · VA <b>${H.fp(VPX.val)}–${H.fp(VPX.vah)}</b>${note}</span>${prev}`;
     }
-    return { draw: drawVP, legend: vpLegend, build: vpBuild, clear() { VPX = null; vpSig = ''; }, get X() { return VPX; } };   // clear: not drawn (no volume)
+    return { draw: drawVP, legend: vpLegend, build: vpBuild, tpo: tpoBuild, prev: prevLevels, clear() { VPX = null; vpSig = ''; }, get X() { return VPX; } };   // clear: not drawn (no volume)
   }
-  const VPM = vpMake({ chart, bars: () => S.bars, tf: () => U.tf, ex: () => U.ex, sym: () => U.sym, ind: () => U, p2y: p => p2y(p), vb: b => ofVB(b), fp: v => fp(v), legend: () => legend() });
+  const VPM = vpMake({ chart, bars: () => S.bars, tf: () => U.tf, ex: () => U.ex, sym: () => U.sym, ind: () => U, p2y: p => p2y(p), vb: b => ofVB(b), fp: v => fp(v), legend: () => legend(), req: () => prim.req(), ph: () => paneH() });
   const drawVP = VPM.draw, vpLegend = VPM.legend, vpBuild = VPM.build;
 
   function emaArr(n) { return emaOf(S.bars, n); }
@@ -3515,6 +3595,8 @@
     $$('[data-ind]').forEach(i => { i.checked = !!U[i.dataset.ind]; });
     $$('[data-act="btsz"]').forEach(b => { const on = b.dataset.v === String(U.btMin || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-act="vpm"]').forEach(b => { const on = b.dataset.v === (U.vpMode === 'day' ? 'day' : 'vis'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $$('[data-act="vpl"]').forEach(b => { const on = b.dataset.v === (U.vpLook === 'classic' ? 'classic' : 'desk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $$('[data-act="vpp"]').forEach(b => { const on = b.dataset.v === (U.vpPrev === 'vol' || U.vpPrev === 'tpo' ? U.vpPrev : 'off'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-btopts]').forEach(e => { e.hidden = !U.bt; }); $$('[data-vpopts]').forEach(e => { e.hidden = !U.vp; });
     $$('[data-act="pdd"]').forEach(b => { const on = b.dataset.v === (U.pdhlAll ? 'all' : 'today'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
     $$('[data-pdopts]').forEach(e => { e.hidden = !U.pdhl; });
@@ -3738,6 +3820,8 @@
       else if (act === 'pdd') { U.pdhlAll = a.dataset.v === 'all'; saveUI(); headUI(); pdCheck(); prim.req(); legend(); }
       else if (act === 'lgm') { if (!a.closest('[data-legend]') || e.detail === 0) setLg(a.dataset.v); }   // the legend's button acts on the press (keyboard: here)
       else if (act === 'vpm') { U.vpMode = a.dataset.v === 'day' ? 'day' : 'vis'; saveUI(); headUI(); prim.req(); legend(); }
+      else if (act === 'vpl') { U.vpLook = a.dataset.v === 'classic' ? 'classic' : 'desk'; saveUI(); headUI(); prim.req(); legend(); }
+      else if (act === 'vpp') { U.vpPrev = a.dataset.v === 'vol' || a.dataset.v === 'tpo' ? a.dataset.v : 'off'; saveUI(); headUI(); prim.req(); legend(); }
       else if (act === 'candles') { U.candles = a.dataset.v === 'mono' ? 'mono' : 'color'; saveUI(); headUI(); applyTheme(); }
       else if (act === 'ofbin') { symList('binance').then(l => { if (l.some(s => s.s === U.sym)) setSymbol(U.sym, 'binance'); else toast(mktName(U.sym) + ' is not listed on Binance futures, so there is no order flow for it here.'); }, () => setSymbol(U.sym, 'binance')); }
       else if (act === 'tmclr') clearTm();
@@ -3858,7 +3942,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (R.on) saveR(); saveAcctNow(); emit('hide'); } if (!document.hidden) pollLive(); });   // the live feed checks itself on return
 
   // ------------------------------------------------------------------ start
-  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
+  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get VPP() { return VPM.prev(); }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
     // the admin layer's handles (deskadmin.js loads after this file)
     ext: X, watchlist: () => WL.slice(), renderWatch, on: (n, f) => { (X.ev[n] = X.ev[n] || []).push(f); }, openAt, syncLines, setMarkers, openSheet, closeSheets, sideTab, openModal, closeModals,
     startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get WICKDRAWN() { return WICKDRAWN; }, wickEnd, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },

@@ -105,6 +105,7 @@
 .dk-legend .dk-wstory { flex-basis: 100%; color: var(--text); }
 .dk-legend .vp-poc { color: #e879f9; }
 :root[data-theme="light"] .dk-legend .vp-poc { color: #c026d3; }
+.dk-legend .vp-poc.cl, :root[data-theme="light"] .dk-legend .vp-poc.cl { color: #f23645; }
 .dk-smcall[hidden] { display: none; }
 .dk-hint { position: absolute; left: 50%; top: 10px; z-index: 6; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px);
   padding: 7px 8px 7px 12px; border: 1px solid color-mix(in oklab, var(--primary) 40%, transparent); border-radius: 10px; background: color-mix(in oklab, var(--panel) 92%, transparent);
