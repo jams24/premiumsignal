@@ -23,21 +23,63 @@
     return { out, dec: Math.max(0, -Math.floor(Math.log10(s) + 1e-9)) };
   }
 
+  // the desk's range volume profile (V tool) of candles i0..i1. FL = [[volume, market-buy volume], …] per candle (null: 1 each,
+  // no buy / sell split). Each candle's volume is spread evenly over the rows its high–low covers. POC = the fullest row; the value
+  // area = the POC plus the fuller neighbour, row by row, until it holds 70% of the volume. Shape: P = POC in the top 40% and
+  // ≥ 55% of the volume in the upper half, b = the mirror, D = anything else (the desk's rule).
+  function vrpCalc(C, FL, i0, i1, R) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = i0; i <= i1; i++) { lo = Math.min(lo, C[i][2]); hi = Math.max(hi, C[i][1]); }
+    if (!(hi > lo)) return null;
+    const w = (hi - lo) / R, tot = new Array(R).fill(0), buy = new Array(R).fill(0), sell = new Array(R).fill(0);
+    let vol = 0, bv = 0;
+    for (let i = i0; i <= i1; i++) {
+      const v = FL ? FL[i][0] : 1, b = FL ? FL[i][1] : v / 2; if (!(v > 0)) continue;
+      const x = Math.max(0, Math.min(R - 1, Math.floor((C[i][2] - lo) / w))), y = Math.max(0, Math.min(R - 1, Math.floor((C[i][1] - lo) / w))), k = 1 / (y - x + 1);
+      vol += v; bv += b;
+      for (let r = x; r <= y; r++) { tot[r] += v * k; buy[r] += b * k; sell[r] += (v - b) * k; }
+    }
+    let p = 0, sum = 0; for (let r = 0; r < R; r++) { sum += tot[r]; if (tot[r] > tot[p]) p = r; }
+    if (!(sum > 0)) return null;
+    let up = p, dn = p, va = tot[p];
+    while (va < 0.7 * sum && (up < R - 1 || dn > 0)) { const a = up < R - 1 ? tot[up + 1] : -1, c = dn > 0 ? tot[dn - 1] : -1; if (a >= c) va += tot[++up]; else va += tot[--dn]; }
+    let upv = 0; for (let r = 0; r < R; r++) if (lo + (r + 0.5) * w >= (lo + hi) / 2) upv += tot[r];
+    const pocP = lo + (p + 0.5) * w, pp = (pocP - lo) / (hi - lo), f = upv / sum;
+    let dsum = 0, dc = 0; for (let r = 0; r < R; r++) if (tot[r]) { dsum += Math.abs(buy[r] - sell[r]); dc++; }
+    return { lo, hi, w, R, tot, buy, sell, p, up, dn, max: tot[p], pocP, vah: lo + (up + 1) * w, val: lo + dn * w, vol, bv, sv: vol - bv, split: !!FL,
+      davg: dc ? dsum / dc : 0, shape: pp >= 0.6 && f >= 0.55 ? 'P' : pp <= 0.4 && f <= 0.45 ? 'b' : 'D' };
+  }
+  const fvol = v => { const a = Math.abs(v); return a >= 1e9 ? (a / 1e9).toFixed(1) + 'B' : a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a >= 1e4 ? (a / 1e3).toFixed(0) + 'k' : a >= 1e3 ? (a / 1e3).toFixed(1) + 'k' : a.toFixed(a >= 10 ? 0 : 1); };
+  const fdel = v => (v > 0 ? '+' : v < 0 ? '−' : '') + fvol(v);
+  // the desk's per-candle order flow: delta = market buys − market sells; "big" = at least twice the average size of the 20
+  // candles before; absorption = a big delta that still closed the other way (sellers hit the bids, the candle closed green: ▲)
+  function flowMarks(C, FL) {
+    const D = FL.map(f => 2 * f[1] - f[0]);
+    return D.map((v, i) => {
+      if (i < 5) return { d: v, big: false, abs: 0 };
+      let s = 0, m = 0; for (let j = Math.max(0, i - 20); j < i; j++) { s += Math.abs(D[j]); m++; }
+      const big = Math.abs(v) >= 2 * (s / m), [o, , , c] = C[i];
+      return { d: v, big, abs: big && v < 0 && c > o ? 1 : big && v > 0 && c < o ? -1 : 0 };
+    });
+  }
+
   // n = candles shown; post = show annotations flagged post (drill answers)
   function draw(host, S, n, post) {
     const C = S.candles, N = C.length, d = S.digits ?? 1;
     const W = Math.max(300, Math.floor(host.clientWidth || 640)), H = Math.round(Math.min(420, Math.max(W < 560 ? 340 : 280, W * 0.5)));
     const padL = 8, padR = W < 480 ? 50 : 60, padT = 22, padB = 24;
+    const FL = S.flow, fH = FL ? (S.nums ? 108 : 64) : 0, HH = H + fH;   // the order flow pane under the price
     let lo = Infinity, hi = -Infinity;
     (S.fit ? C.slice(0, n) : C).forEach(k => { lo = Math.min(lo, k[2]); hi = Math.max(hi, k[1]); });
     (S.ann || []).filter(a => !S.fit || ((a.at ?? 0) <= n - 1 && (!a.post || post))).forEach(a => { for (const v of [a.y, a.y0, a.y1, a.stop, a.tp, a.tp2]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
     const slot = (W - padL - padR) / N, X = i => padL + slot * (i + 0.5), Y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
-    const svg = mk('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': S.aria || '' });
+    const svg = mk('svg', { viewBox: `0 0 ${W} ${HH}`, width: W, height: HH, role: 'img', 'aria-label': S.aria || '' });
+    if (S.hl && S.hl !== 'all') svg.setAttribute('class', 'hl hl-' + S.hl);   // the colour key: one part of the profile lit, the rest dimmed
     const tk = ticks(lo, hi, 5);
     tk.out.forEach(v => { mk('line', { x1: padL, x2: W - padR + 4, y1: Y(v), y2: Y(v), class: 'grid' }, svg); txt(svg, W - padR + 8, Y(v) + 3.5, v.toFixed(tk.dec), 'ax'); });
     const every = S.xEvery || 5;
-    for (let i = 0; i < N; i += every) txt(svg, X(i), H - 7, S.times ? S.times[i] : String(i + 1), 'ax', 'middle');
+    for (let i = 0; i < N; i += every) txt(svg, X(i), HH - 7, S.times ? S.times[i] : String(i + 1), 'ax', 'middle');
 
     const seen = a => (a.at ?? 0) <= n - 1 && (!a.post || post);
     const xEnd = (i0, i1) => X(Math.max(i0, Math.min(i1 ?? N - 1, n - 1))) + slot / 2;
@@ -74,7 +116,66 @@
       mk('rect', { x: x1, y: Math.min(yE, yT), width: w, height: Math.abs(yT - yE), class: 'reward' }, svg);
       a._x = [x1, x2];
     }
+    // range volume profiles (the desk's V tool), under the candles: the box on the range's high / low, volume rows from its left
+    // edge rightwards (orange = value area, grey = outside it), delta at each price leftwards from the edge (green = more market
+    // buys, purple = more market sells, bright = a cluster: at least twice the average row). Lines and labels come after the candles.
+    const vrps = [];
+    for (const a of anns.filter(a => a.type === 'vrp')) {
+      const i1 = Math.min(a.i1, n - 1); a._F = null; if (i1 < a.i0) continue;
+      const F = vrpCalc(C, a.flat ? null : FL, a.i0, i1, a.rows || 16); if (!F) continue;
+      const g = mk('g', { class: 'vrp' }, svg), x0 = X(a.i0) - slot / 2, x1 = X(i1) + slot / 2, bwid = Math.max(1, x1 - x0), yT = Y(F.hi), yB = Y(F.lo);
+      mk('rect', { x: x0, y: yT, width: bwid, height: Math.max(1, yB - yT), class: 'vr-box' }, g);
+      const wMax = Math.max(20, Math.min(bwid * 0.42, 240)), rowY = r => { const ya = Y(F.lo + (r + 1) * F.w), yb = Y(F.lo + r * F.w), h = yb - ya; return [ya + (h > 3 ? 0.5 : 0), Math.max(1, h > 3 ? h - 1 : h)]; };
+      for (let r = 0; r < F.R; r++) {
+        if (!F.tot[r]) continue; const [y, h] = rowY(r), inVA = r >= F.dn && r <= F.up;
+        mk('rect', { x: x0, y, width: wMax * F.tot[r] / F.max, height: h, class: inVA ? 'vr-va p-va' : 'vr-out p-out' }, g);
+      }
+      let dW = 0;
+      if (F.split && a.delta !== false) {
+        let mx = 0; for (let r = 0; r < F.R; r++) mx = Math.max(mx, Math.abs(F.buy[r] - F.sell[r]));
+        dW = Math.max(12, Math.min(wMax * 0.7, 150, x0 - padL - 2));
+        if (mx > 0) for (let r = 0; r < F.R; r++) {
+          const v = F.buy[r] - F.sell[r]; if (!v) continue; const [y, h] = rowY(r), big = Math.abs(v) >= 2 * F.davg, w = dW * Math.abs(v) / mx;
+          mk('rect', { x: x0 - w, y, width: w, height: h, class: (v > 0 ? 'vr-buy p-buy' : 'vr-sell p-sell') + (big ? ' big p-clu' : '') }, g);
+        }
+      }
+      a._F = F; a._g = { x0, x1, wMax, dW, rowY, i1 }; vrps.push(a);
+    }
     const bw = Math.max(2, Math.min(14, slot * 0.62));
+    // order flow pane: one delta bar per candle (green = more market buys, red = more market sells, bright = at least twice the
+    // average of the 20 candles before), the CVD line (the deltas added up), the Numbers strip (volume · delta · delta %)
+    const FM = FL ? flowMarks(C, FL) : null;
+    if (FL) {
+      const top = H - padB + 12, dH = 44, mid = top + dH / 2 + 4;
+      let mx = 0, vmx = 0, pmx = 0; FM.forEach((m, i) => { mx = Math.max(mx, Math.abs(m.d)); vmx = Math.max(vmx, FL[i][0]); pmx = Math.max(pmx, Math.abs(m.d) / (FL[i][0] || 1)); });
+      mk('line', { x1: padL, x2: W - padR + 4, y1: top - 4, y2: top - 4, class: 'pane-sep' }, svg);
+      mk('line', { x1: padL, x2: W - padR + 4, y1: mid, y2: mid, class: 'grid' }, svg);
+      txt(svg, W - padR + 8, mid + 3.5, 'Δ 0', 'ax');
+      for (let i = 0; i < n; i++) {
+        const m = FM[i], h = Math.max(1, (dH / 2 - 3) * Math.abs(m.d) / (mx || 1));
+        mk('rect', { x: X(i) - bw / 2, y: m.d >= 0 ? mid - h : mid, width: bw, height: h, class: (m.d >= 0 ? 'dl-up' : 'dl-dn') + (m.big ? ' big' : '') }, svg);
+      }
+      if (S.cvd) {
+        let c = 0, cmin = 0, cmax = 0; const cv = FM.map(m => { c += m.d; cmin = Math.min(cmin, c); cmax = Math.max(cmax, c); return c; });
+        const cy = v => top + 6 + (cmax - v) / ((cmax - cmin) || 1) * (dH - 6);
+        mk('polyline', { points: cv.slice(0, n).map((v, i) => `${X(i).toFixed(1)},${cy(v).toFixed(1)}`).join(' '), class: 'l-cvd' }, svg);
+      }
+      const k = n - 1, f = FL[k], m = FM[k], lb = S.times && S.times[k] ? S.times[k] : S.flowLab || 'C' + (k + 1);
+      txt(svg, padL + 2, top + 7, W < 480 ? `Δ ${fdel(m.d)} · ${Math.round(f[1] / f[0] * 100)}% buy` : `Delta${S.cvd ? ' + CVD' : ''} · ${lb}: vol ${fvol(f[0])} · Δ ${fdel(m.d)} · ${Math.round(f[1] / f[0] * 100)}% market buys`, 't-flow');
+      if (S.nums) {   // Numbers: one cell per candle in three rows; the shade = its size against the biggest on the chart
+        const y0 = top + dH + 10, rh = 13, gap = 2, show = slot >= 30;
+        [['Vol', i => FL[i][0] / (vmx || 1), () => 'nm-v', i => fvol(FL[i][0])],
+         ['Δ', i => Math.abs(FM[i].d) / (mx || 1), i => FM[i].d >= 0 ? 'nm-up' : 'nm-dn', i => fdel(FM[i].d)],
+         ['Δ%', i => Math.abs(FM[i].d) / (FL[i][0] || 1) / (pmx || 1), i => FM[i].d >= 0 ? 'nm-up' : 'nm-dn', i => Math.round(FM[i].d / (FL[i][0] || 1) * 100) + '%']].forEach(([name, sz, cls, lab2], row) => {
+          const y = y0 + row * (rh + gap);
+          txt(svg, W - padR + 8, y + rh - 3, name, 'ax');
+          for (let i = 0; i < n; i++) {
+            mk('rect', { x: X(i) - slot / 2 + 0.5, y, width: Math.max(1, slot - 1), height: rh, class: cls(i), 'fill-opacity': (0.12 + 0.78 * Math.min(1, sz(i))).toFixed(2) }, svg);
+            if (show) txt(svg, X(i), y + rh - 3, lab2(i), 'nm-t', 'middle');
+          }
+        });
+      }
+    }
     for (let i = 0; i < n; i++) {
       const [o, h, l, c] = C[i], up = c >= o;
       mk('line', { x1: X(i), x2: X(i), y1: Y(h), y2: Y(l), class: up ? 'wu' : 'wd' }, svg);
@@ -82,7 +183,7 @@
       mk('rect', { x: X(i) - bw / 2, y: y1, width: bw, height: Math.max(1.2, y2 - y1), class: up ? 'cu' : 'cd' }, svg);
     }
     for (const a of anns.filter(a => a.type === 'box')) {
-      const [x1, x2] = a._x, f = v => (a.bare ? '' : v.toFixed(d)), R = v => Math.abs(a.entry - v) / Math.abs(a.stop - a.entry);
+      const [x1, x2] = a._x, f = v => (a.bare || (a.bareS && W < 560) ? '' : v.toFixed(d)), R = v => Math.abs(a.entry - v) / Math.abs(a.stop - a.entry);
       mk('line', { x1, x2, y1: Y(a.stop), y2: Y(a.stop), class: 'l-stop' }, svg);
       mk('line', { x1, x2, y1: Y(a.entry), y2: Y(a.entry), class: 'l-entry' }, svg);
       mk('line', { x1, x2, y1: Y(a.tp), y2: Y(a.tp), class: 'l-tp' }, svg);
@@ -93,6 +194,40 @@
         mk('line', { x1, x2, y1: Y(a.tp2), y2: Y(a.tp2), class: 'l-tp' }, svg);
         txt(svg, x2 - 4, Y(a.tp2) + 15, (a.tp2Label || 'TP2') + ' ' + f(a.tp2) + (a.noR ? '' : ` · ${R(a.tp2).toFixed(1)}R`), 't-tp', 'end');
       }
+    }
+    // range profiles, on top of the candles: VAH / VAL lines and the POC across the box; once the range is complete (extAt) they
+    // carry on to the right edge, VAH / VAL as grey zones one row each side, the POC dashed. The header names the shape and delta.
+    for (const a of vrps) {
+      const F = a._F, { x0, x1 } = a._g, g = mk('g', { class: 'vrp' }, svg), xR = W - padR + 2, ext = a.ext !== false && n - 1 >= (a.extAt ?? a.i1) && x1 < xR - 4;
+      const lines = [[F.vah, 'VAH', 'l-vah p-vah', 't-va p-vah'], [F.pocP, 'POC', 'l-vpoc p-poc', 't-vpoc p-poc'], [F.val, 'VAL', 'l-vah p-val', 't-va p-val']];
+      for (const [p, nm, lc, tc] of lines) {
+        const y = Y(p);
+        mk('line', { x1: x0, x2: x1, y1: y, y2: y, class: lc }, g);
+        if (ext) {
+          if (nm !== 'POC') { const h = Math.max(4, Math.abs(Y(p + F.w) - Y(p - F.w))); mk('rect', { x: x1, y: y - h / 2, width: xR - x1, height: h, class: 'vr-zone p-zone' }, g); }
+          mk('line', { x1, x2: xR, y1: y, y2: y, class: (nm === 'POC' ? 'l-vpoc2' : 'l-vah2') + ' p-zone ' + lc.split(' ')[1] }, g);
+        } else if (nm === 'POC' && a.pocTo != null && n - 1 > a.i1) mk('line', { x1, x2: xEnd(a.i1, a.pocTo), y1: y, y2: y, class: 'l-vpoc2 p-zone p-poc' }, g);
+        if (a.lines !== false && (ext || a.labels)) {   // at the right edge: VAH above its line, VAL below; the POC only where it has room
+          let dy = nm === 'VAH' ? -5 : nm === 'VAL' ? 12 : null;
+          if (nm === 'POC') dy = y - Y(F.vah) >= 12 ? -5 : Y(F.val) - y >= 12 ? 12 : null;
+          if (dy != null) txt(g, xR - 3, y + dy, W < 600 ? nm : `${nm} ${p.toFixed(d)}`, tc, 'end');
+        }
+      }
+      if (!a.noHead) {
+        const dl = F.bv - F.sv, pc = `${Math.round(F.bv / F.vol * 100)}% buy`;
+        let head = F.split ? `${F.shape}-shape · POC ${F.pocP.toFixed(d)} · Δ ${fdel(dl)} · ${pc}` : `${F.shape}-shape · POC ${F.pocP.toFixed(d)}`;
+        if (head.length * 6.5 > x1 - x0 + 50) head = F.split ? (W < 480 ? `${F.shape} · Δ ${fdel(dl)}` : `${F.shape}-shape · Δ ${fdel(dl)} · ${pc}`) : `${F.shape} · POC ${F.pocP.toFixed(d)}`;
+        txt(g, x0 + 2, Y(F.hi) - 7, head, 't-vrph p-shape');
+      }
+    }
+    for (const a of anns.filter(a => a.type === 'bub')) {   // big trades: one market order each, green = bought at the offer, red = sold at the bid
+      const r = Math.max(2.5, Math.min(slot * 0.95, 12) * Math.sqrt(a.s ?? 0.6));
+      mk('circle', { cx: X(a.i) + (a.dx || 0) * slot, cy: Y(a.y), r, class: a.side === 1 ? 'bb-buy' : 'bb-sell' }, svg);
+    }
+    if (FM && S.absorb) for (let i = 0; i < n; i++) {   // absorption: ▲ under the candle (sellers absorbed), ▼ over it (buyers absorbed)
+      const m = FM[i]; if (!m.abs) continue; const x = X(i), upm = m.abs === 1, y = upm ? Y(C[i][2]) + 6 : Y(C[i][1]) - 6;
+      mk('path', { d: upm ? `M${x},${y} l-5,8 l10,0 z` : `M${x},${y} l-5,-8 l10,0 z`, class: upm ? 'ab-up' : 'ab-dn' }, svg);
+      if (W >= 520 && S.absorb !== 'bare') txt(svg, x, upm ? y + 19 : y - 11, 'absorb', upm ? 't-abu' : 't-abd', 'middle');
     }
     for (const a of anns.filter(a => a.type === 'line')) {
       const x1 = X(a.i0) - slot * 0.3, x2 = xEnd(a.i0, a.i1) - slot * 0.1, y = Y(a.y);
@@ -125,6 +260,7 @@
       txt(svg, x + dx, above ? y - 10 : y + 19, a.label, 't-' + a.cls, anchor);
     }
     host.replaceChildren(svg);
+    host._map = { X, Y, slot, W, H, vrps };   // for widgets that read the chart under the pointer
   }
 
   function observe(host, fn) {
@@ -560,6 +696,141 @@
       { at: 11, t: 'A wick below 1.0860 and the body closes back above: a fake break, for now. Bait at 1.0888. The sell limit waits at the bottom of the box, 1.0900.' },
       { at: 13, t: 'Two candles later a body closes below 1.0860. Now the low IS broken for real. The high at 1.0888 is protected after all, so the idea is dead: cancel the sell limit.' },
       { at: 17, t: 'Price falls without ever coming back to the box. No trade and no loss, even though price went your way. Our test also cancelled the order if price didn\'t reach the box within 40 candles.' },
+    ],
+  };
+  // ---------- volume profile & order flow (made-up prices; the volume and market buys are made up to match) ----------
+  const vk = (vol, buy) => vol.map((v, i) => [Math.round(v * 1000), Math.round(v * 1000 * buy[i])]);
+  const VP_C = [96.0, 96.8, 97.9, 97.3, 98.4, 99.6, 99.0, 100.5, 101.8, 103.2,   // the up-trend
+    104.2, 104.8, 104.0, 103.3, 103.6, 104.4, 104.7, 104.3, 104.8, 104.5, 104.9, 104.4, 104.7, 104.5, 104.8, 104.6,   // the range (10–25)
+    105.7, 106.4, 106.9];   // the break and a higher high
+  const VP_H = { 11: 105.05, 20: 105.1, 24: 105.1, 26: 105.9, 28: 107.1, 29: 106.95 }, VP_L = { 3: 97.0, 6: 98.7, 13: 102.9 };
+  const VP_V = [1.1, 1.2, 1.4, 0.9, 1.3, 1.5, 1.0, 1.4, 1.6, 1.8, 1.5, 1.4, 1.0, 1.2, 0.9, 1.1, 1.3, 1.0, 1.4, 1.2, 1.5, 1.0, 1.2, 1.1, 1.4, 1.1, 2.4, 1.8, 1.7];
+  const VP_B = [0.58, 0.6, 0.62, 0.44, 0.6, 0.63, 0.45, 0.61, 0.62, 0.64, 0.6, 0.62, 0.45, 0.4, 0.48, 0.58, 0.61, 0.47, 0.62, 0.55, 0.63, 0.46, 0.6, 0.52, 0.62, 0.5, 0.7, 0.64, 0.6];
+  L.vrplong = {
+    aria: 'An up-trend, a range with a P-shaped volume profile, a break above it, a retest of the VAH zone where sellers are absorbed, and a long to 3R',
+    candles: gen(VP_C.concat([106.3, 105.7, 105.2, 105.3, 105.8, 106.3, 106.9, 106.6, 107.5, 108.2, 107.8, 108.7, 109.4, 109.0, 109.8, 109.6]),
+      { seed: 5, H: Object.assign({}, VP_H, { 41: 109.55 }), L: Object.assign({}, VP_L, { 32: 104.9 }), O: { 32: 105.15 } }),
+    flow: vk(VP_V.concat([1.2, 1.1, 1.3, 2.3, 2.6, 1.5, 1.6, 1.2, 1.7, 1.8, 1.2, 1.6, 1.7, 1.3, 1.9, 1.2]),
+      VP_B.concat([0.44, 0.42, 0.41, 0.33, 0.72, 0.62, 0.63, 0.45, 0.64, 0.65, 0.44, 0.62, 0.63, 0.46, 0.6, 0.48])),
+    digits: 2, absorb: true, speed: 520,
+    ann: [
+      { type: 'vrp', i0: 10, i1: 25, rows: 16, at: 11 },
+      { type: 'bub', i: 26, y: 105.3, side: 1, s: 0.75, at: 26 }, { type: 'bub', i: 26, y: 105.62, side: 1, s: 0.45, at: 26, dx: 0.25 },
+      { type: 'mark', i: 26, y: 105.9, cls: 'sweep', label: 'Break', at: 26 },
+      { type: 'mark', i: 28, y: 107.1, cls: 'struct', label: 'Higher high', at: 28, minW: 560 },
+      { type: 'bub', i: 32, y: 104.97, side: -1, s: 0.9, at: 32 }, { type: 'bub', i: 32, y: 105.08, side: -1, s: 0.5, at: 32, dx: 0.3 },
+      { type: 'bub', i: 33, y: 105.38, side: 1, s: 0.85, at: 33 }, { type: 'bub', i: 33, y: 105.6, side: 1, s: 0.5, at: 33, dx: 0.3 },
+      { type: 'box', i0: 33, i1: 39, entry: 105.35, stop: 104.75, tp: 107.15, entryLabel: 'Long', tpLabel: '3R', noR: true, bareS: true, at: 33 },
+      { type: 'mark', i: 37, y: 107.15, cls: 'tp', label: '+3R', at: 37, minW: 560 },
+    ],
+    notes: [
+      { at: 9, t: 'An up-trend: higher highs and higher lows from 96 to 103. Each candle’s delta (market buys − market sells) is in the pane underneath: mostly green.' },
+      { at: 12, t: 'The rise stalls and a range starts. On the desk you would press V and drag across it; here the profile builds as each candle closes.' },
+      { at: 25, t: 'The range is done: 16 candles between 102.90 and 105.10. The volume sits in the top half: POC 104.48, value area 104.14–104.96. A P shape: buyers kept buying high up in the range.' },
+      { at: 26, t: 'A candle closes above the range, with a bright green delta bar and green bubbles (big market buys). VAH and VAL now carry on to the right as grey zones: the places to watch on the way back.' },
+      { at: 28, t: 'A higher high at 107.10: the trend is still up. Now wait. Don’t chase.' },
+      { at: 31, t: 'Price pulls back towards the VAH zone, 104.82–105.10.' },
+      { at: 32, t: 'The retest. Sellers hit it hard (a bright red delta bar and big red bubbles), but the candle closes green at 105.30 and the ▲ absorb mark appears: buyers’ resting orders soaked up the selling.' },
+      { at: 33, t: 'Aggressive buyers step in: green bubbles and the biggest green delta bar on the chart. Long 105.35, stop 104.75 under the VAH zone, target 3R = 107.15.' },
+      { at: 37, t: '107.15 reached: +3R, just past the higher high.' },
+      { at: 44, t: 'The trend runs on. Moving the stop to break-even at 1R, or banking part at 3R: both are fine. Decide before you enter, not during the trade.' },
+    ],
+  };
+  L.vrpfail = {
+    aria: 'The same P-shaped range and break, but at the retest buyers are absorbed, price closes back inside the value area and falls through the POC to below the range',
+    candles: gen(VP_C.concat([106.2, 105.6, 105.1, 105.0, 104.5, 104.1, 103.6, 103.2, 103.4, 102.85, 102.6, 102.8]),
+      { seed: 5, H: Object.assign({}, VP_H, { 32: 105.55 }), L: Object.assign({}, VP_L, { 32: 104.92, 39: 102.75 }), O: { 32: 105.15 } }),
+    flow: vk(VP_V.concat([1.2, 1.2, 1.3, 2.2, 1.9, 1.8, 1.5, 1.4, 1.0, 1.6, 1.3, 0.9]), VP_B.concat([0.45, 0.43, 0.46, 0.66, 0.36, 0.38, 0.4, 0.42, 0.55, 0.4, 0.44, 0.56])),
+    digits: 2, absorb: true, speed: 520,
+    ann: [
+      { type: 'vrp', i0: 10, i1: 25, rows: 16, at: 11 },
+      { type: 'mark', i: 26, y: 105.9, cls: 'sweep', label: 'Break', at: 26 },
+      { type: 'bub', i: 32, y: 105.2, side: 1, s: 0.8, at: 32 }, { type: 'bub', i: 32, y: 105.42, side: 1, s: 0.5, at: 32, dx: 0.3 },
+      { type: 'line', cls: 'stop', y: 104.75, i0: 32, i1: 35, label: 'VAH limit’s stop', labelS: 'Stop', lp: 'end', ly: 'below', at: 32 },
+      { type: 'mark', i: 33, y: 104.75, cls: 'stop', label: '−1R', pos: 'below', at: 33 },
+      { type: 'mark', i: 40, y: 102.39, cls: 'struct', label: 'Below the range', pos: 'below', at: 40 },
+    ],
+    notes: [
+      { at: 25, t: 'The same P-shaped range: POC 104.48, value area 104.14–104.96.' },
+      { at: 28, t: 'The same break and higher high as before.' },
+      { at: 31, t: 'Back to the VAH zone…' },
+      { at: 32, t: '…but this time the buyers are absorbed: a bright green delta bar and green bubbles, yet the candle closes red (▼ absorb). Buying into the zone, and price can’t go up.' },
+      { at: 33, t: 'A close at 104.50: back inside the value area, under the zone. The break has failed and the long is off. A buy limit at VAH filled at 104.96 and is stopped at 104.75: −1R. Waiting for absorbed sellers and then buyers kept you out.' },
+      { at: 35, t: 'Back inside value, price often travels through the POC to the other edge: VAL 104.14, then lower.' },
+      { at: 40, t: 'Below the range low of 102.90. The buyers at the top of the P are trapped. A failed break is information too: it is no reason to buy.' },
+    ],
+  };
+  // the mirror image of a replay: up becomes down (prices flipped around M, market buys and sells swapped)
+  function mirrorS(S, M, lab) {
+    const f = v => +(M - v).toFixed(6);
+    return Object.assign({}, S, {
+      candles: S.candles.map(([o, h, l, c]) => [f(o), f(l), f(h), f(c)]),
+      flow: S.flow && S.flow.map(([v, b]) => [v, v - b]),
+      ann: S.ann.map(a => {
+        const b = Object.assign({}, a); for (const k of ['y', 'y0', 'y1', 'entry', 'stop', 'tp', 'tp2']) if (b[k] != null) b[k] = f(b[k]);
+        if (b.side) b.side = -b.side; if (b.type === 'mark') b.pos = a.pos === 'below' ? 'above' : 'below';
+        if (b.label && lab[b.label]) b.label = lab[b.label]; if (b.entryLabel) b.entryLabel = lab[b.entryLabel] || b.entryLabel;
+        return b;
+      }),
+    });
+  }
+  L.vrpshort = Object.assign(mirrorS(L.vrplong, 202, { 'Higher high': 'Lower low', Long: 'Short' }), {
+    aria: 'A down-trend, a range with a b-shaped volume profile, a break below it, a retest of the VAL zone where buyers are absorbed, and a short to 3R',
+    notes: [
+      { at: 9, t: 'A down-trend: lower highs and lower lows from 106 to 98.8, mostly red delta underneath.' },
+      { at: 25, t: 'A range: 96.90–99.10. The volume sits low: POC 97.52, value area 97.04–97.86. A b shape: sellers kept selling low down in the range.' },
+      { at: 26, t: 'A candle closes below the range with a bright red delta bar and red bubbles. VAL and VAH carry on to the right as zones.' },
+      { at: 28, t: 'A lower low at 94.90: the trend is still down.' },
+      { at: 32, t: 'The retest of the VAL zone from below. Buyers lift it hard (bright green delta, green bubbles), but the candle closes red at 96.70: ▼ absorb. Sellers’ resting orders soaked up the buying.' },
+      { at: 33, t: 'Aggressive sellers: red bubbles and the biggest red delta bar. Short 96.65, stop 97.25 above the VAL zone, target 3R = 94.85.' },
+      { at: 37, t: '94.85 reached: +3R. Everything is the long turned upside down: same steps, same stop logic.' },
+    ],
+  });
+  L.vpmig = {
+    aria: 'Four ranges with a volume profile each: the first three step higher (value moving up), the fourth builds lower',
+    candles: gen([100.2, 100.8, 100.4, 101.0, 100.6, 100.3, 100.9, 101.2, 100.7, 101.0, 102.0, 103.0, 103.8, 103.5, 104.1, 103.7, 104.3, 103.9, 104.4, 103.8, 104.2, 104.0, 104.5, 105.4, 106.3, 107.0, 106.7, 107.3, 106.9, 107.5, 107.1, 107.6, 107.0, 107.4, 107.2, 107.6, 106.6, 105.9, 105.3, 105.0, 105.5, 105.1, 104.8, 105.3, 104.9, 105.2, 104.7, 105.0], { seed: 9 }),
+    digits: 2, speed: 380,
+    ann: [
+      { type: 'vrp', i0: 0, i1: 9, rows: 10, at: 2, ext: false, pocTo: 13 },
+      { type: 'vrp', i0: 13, i1: 22, rows: 10, at: 15, ext: false, pocTo: 26 },
+      { type: 'vrp', i0: 26, i1: 35, rows: 10, at: 28, ext: false, pocTo: 39 },
+      { type: 'vrp', i0: 39, i1: 47, rows: 10, at: 41, ext: false },
+      { type: 'mark', i: 22, y: 104.03, cls: 'tp', label: 'Value ↑', pos: 'below', at: 22 },
+      { type: 'mark', i: 35, y: 107.11, cls: 'tp', label: 'Value ↑', pos: 'below', at: 35 },
+      { type: 'mark', i: 47, y: 105.02, cls: 'stop', label: 'Value ↓', pos: 'below', at: 47 },
+    ],
+    notes: [
+      { at: 9, t: 'Range 1: a profile over its 10 candles. POC 100.77, value area 100.20–101.18.' },
+      { at: 12, t: 'Price leaves it upwards, and the POC is carried on as a dashed line.' },
+      { at: 22, t: 'Range 2 builds higher: POC 104.03, and its whole value area (103.70–104.36) sits above range 1’s. Value moved up: buyers accept higher prices. That is an up-trend in value, not just in price.' },
+      { at: 35, t: 'Range 3, higher again: POC 107.11. Three steps up: the trend is up. Longs belong at the edges of the newest value.' },
+      { at: 38, t: 'Price falls out of range 3, below its VAL (106.92)…' },
+      { at: 47, t: '…and range 4 builds lower: POC 105.02, under range 3’s value area. Value stepped down, so the up-trend in value is broken. No more longs until a new base builds and breaks up again.' },
+    ],
+  };
+  L.ofread = {
+    aria: 'Order flow: heavy selling into a low that is absorbed, buyers taking over, then buying absorbed at the top',
+    candles: gen([102.4, 101.6, 100.9, 101.8, 102.5, 102.9, 102.3, 101.9, 101.4, 101.6, 101.1, 100.9, 101.2, 100.95, 101.05, 100.98, 101.1, 101.15, 101.9, 102.3, 102.1, 102.7, 103.1, 102.9, 103.4, 103.7, 103.9, 103.8, 104.1, 104.2, 104.0, 103.4, 102.9, 102.6],
+      { seed: 3, L: { 2: 100.6, 14: 100.55, 15: 100.62, 16: 100.58 }, O: { 14: 100.95 }, H: { 29: 104.45, 30: 104.5 } }),
+    flow: vk([1.0, 1.1, 1.3, 1.0, 1.1, 1.0, 1.3, 1.2, 1.4, 1.0, 1.3, 1.4, 1.0, 1.3, 2.1, 1.8, 2.3, 1.2, 2.6, 1.5, 1.1, 1.4, 1.5, 1.0, 1.4, 1.3, 1.2, 1.0, 1.1, 1.3, 1.9, 1.6, 1.4, 1.2],
+      [0.48, 0.42, 0.44, 0.6, 0.58, 0.55, 0.4, 0.42, 0.38, 0.52, 0.4, 0.41, 0.5, 0.42, 0.34, 0.36, 0.33, 0.45, 0.72, 0.62, 0.48, 0.63, 0.61, 0.47, 0.62, 0.6, 0.47, 0.44, 0.47, 0.46, 0.66, 0.38, 0.39, 0.42]),
+    digits: 2, cvd: true, nums: true, absorb: true, speed: 520,
+    ann: [
+      { type: 'bub', i: 14, y: 100.62, side: -1, s: 0.8, at: 14 }, { type: 'bub', i: 15, y: 100.68, side: -1, s: 0.6, at: 15 }, { type: 'bub', i: 16, y: 100.62, side: -1, s: 0.95, at: 16 },
+      { type: 'bub', i: 18, y: 101.4, side: 1, s: 0.9, at: 18 }, { type: 'bub', i: 18, y: 101.75, side: 1, s: 0.55, at: 18, dx: 0.3 },
+      { type: 'bub', i: 30, y: 104.42, side: 1, s: 0.85, at: 30 }, { type: 'bub', i: 31, y: 103.6, side: -1, s: 0.6, at: 31 },
+    ],
+    notes: [
+      { at: 2, t: 'Sellers in charge: red candles and red delta bars (more market sells than buys). The CVD line, every delta added up, slopes down.' },
+      { at: 8, t: 'Another push down. The brighter red bar: a delta at least twice the average of the candles before it.' },
+      { at: 13, t: 'Price drifts around 101 and the selling gets heavier…' },
+      { at: 14, t: 'A bright red delta bar and a big red bubble, but the candle closes green. That is absorption (▲): resting buy orders took everything the sellers threw at them.' },
+      { at: 16, t: 'Twice more: heavy selling near 100.60, no new low, another ▲. The CVD keeps falling while price goes nowhere: selling without progress.' },
+      { at: 18, t: 'Buyers take over: the biggest green delta bar on the chart, green bubbles, a big green candle. In the Numbers strip: delta +1.1k, Δ% +44% (72% of its volume was market buys).' },
+      { at: 25, t: 'The rise: mostly green delta, and the CVD turns up with price.' },
+      { at: 29, t: 'Near the top the candles are still green, but their delta is small and red: the last push isn’t coming from market buying. CVD flat while price rises.' },
+      { at: 30, t: 'Big market buys (a bright green bar, a green bubble at 104.42), yet the candle closes red: ▼ absorption. Resting sell orders soaked up the buying at the top.' },
+      { at: 33, t: 'Down it goes. Absorption shows a price where one side ran out of road. On its own it did not beat random entries in our test (last lesson): treat it as context.' },
     ],
   };
   // replays of our bot's own trades come with the admin-only lesson pages, not in this public file
@@ -1311,7 +1582,7 @@
       const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${iv}&limit=1500${end ? '&endTime=' + end : ''}`);
       if (!r.ok) throw new Error(r.status === 400 ? 'no such coin on Binance futures' : 'Binance answered ' + r.status);
       const d = await r.json(); if (!Array.isArray(d) || !d.length) break;
-      out = d.map(k => [+k[0], +k[1], +k[2], +k[3], +k[4], +k[5]]).concat(out);
+      out = d.map(k => [+k[0], +k[1], +k[2], +k[3], +k[4], +k[5], +k[9]]).concat(out);   // + market-buy (taker) volume
       end = +d[0][0] - 1; if (d.length < 1500) break;
     }
     if (out.length && out[out.length - 1][0] + CP_TF[iv] > Date.now()) out.pop();   // the candle still forming
@@ -1471,6 +1742,248 @@
       finally { busy = false; }
     }
     segWire(root, () => {}); $('.cpc-go', root).onclick = run; inp.addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+  };
+
+  // ---------- volume profile & order flow ----------
+  // every colour of the range profile: pick a shape, light up one colour, point at a row for its numbers
+  const vrFlow = (C, seed) => { const r = rng(seed); return C.map(([o, h, l, c]) => { const v = 1000 * (0.7 + 77 * (h - l) / c + 0.5 * r()), s = Math.max(0.15, Math.min(0.85, 0.5 + 0.32 * (c - o) / Math.max(1e-9, h - l) + 0.12 * (r() - 0.5))); return [Math.round(v), Math.round(v * s)]; }); };
+  W.vrpread = root => {
+    const up = [96.0, 96.8, 97.9, 97.3, 98.4, 99.6, 99.0, 100.5, 101.8, 103.2], LO = { 3: 97.0, 6: 98.7 };
+    const mkS = (closes, H, Lw, seed) => { const C = gen(up.concat(closes), { seed: 5, H, L: Object.assign({}, LO, Lw) }); return { candles: C, flow: vrFlow(C, seed), digits: 2, aria: 'A range volume profile with every colour labelled', ann: [{ type: 'vrp', i0: 10, i1: 25, rows: 16 }] }; };
+    const PRE = {
+      P: mkS([104.2, 104.8, 104.0, 103.3, 103.6, 104.4, 104.7, 104.3, 104.8, 104.5, 104.9, 104.4, 104.7, 104.5, 104.8, 104.6, 105.7, 106.4, 106.9, 106.3], { 11: 105.05, 20: 105.1, 24: 105.1, 26: 105.9, 28: 107.1 }, { 13: 102.9 }, 3),
+      D: mkS([104.2, 104.5, 103.8, 103.3, 103.7, 104.1, 103.9, 103.5, 104.0, 104.4, 103.9, 103.6, 104.1, 103.7, 104.2, 103.9, 104.3, 104.7, 104.2, 104.5], { 11: 105.1 }, { 13: 102.9 }, 4),
+      b: mkS([104.8, 103.9, 103.4, 103.2, 103.5, 103.1, 103.4, 103.0, 103.3, 103.6, 103.2, 103.5, 103.1, 103.4, 103.3, 103.5, 103.0, 102.5, 102.2, 102.4], { 10: 105.1 }, { 17: 102.9 }, 6),
+    };
+    const SHAPE = {
+      P: '<b>P-shape</b> after a rise: the volume built high in the range, so buyers kept paying up. If price then breaks above, the VAH retest long (lesson 4) is the setup to wait for.',
+      D: '<b>D-shape</b>: volume in the middle, two-sided trade. A balance: price tends to rotate between VAH and VAL until one side leaves. Trade the edges or wait for the break.',
+      b: '<b>b-shape</b> after a rise: price fell back and did most of its trading low in the range. Sellers took control. A break down and a VAL retest short is the mirror setup; a long here fights the volume.',
+    };
+    const KEYS = [
+      ['all', '', 'Everything', 'Pick a colour to light it up, or point at a row of the profile (tap on a phone) for its numbers.'],
+      ['va', 'sw-va', 'Orange rows', '<b>Orange rows = the value area</b>: the prices that traded 70% of the range’s volume, built outwards from the POC. Buyers and sellers agreed here. Inside it, price tends to rotate; leaving it is the news.'],
+      ['out', 'sw-out', 'Grey rows', '<b>Grey rows = outside the value area</b>: prices that traded only briefly. Thin rows are low-volume nodes: price passed through them fast and tends to do so again.'],
+      ['poc', 'sw-poc', 'Rose line', '<b>The rose line = the POC</b> (point of control), the single fullest row: the range’s fairest price. When price comes back inside the value area it is often pulled towards it.'],
+      ['edges', 'sw-edge', 'White lines', '<b>The white lines (black in light mode) = VAH and VAL</b>, the value area high and low: the edges of value. Breaks, retests and failed breaks happen here.'],
+      ['buy', 'sw-buy', 'Green bars', '<b>Green bars left of the box</b>: at that price more of the volume was market buys than market sells. Buyers crossed the spread to get filled: aggression, not just volume.'],
+      ['sell', 'sw-sell', 'Purple bars', '<b>Purple bars</b>: more market sells than market buys at that price. Sellers were the aggressors there.'],
+      ['clu', 'sw-clu', 'Bright bars', '<b>Bright green or purple = a cluster</b>: a delta at least twice the average row. A heavy fight at one price. If price holds there afterwards, the aggressive side was absorbed.'],
+      ['zone', 'sw-zone', 'Grey bands', '<b>Grey bands to the right = VAH and VAL carried forward</b>, one row thick on each side, with the POC dashed. The retest happens in these bands, often many candles later.'],
+      ['shape', 'sw-head', 'Header', '<b>The header</b> = the shape and the range’s delta. P: POC in the top 40% and at least 55% of the volume in the upper half; b: the mirror; D: anything else. Δ = all market buys − market sells in the range, then the buy share.'],
+    ];
+    root.innerHTML = `<div class="wx-row">${seg('shape', [['P', 'P-shape'], ['D', 'D-shape'], ['b', 'b-shape']], 'P')}</div>
+      <div class="figure vr-fig"><div class="chart"></div></div>
+      <div class="vr-keys" role="group" aria-label="Light up one colour">${KEYS.map(([k, sw, name]) => `<button type="button" data-k="${k}" aria-pressed="${k === 'all'}">${sw ? `<i class="sw ${sw}" aria-hidden="true"></i>` : ''}${name}</button>`).join('')}</div>
+      <div class="wx-out vr-read" aria-live="polite"></div>`;
+    const host = $('.chart', root), out = $('.vr-read', root);
+    let key = 'all', row = null;
+    const S = () => Object.assign(PRE[segVal(root, 'shape')], { hl: key });
+    function paint() {
+      const sh = segVal(root, 'shape'), a = S().ann[0], F = a._F;
+      let info = '';
+      if (F && row != null && F.tot[row]) {
+        const v = F.tot[row], dl = F.buy[row] - F.sell[row], inVA = row >= F.dn && row <= F.up;
+        info = `<dl><dt>Row</dt><dd>${fmt(F.lo + row * F.w)} – ${fmt(F.lo + (row + 1) * F.w)}</dd><dt>Volume</dt><dd>${fvol(v)} · ${(v / F.vol * 100).toFixed(1)}% of the range</dd>
+          <dt>Market buys / sells</dt><dd>${fvol(F.buy[row])} / ${fvol(F.sell[row])}</dd><dt>Delta</dt><dd class="${dl >= 0 ? 'up' : 'down'}">${fdel(dl)}${Math.abs(dl) >= 2 * F.davg ? ' · a cluster (bright)' : ''}</dd>
+          <dt>Colour</dt><dd>${row === F.p ? 'the POC row' : inVA ? 'orange: inside the value area' : 'grey: outside the value area'}</dd></dl>`;
+      }
+      out.innerHTML = `<p>${KEYS.find(k => k[0] === key)[3]}</p>${info}<p class="muted">${SHAPE[sh]}</p>`;
+    }
+    function render() { draw(host, S(), PRE[segVal(root, 'shape')].candles.length, true); paint(); }
+    function pick(e) {
+      const M = host._map, svg = $('svg', host); if (!M || !svg || !M.vrps[0]) return;
+      const a = M.vrps[0], F = a._F, b = svg.getBoundingClientRect(), x = (e.clientX - b.left) * (M.W / b.width), yy = (e.clientY - b.top) * (svg.viewBox.baseVal.height / b.height);
+      const pr = F.lo + (F.hi - F.lo) * (M.Y(F.lo) - yy) / (M.Y(F.lo) - M.Y(F.hi)), r = Math.floor((pr - F.lo) / F.w);
+      const inside = x >= a._g.x0 - a._g.dW - 6 && x <= a._g.x1 && r >= 0 && r < F.R;
+      const nr = inside ? r : null; if (nr === row) return; row = nr;
+      $$('.vr-hover', svg).forEach(n => n.remove());
+      if (row != null) { const [y, h] = a._g.rowY(row); mk('rect', { x: a._g.x0 - a._g.dW - 4, y: y - 1, width: a._g.x1 - a._g.x0 + a._g.dW + 4, height: h + 2, class: 'vr-hover' }, svg); }
+      paint();
+    }
+    host.addEventListener('pointermove', pick); host.addEventListener('pointerdown', pick);
+    host.addEventListener('pointerleave', () => { if (row == null) return; row = null; $$('.vr-hover', host).forEach(n => n.remove()); paint(); });
+    $$('[data-k]', root).forEach(b => b.onclick = () => { key = b.dataset.k; $$('[data-k]', root).forEach(x => x.setAttribute('aria-pressed', String(x === b))); render(); });
+    segWire(root, () => { row = null; render(); });
+    observe(host, render); render();
+  };
+
+  // the profile trainer: a real chart with a range, its volume profile and the candle that broke out of it. Read it (trend,
+  // shape, delta), then take the retest of the edge it broke (limit at VAH / VAL) or skip; scored against random entries
+  const atr14 = K => { const a = new Array(K.length).fill(null); let s = 0; for (let i = 0; i < K.length; i++) { const pc = i ? K[i - 1][4] : K[i][1], tr = Math.max(K[i][2] - K[i][3], Math.abs(K[i][2] - pc), Math.abs(K[i][3] - pc)); s += tr; if (i >= 14) { const p = i - 14, pp = p ? K[p - 1][4] : K[p][1]; s -= Math.max(K[p][2] - K[p][3], Math.abs(K[p][2] - pp), Math.abs(K[p][3] - pp)); } if (i >= 13) a[i] = s / 14; } return a; };
+  W.vptrain = root => {
+    const HOR = 30, FILLW = 12, ROWS = 20, SK = 'rd-vptrain-v1', rnd = Math.random;
+    const blank = () => ({ rounds: 0, reads: 0, trades: 0, wins: 0, stops: 0, times: 0, nofill: 0, skips: 0, sumR: 0, sumRand: 0, tbN: 0, tbR: 0 });
+    const load = () => { try { const o = JSON.parse(localStorage.getItem(SK) || 'null'); return o && typeof o.rounds === 'number' ? Object.assign(blank(), o) : blank(); } catch (e) { return blank(); } };
+    const save = () => { try { localStorage.setItem(SK, JSON.stringify(SC)); } catch (e) { /* private mode: the score isn't kept */ } };
+    let SC = load(), R = null, timer = null, token = 0;
+    const seen = new Set();
+    root.innerHTML = `<div class="wx-row cpt-bar">${seg('tf', [['any', 'Any'], ['15m', '15m'], ['1h', '1H'], ['4h', '4H']], 'any')}
+        <label class="cpt-sel"><span>Coin</span><select aria-label="Coin to practise"><option value="any">Any coin</option>${CP_COINS.map(c => `<option value="${c}">${c}</option>`).join('')}</select></label>
+        <button type="button" class="btn btn-secondary btn-sm cpt-new">New chart</button></div>
+      <div class="figure cp-fig cpt-fig"><div class="chart"></div><p class="caption cpt-cap" aria-live="polite">Loading a real chart…</p></div>
+      <div class="cpt-step"></div>
+      <div class="cpt-score" aria-live="polite"></div>`;
+    const host = $('.chart', root), cap = $('.cpt-cap', root), step = $('.cpt-step', root), scoreEl = $('.cpt-score', root), sel = $('select', root);
+    const render = () => { if (R) draw(host, R.S, R.n, true); };
+    const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+    function paintScore() {
+      const tr = SC.trades, avg = tr ? SC.sumR / tr : 0, ravg = tr ? SC.sumRand / tr : 0;
+      scoreEl.innerHTML = `<dl class="cpt-stats vt-stats"><div><dt>Rounds</dt><dd>${SC.rounds}</dd></div><div><dt>Reads right</dt><dd>${SC.reads} of ${SC.rounds * 3}</dd></div>
+        <div><dt>Trades</dt><dd>${tr ? `${tr} · ${SC.wins} target, ${SC.stops} stop${SC.times ? `, ${SC.times} time` : ''}` : '0'}</dd></div>
+        <div><dt>You, after fees</dt><dd class="${SC.sumR > 0 ? 'up' : SC.sumR < 0 ? 'down' : ''}">${tr ? signR(SC.sumR) + ` · ${signR(avg)} a trade` : '–'}</dd></div>
+        <div><dt>Random, same trades</dt><dd>${tr ? signR(SC.sumRand) + ` · ${signR(ravg)} a trade` : '–'}</dd></div>
+        <div><dt>Textbook rule</dt><dd class="${SC.tbR > 0 ? 'up' : SC.tbR < 0 ? 'down' : ''}">${SC.tbN ? `${SC.tbN} trade${SC.tbN > 1 ? 's' : ''} · ${signR(SC.tbR / SC.tbN)} each` : '–'}</dd></div></dl>
+        <p class="muted cpt-foot">${tr >= 10 ? `Over ${tr} trades you made ${signR(avg)} a trade; the same stops and targets from random candles made ${signR(ravg)}. ${tr < 100 ? 'Under about 100 trades that gap is mostly luck.' : 'Keep going: the gap only means something if it holds.'}` : 'Random = the same side, stop size and target placed at random candles of the same chart. Textbook rule = trend, shape and break all agree, limit at the edge, stop past the zone, 3R. The score stays in this browser.'}
+        ${SC.rounds ? ' <button type="button" class="cpt-reset">Reset score</button>' : ''}</p>`;
+      const rb = $('.cpt-reset', scoreEl); if (rb) rb.onclick = () => { SC = blank(); save(); paintScore(); };
+    }
+    // ranges: 12–28 candles whose high–low is 1.5–4.5 ATR, after a move at least 1.3× the range's height, ending in a candle
+    // that closes outside the range. The longest qualifying range wins; the next search starts a few candles later.
+    function vpFind(K, A, narrow) {
+      const T = narrow ? 14 : 20, LR = narrow ? [20, 16, 12] : [28, 24, 20, 16, 12], out = [];
+      for (let e = T + 34; e < K.length - FILLW - HOR - 1; e++) {
+        const a = A[e - 1]; if (!a) continue;
+        for (const Lr of LR) {
+          const s = e - Lr; if (s - T - 3 < 0) continue;
+          let hi = -Infinity, lo = Infinity; for (let k = s; k < e; k++) { hi = Math.max(hi, K[k][2]); lo = Math.min(lo, K[k][3]); }
+          const rg = hi - lo; if (rg > 4.5 * a || rg < 1.5 * a) continue;
+          const c = K[e][4], dir = c > hi ? 1 : c < lo ? -1 : 0; if (!dir) continue;
+          const leg = K[s - 1][4] - K[s - 1 - T][4]; if (Math.abs(leg) < 1.3 * rg) continue;
+          out.push({ e, s, T, dir, trend: leg > 0 ? 1 : -1, leg: leg / K[s - 1 - T][4] }); e += 6; break;
+        }
+      }
+      return out;
+    }
+    function vpPlan(K, h, F, A, side, mode, tR) {
+      // tight: past the zone (one row past the edge) and at least 0.6 ATR away; wide: past the POC row and at least 1.2 ATR away,
+      // so a normal wiggle doesn't stop the trade and the fees stay a small part of the risk
+      const a = A[h.e] || 0, buf = 0.05 * a, lvl = side === 1 ? F.vah : F.val;
+      const dT = Math.max(F.w + buf, 0.6 * a), dW = Math.max(Math.abs(lvl - F.pocP) + F.w / 2 + buf, 1.2 * a, dT + F.w);
+      const stop = lvl - side * (mode === 'tight' ? dT : dW);
+      const P = { side, mode, tR, lvl, stop, fill: -1, res: 'nofill' };
+      for (let k = h.e + 1; k < Math.min(K.length, h.e + 1 + FILLW); k++) {
+        const o = K[k][1]; if (side === 1 ? K[k][3] > lvl : K[k][2] < lvl) continue;
+        P.fill = k; P.entry = side === 1 ? Math.min(lvl, o) : Math.max(lvl, o); break;
+      }
+      if (P.fill < 0) return P;
+      const r = (P.entry - stop) * side;
+      if (!(r > 0)) { P.fill = -1; P.why = 'past'; return P; }   // opened beyond the stop: no trade
+      P.r = r; P.pct = r / P.entry; P.tgt = P.entry + side * tR * r; P.feeR = 0.001 / P.pct;   // 0.05% taker in and out
+      for (let k = P.fill; k < Math.min(K.length, P.fill + HOR); k++) {   // on the fill candle only the stop counts
+        P.exit = k;
+        if (side === 1 ? K[k][3] <= stop : K[k][2] >= stop) { P.res = 'stop'; P.R = -1; P.exitPx = stop; break; }
+        if (k > P.fill && (side === 1 ? K[k][2] >= P.tgt : K[k][3] <= P.tgt)) { P.res = 'target'; P.R = tR; P.exitPx = P.tgt; break; }
+        P.res = 'time'; P.exitPx = K[k][4]; P.R = (K[k][4] - P.entry) * side / r;
+      }
+      P.net = P.R - P.feeR;
+      return P;
+    }
+    async function newRound() {
+      stopTimer(); const my = ++token;
+      R = null; host.replaceChildren(); step.innerHTML = ''; cap.textContent = 'Loading a real chart…';
+      const tfSel = segVal(root, 'tf'), coinSel = sel.value, narrow = (host.clientWidth || 600) < 520;
+      let err = null;
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const iv = tfSel === 'any' ? ['15m', '1h', '4h'][Math.floor(rnd() * 3)] : tfSel, coin = coinSel === 'any' ? CP_COINS[Math.floor(rnd() * CP_COINS.length)] : coinSel, sym = coin + 'USDT';
+        let K; try { K = await cpKlines(sym, iv, 1); } catch (e) { err = e; continue; }
+        if (my !== token) return;
+        const A = atr14(K), hits = vpFind(K, A, narrow).filter(h => !seen.has(sym + iv + K[h.e][0]));
+        if (!hits.length) continue;
+        // half the rounds show a textbook setup (trend, shape and break agree) when the chart has one, so the rule gets practised
+        const shapeOf = x => { const C0 = K.slice(x.s, x.e).map(k => k.slice(1, 5)), F0 = vrpCalc(C0, K.slice(x.s, x.e).map(k => [k[5], k[6]]), 0, C0.length - 1, ROWS); return F0 && F0.shape; };
+        const tbs = hits.filter(x => x.trend === x.dir && shapeOf(x) === (x.dir === 1 ? 'P' : 'b')), pool = tbs.length && rnd() < 0.5 ? tbs : hits;
+        const h = pool[Math.floor(rnd() * pool.length)]; seen.add(sym + iv + K[h.e][0]);
+        const s0 = h.s - h.T - 3, Ks = K.slice(s0, Math.min(K.length, h.e + 1 + FILLW + HOR));
+        const C = Ks.map(k => k.slice(1, 5)), FL = Ks.map(k => [k[5], k[6]]), F = vrpCalc(C, FL, h.s - s0, h.e - 1 - s0, ROWS);
+        if (!F) continue;
+        const S = { candles: C, flow: FL, flowLab: 'last candle', digits: cpDigits(K[h.e][4]), fit: true, xEvery: 1e9, times: Array(C.length).fill(''),
+          aria: 'A real chart with the volume profile of a range, stopped on the candle that broke out of it', ann: [{ type: 'vrp', i0: h.s - s0, i1: h.e - 1 - s0, rows: ROWS, noHead: true }] };
+        R = { K, A, h, s0, S, F, n: h.e - s0 + 1, sym, iv };
+        cap.textContent = 'A real chart. The box is a range with its volume profile; the last candle closed outside it. The coin and date show at the end.';
+        render(); askRead(); return;
+      }
+      cap.textContent = `Couldn’t find a chart${err ? ' (' + err.message + ')' : ''}. Press New chart to try again.`;
+    }
+    function askRead() {
+      step.innerHTML = `<p class="cpt-q"><span>1 of 2</span>Read it.</p>
+        <div class="vt-reads"><div><b>Trend into the range</b>${seg('tr', [['1', 'Up'], ['-1', 'Down']], '')}</div>
+        <div><b>Profile shape</b>${seg('sh', [['P', 'P'], ['D', 'D'], ['b', 'b']], '')}</div>
+        <div><b>Delta in the range</b>${seg('dl', [['1', 'More buying'], ['-1', 'More selling']], '')}</div></div>
+        <div class="wx-row"><button type="button" class="btn btn-primary btn-sm vt-check" disabled>Check</button></div><div class="qz-why" hidden></div>`;
+      const chk = $('.vt-check', step);
+      segWire(step, () => { chk.disabled = !(segVal(step, 'tr') && segVal(step, 'sh') && segVal(step, 'dl')); });
+      chk.onclick = () => {
+        const { h, F } = R, dl = F.bv - F.sv, want = { tr: String(h.trend), sh: F.shape, dl: dl >= 0 ? '1' : '-1' };
+        let ok = 0;
+        for (const k in want) {
+          const got = segVal(step, k); if (got === want[k]) ok++;
+          $$(`[data-seg="${k}"] button`, step).forEach(b => { b.disabled = true; if (b.dataset.v === want[k]) b.classList.add('ok'); else if (b.dataset.v === got) b.classList.add('bad'); });
+        }
+        chk.hidden = true; R.reads = ok;
+        const pp = Math.round((F.pocP - F.lo) / (F.hi - F.lo) * 100), dg = R.S.digits;
+        const tb = h.trend === h.dir && F.shape === (h.dir === 1 ? 'P' : 'b');
+        R.tb = tb;
+        const why = $('.qz-why', step); why.hidden = false; why.className = 'qz-why ' + (ok === 3 ? 'ok' : 'bad');
+        why.innerHTML = `<b>${ok} of 3.</b> Trend ${h.trend === 1 ? 'up' : 'down'}: ${h.leg >= 0 ? '+' : '−'}${Math.abs(h.leg * 100).toFixed(1)}% over the ${h.T} candles before the range.
+          Shape ${F.shape}: the POC (${F.pocP.toFixed(dg)}) sits ${pp}% of the way up the range. Delta ${fdel(dl)}: ${Math.round(F.bv / F.vol * 100)}% of the range’s volume was market buys.
+          The last candle closed ${h.dir === 1 ? 'above' : 'below'} the range. ${tb ? `<b>Textbook ${h.dir === 1 ? 'long' : 'short'}:</b> trend, shape and break agree.` : `Not the textbook setup (that needs ${h.dir === 1 ? 'an up-trend and a P' : 'a down-trend and a b'} for this break): the rule would skip it. You can still take it and see.`}`;
+        R.S.ann[0].noHead = false; render(); askTrade();
+      };
+    }
+    function askTrade() {
+      const { h, F } = R, dg = R.S.digits, lvl = h.dir === 1 ? F.vah : F.val;
+      const box = el('div', 'cpt-trade');
+      box.innerHTML = `<p class="cpt-q"><span>2 of 2</span>Your trade: a ${h.dir === 1 ? 'buy' : 'sell'} limit at ${h.dir === 1 ? 'VAH' : 'VAL'} ${lvl.toFixed(dg)}, waiting ${FILLW} candles for the retest.</p>
+        <div class="wx-row">${seg('stop', [['tight', 'Stop past the zone'], ['wide', 'Stop past the POC']], 'tight')}${seg('tgt', [['2', '2R'], ['3', '3R']], '3')}</div>
+        <div class="wx-row cpt-go"><button type="button" class="btn btn-sm ${h.dir === 1 ? 'cpt-long' : 'cpt-short'}" data-go="1">${h.dir === 1 ? 'Long the VAH retest' : 'Short the VAL retest'}</button><button type="button" class="btn btn-secondary btn-sm" data-go="0">Skip this one</button></div>`;
+      step.appendChild(box); segWire(box, () => {});
+      $$('[data-go]', box).forEach(b => b.onclick = () => {
+        $$('button', box).forEach(x => { x.disabled = true; }); b.classList.add('on');
+        play(+b.dataset.go, segVal(box, 'stop'), +segVal(box, 'tgt'));
+      });
+    }
+    function play(go, mode, tR) {
+      const { K, A, h, s0, S, F } = R, loc = i => i - s0, side = h.dir;
+      const P = go ? vpPlan(K, h, F, A, side, mode, tR) : null, T = R.tb ? vpPlan(K, h, F, A, side, 'tight', 3) : null;
+      if (P) S.ann.push({ type: 'line', cls: 'entry', y: P.lvl, i0: loc(h.e + 1), i1: loc(P.fill >= 0 ? P.fill : Math.min(K.length - 1, h.e + FILLW)), label: P.fill >= 0 ? '' : side === 1 ? 'Buy limit' : 'Sell limit', lp: 'start', ly: side === 1 ? 'above' : 'below', at: loc(h.e + 1) });   // once filled the trade box carries the labels
+      let endAt = S.candles.length;
+      if (P && P.fill >= 0) {
+        S.ann[0].lines = false;   // the trade's own labels take the right-hand side
+        S.ann.push({ type: 'box', i0: loc(P.fill), i1: Math.max(loc(P.exit), loc(P.fill) + 10), bare: (host.clientWidth || 600) < 520,
+          entry: P.entry, stop: P.stop, tp: P.tgt, entryLabel: side === 1 ? 'Long' : 'Short', tpLabel: tR + 'R', noR: true, at: loc(P.fill) });
+        S.ann.push({ type: 'mark', i: loc(P.exit), y: P.exitPx, cls: P.res === 'target' ? 'tp' : P.res === 'stop' ? 'stop' : 'bot', label: P.res === 'time' ? 'Time' : signR(P.R).replace('.00', ''), pos: (P.res === 'target') === (side === 1) ? 'above' : 'below', at: loc(P.exit) });
+        endAt = Math.min(S.candles.length, Math.max(loc(P.exit) + 4, loc(P.fill) + 11));
+      }
+      const finish = () => { R.n = endAt; render(); result(go, mode, tR, P, T); };
+      if (reduce) return finish();
+      timer = setInterval(() => { if (R.n >= endAt) { stopTimer(); return finish(); } R.n++; render(); }, 150);
+    }
+    function result(go, mode, tR, P, T) {
+      const { K, h, sym, iv } = R, dg = R.S.digits;
+      const desc = x => x.fill < 0 ? 'never filled' : x.res === 'target' ? `hit 3R (${signR(x.net)} after fees)` : x.res === 'stop' ? `was stopped (${signR(x.net)} after fees)` : `was ${signR(x.net)} after ${HOR} candles`;
+      SC.rounds++; SC.reads += R.reads || 0;
+      if (T && T.fill >= 0) { SC.tbN++; SC.tbR += T.net; }
+      let head, body = '';
+      if (!go) { SC.skips++; head = '<b>Skipped</b>'; }
+      else if (P.fill < 0) { SC.nofill++; head = '<b class="warn">No fill</b>'; body = `<p>${P.why === 'past' ? 'Price jumped through the zone and the stop at once.' : `Price never came back to ${h.dir === 1 ? 'VAH' : 'VAL'} within ${FILLW} candles: the retest that never comes is the trade you miss.`} No trade, no score.</p>`; }
+      else {
+        const rr = cpRandom(K, h.dir, P.pct, tR, HOR, Math.random);
+        SC.trades++; SC.sumR += P.net; SC.sumRand += rr;
+        if (P.res === 'target') SC.wins++; else if (P.res === 'stop') SC.stops++; else SC.times++;
+        head = `<b class="${P.net > 0 ? 'up' : 'down'}">${P.res === 'target' ? 'Target hit' : P.res === 'stop' ? 'Stopped out' : 'Time’s up'} · ${signR(P.R)}</b>`;
+        body = `<p>${h.dir === 1 ? 'Long' : 'Short'} ${P.entry.toFixed(dg)} · stop ${P.stop.toFixed(dg)} (${mode === 'tight' ? 'past the zone' : 'past the POC'}) · target ${P.tgt.toFixed(dg)}.</p><p>Stop ${(P.pct * 100).toFixed(2)}% away, so fees cost ${P.feeR.toFixed(2)}R: <b>${signR(P.net)}</b> after fees. The same trade from 40 random candles of this chart averaged ${signR(rr)}.</p>`;
+      }
+      if (T && (!go || mode !== 'tight' || tR !== 3)) body += `<p class="muted">The textbook trade (stop past the zone, 3R) ${desc(T)}.</p>`;
+      save(); paintScore();
+      if (slug && SC.rounds >= 10) markDone(slug);
+      if (!go) { R.n = R.S.candles.length; render(); }
+      const res = el('div', 'wx-out cpt-res');
+      res.innerHTML = `${head}${body}<p class="muted">${sym.replace(/USDT$/, '')} ${CP_TFL[iv]} · the break closed ${cpDate(K[h.e][0] + CP_TF[iv])}.</p><div><button type="button" class="btn btn-primary btn-sm cpt-next">Next chart</button></div>`;
+      step.appendChild(res); $('.cpt-next', res).onclick = newRound;
+    }
+    $('.cpt-new', root).onclick = newRound; sel.onchange = newRound; segWire($('.cpt-bar', root), newRound);
+    observe(host, render); paintScore(); newRound();
   };
 
   // pointer spotlight on cards (the landing's .spot effect)

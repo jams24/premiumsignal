@@ -310,3 +310,53 @@
 .cpc-head b { color: var(--text); }
 .cpc-out p.down { color: var(--down); }
 .r.pos { padding: 0; border: 0; border-radius: 0; background: none; }   /* site.css has a .pos card style */
+
+/* volume profile & order flow: the desk's range profile (V tool) and order-flow colours */
+:root { --vp-va: #f59e0b; --vp-poc: #fb7185; --vp-sell: #c084fc; }
+:root[data-theme="light"] { --vp-va: #ea580c; --vp-poc: #e11d48; --vp-sell: #9333ea; }
+.figure svg .vr-box { fill: color-mix(in oklab, var(--muted) 6%, transparent); stroke: color-mix(in oklab, var(--muted) 60%, transparent); stroke-width: 1; }
+.figure svg .vr-va { fill: color-mix(in oklab, var(--vp-va) 62%, transparent); } .figure svg .vr-out { fill: color-mix(in oklab, var(--muted) 38%, transparent); }
+.figure svg .vr-buy { fill: color-mix(in oklab, var(--up) 42%, transparent); } .figure svg .vr-buy.big { fill: color-mix(in oklab, var(--up) 92%, transparent); }
+.figure svg .vr-sell { fill: color-mix(in oklab, var(--vp-sell) 42%, transparent); } .figure svg .vr-sell.big { fill: color-mix(in oklab, var(--vp-sell) 92%, transparent); }
+.figure svg .vr-zone { fill: color-mix(in oklab, var(--muted) 16%, transparent); }
+.figure svg .l-vah { stroke: color-mix(in oklab, var(--text) 72%, transparent); stroke-width: 1; fill: none; }
+.figure svg .l-vah2 { stroke: color-mix(in oklab, var(--text) 42%, transparent); stroke-width: 1; fill: none; }
+.figure svg .l-vpoc { stroke: var(--vp-poc); stroke-width: 1.6; fill: none; }
+.figure svg .l-vpoc2 { stroke: color-mix(in oklab, var(--vp-poc) 75%, transparent); stroke-width: 1.2; stroke-dasharray: 6 4; fill: none; }
+.figure svg text.t-va { fill: var(--text-2); font: 500 10.5px var(--mono); } .figure svg text.t-vpoc { fill: var(--vp-poc); font: 500 10.5px var(--mono); }
+.figure svg text.t-vrph { fill: var(--text-2); font: 600 10.5px var(--mono); }
+.figure svg .pane-sep { stroke: var(--line-strong); stroke-width: 1; }
+.figure svg .dl-up { fill: color-mix(in oklab, var(--up) 48%, transparent); } .figure svg .dl-up.big { fill: var(--up); }
+.figure svg .dl-dn { fill: color-mix(in oklab, var(--down) 48%, transparent); } .figure svg .dl-dn.big { fill: var(--down); }
+.figure svg .l-cvd { stroke: var(--primary); stroke-width: 1.5; fill: none; }
+.figure svg text.t-flow { fill: var(--text-2); font: 500 10.5px var(--mono); }
+.figure svg .nm-v { fill: var(--text-2); } .figure svg .nm-up { fill: var(--up); } .figure svg .nm-dn { fill: var(--down); }
+.figure svg text.nm-t { fill: var(--text); font: 500 8.5px var(--mono); }
+.figure svg .bb-buy { fill: color-mix(in oklab, var(--up) 35%, transparent); stroke: var(--up); stroke-width: 1.2; }
+.figure svg .bb-sell { fill: color-mix(in oklab, var(--down) 35%, transparent); stroke: var(--down); stroke-width: 1.2; }
+.figure svg .ab-up { fill: var(--up); } .figure svg .ab-dn { fill: var(--down); }
+.figure svg text.t-abu { fill: var(--up); font: 600 9.5px var(--mono); } .figure svg text.t-abd { fill: var(--down); font: 600 9.5px var(--mono); }
+/* the colour key: one part of the profile lit, the rest dimmed */
+.figure svg.hl .vrp > * { opacity: .12; transition: opacity .15s; }
+.figure svg.hl .wu, .figure svg.hl .wd, .figure svg.hl .cu, .figure svg.hl .cd { opacity: .35; }
+.figure svg.hl-va .vrp > .p-va, .figure svg.hl-out .vrp > .p-out, .figure svg.hl-poc .vrp > .p-poc, .figure svg.hl-edges .vrp > .p-vah, .figure svg.hl-edges .vrp > .p-val,
+.figure svg.hl-buy .vrp > .p-buy, .figure svg.hl-sell .vrp > .p-sell, .figure svg.hl-clu .vrp > .p-clu, .figure svg.hl-zone .vrp > .p-zone, .figure svg.hl-shape .vrp > .p-shape { opacity: 1; }
+.figure svg .vr-hover { fill: color-mix(in oklab, var(--primary) 12%, transparent); stroke: var(--primary); stroke-width: 1; pointer-events: none; }
+.vr-fig .chart { touch-action: pan-y; cursor: crosshair; }
+.vr-keys { display: flex; flex-wrap: wrap; gap: 6px; }
+.vr-keys button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--panel); font-size: 13px; color: var(--text-2); }
+.vr-keys button[aria-pressed="true"] { border-color: var(--primary); color: var(--text); background: color-mix(in oklab, var(--primary) 10%, var(--panel)); }
+.vr-keys .sw { margin-right: 0; }
+.sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; flex: none; }
+.sw-va { background: color-mix(in oklab, var(--vp-va) 75%, transparent); } .sw-out { background: color-mix(in oklab, var(--muted) 55%, transparent); }
+.sw-poc { height: 3px; background: var(--vp-poc); vertical-align: 2px; } .sw-edge { height: 2px; background: var(--text); vertical-align: 3px; }
+.sw-zone { background: color-mix(in oklab, var(--muted) 30%, transparent); } .sw-buy { background: color-mix(in oklab, var(--up) 50%, transparent); }
+.sw-sell { background: color-mix(in oklab, var(--vp-sell) 50%, transparent); } .sw-clu { background: linear-gradient(90deg, var(--up) 50%, var(--vp-sell) 50%); }
+.sw-head { background: none; border: 1px dashed var(--text-2); }
+.vr-read p + p, .vr-read p + dl, .vr-read dl + p { margin-top: 2px; }
+.vt-reads { display: grid; gap: 10px; }
+.vt-reads > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .vt-reads b { min-width: 11em; font-size: 14px; font-weight: 500; color: var(--text-2); }
+.wx-seg button.ok { background: color-mix(in oklab, var(--up) 22%, var(--panel)); color: var(--text); } .wx-seg button.bad { background: color-mix(in oklab, var(--down) 22%, var(--panel)); color: var(--text); }
+.wx-seg button:disabled { cursor: default; }
+.vt-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) { .vt-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vt-stats div:last-child { grid-column: auto; } }

@@ -20,6 +20,7 @@ const TRACKS = [
   { key: 'basics', title: 'Chart basics', icon: 'chart-candlestick', blurb: 'Candles, trends and the one rule that keeps you in the game: size every trade from its stop.' },
   { key: 'candles', title: 'Candlestick patterns', icon: 'layers', blurb: 'Hammers, engulfings, stars and soldiers: what each one says, how to enter, a trainer on real charts — and how 63,000 real trades from them did against random entries.' },
   { key: 'smc', title: 'Smart money concepts', icon: 'crosshair', blurb: 'Liquidity, sweeps, order blocks, premium and discount — watched candle by candle, then drilled. Ends with what our backtests found.' },
+  { key: 'flow', title: 'Volume profile & order flow', icon: 'vp-range', blurb: 'Every colour of the desk’s range profile and order flow, reading the trend from where volume moves, and the VAH retest entry — watched candle by candle, then practised on real charts.' },
   { key: 'nyo', title: 'Our strategy: the New York open', icon: 'clock', blurb: 'Our own BTC plan: read yesterday’s high and the morning’s volume profile, then sell the 08:00 open or buy the POC. Every rule, the timeframes, and the test with its wins and losses.' },
   { key: 'derivs', title: 'Derivatives & on-chain', icon: 'activity', blurb: 'Open interest, funding, squeezes, long/short ratios and whale wallet flows: the data behind a move.' },
   { key: 'desk', title: 'Desk notes', icon: 'shield', admin: true, blurb: 'Our bot’s own trades and test results. Visible to admins only.' },
@@ -429,6 +430,170 @@ ${callout('info', 'So why learn it?', '<p>Because the language is useful — str
     keys: ['Most coded SMC rules lost after fees.', 'Gold on 4H with tight spreads was the one consistent exception.', 'Test your own rules on replay before trading them.'],
     quiz: [], practice: 'Pick one rule from this course, run it on 30 random replays and compare your average R with a coin flip.' },
 
+  // ---------------------------------------------------------------------------------------------------- volume profile & order flow
+  { slug: 'volume-profile-colours', track: 'flow', title: 'The range volume profile: every colour', mins: 7, tags: ['Interactive', 'Quiz'],
+    sum: 'Orange, grey, rose, white, green, purple, bright: what each colour of the desk’s range profile means, and the P, b and D shapes.',
+    body: `<p>A normal volume bar says <i>when</i> trading happened. A <b>volume profile</b> turns volume sideways and says <i>at what price</i>. The desk’s range tool draws one over any stretch of candles you pick, with the buying and selling at every price beside it, the way order-flow platforms do.</p>
+<p>Two words first. A <b>market buy</b> takes the seller’s price at once (it “lifts the offer”); a <b>market sell</b> takes the buyer’s price (it “hits the bid”). <b>Delta</b> = market buys − market sells: who was in a hurry.</p>
+<h2>Drawing one on the desk</h2>
+<ol class="steps"><li>Press <b>V</b>, or pick the volume-profile icon in the drawing tools.</li>
+<li>Drag from the first candle of the range to the last. The box snaps to the range’s high and low.</li>
+<li>Read the header, the rows and the delta beside them. Click the box for its options: stop carrying VAH / VAL to the right, hide the delta, more or fewer rows.</li></ol>
+<p>It is built from 1-minute candles where the range allows, so the rows stay sharp on any timeframe. In Replay it counts only the candles before the replay clock. On a Bybit chart the buying and selling come from Binance’s flow for the same coin; FX shows volume only, with no buy / sell split.</p>
+<h2>Every colour</h2>
+${table(['On the chart', 'Means', 'Use it for'], [
+  ['<i class="sw sw-va"></i> Orange rows', 'The <b>value area</b>: the prices holding 70% of the range’s volume, grown outwards from the POC', 'Where the market agreed on price. Inside it, expect back-and-forth.'],
+  ['<i class="sw sw-out"></i> Grey rows', 'Outside the value area: prices that traded only briefly', 'Thin rows are fast areas: price tends to pass through them quickly.'],
+  ['<i class="sw sw-poc"></i> Rose line', 'The <b>POC</b> (point of control): the single fullest row', 'The range’s fairest price, and a magnet once price is back inside value.'],
+  ['<i class="sw sw-edge"></i> White lines (black in light mode)', '<b>VAH</b> and <b>VAL</b>: the value area’s high and low', 'The edges. Breaks, retests and failed breaks are read here.'],
+  ['<i class="sw sw-zone"></i> Grey bands to the right', 'VAH and VAL carried forward, one row thick each side, with the POC dashed', 'Where to expect the retest, often many candles later.'],
+  ['<i class="sw sw-buy"></i> Green bars left of the box', 'More market buys than market sells at that price', 'Buyers were the aggressors there.'],
+  ['<i class="sw sw-sell"></i> Purple bars', 'More market sells than market buys at that price', 'Sellers were the aggressors there.'],
+  ['<i class="sw sw-clu"></i> Bright green or purple', 'A <b>cluster</b>: a delta at least twice the average row', 'A heavy fight at one price. If price holds there afterwards, that side was absorbed.'],
+  ['<i class="sw sw-head"></i> The header', '<span class="mono">P-shape · POC 104.48 · Δ +2.0k · 55% buy</span>: the shape, the POC, the range’s total delta and its share of market buys', 'The whole profile in one line.']])}
+${widget('vrpread', 'Switch the shape, light up one colour at a time, and point at a row for its numbers (made-up prices and volumes).')}
+<h2>The three shapes</h2>
+${table(['Shape', 'The desk’s rule', 'What it says'], [
+  ['<b>P</b>', 'POC in the top 40% of the range and at least 55% of the volume in its upper half', 'Buyers accepted higher prices. After a rise that is strength: the market is holding its gains.'],
+  ['<b>b</b>', 'POC in the bottom 40% and at most 45% of the volume in the upper half', 'Sellers accepted lower prices. After a fall it is weakness; after a rise, a warning.'],
+  ['<b>D</b>', 'Anything else', 'Balance: two-sided trade around the middle. Expect rotation between VAH and VAL.']])}
+${callout('muted', 'The other profile on the desk', '<p>Indicators → Volume profile is a separate, automatic profile (the candles in view, or one per day) with its own colours: each row split into green buys and red sells, and a pink POC. Its Classic colours (grey rows, red POC, blue VAH / VAL) match the value-area traders’ charts. The V tool on this page is the one from the order-flow video.</p>')}`,
+    keys: ['Orange = the 70% value area, grey = outside it, rose = POC, white lines = VAH and VAL.', 'Green / purple bars left of the box = market buys / sells at each price; bright = a cluster (2× the average row).', 'P = volume high in the range (buyers holding), b = volume low (sellers holding), D = balance.', 'The grey bands carried to the right are where to watch for the retest.'],
+    quiz: [
+      { q: 'What do the orange rows show?', o: ['The prices where most market buys happened', 'The value area: the prices holding 70% of the range’s volume', 'The prices the range touched only once'], a: 1, why: 'Orange = the value area, grown from the POC until it holds 70% of the volume.' },
+      { q: 'A bright purple bar beside a row means…', o: ['Price closed at that row', 'Market sells beat market buys there by at least twice the average row: a cluster', 'That row has the most volume'], a: 1, why: 'Purple = more market selling at that price; bright = at least twice the average row’s delta.' },
+      { q: 'The POC sits near the top of the range and 70% of the volume is in its upper half. The shape is…', o: ['P', 'b', 'D'], a: 0, why: 'POC in the top 40% and at least 55% of the volume in the upper half = P.' },
+      { q: 'After a break out of the range, where do you watch for the retest?', o: ['Only at the POC', 'In the grey bands: VAH / VAL carried to the right', 'At the range’s first candle'], a: 1, why: 'The bands are the value area’s edges, carried forward so you can see them when price comes back.' },
+    ],
+    practice: 'On the desk, open BTC 15m, find a pause after a move, press V and drag across it. Say the shape and the delta out loud before you read the header.' },
+
+  { slug: 'order-flow-colours', track: 'flow', title: 'Order flow: delta, CVD, numbers, bubbles, absorption', mins: 7, tags: ['Replay', 'Quiz'],
+    sum: 'Who is pushing and is it working? Every order-flow colour on the desk, watched through a sell-off that gets absorbed and a top where buyers do.',
+    body: `<p>Every trade has a buyer and a seller, but only one of them is in a hurry. The <b>market</b> order takes the price on offer now; the other side was a resting <b>limit</b> order. Order flow counts the hurried side. <b>Delta</b> = market buys − market sells.</p>
+<h2>Every colour on the desk</h2>
+${table(['Indicator', 'What you see', 'Means'], [
+  ['Order flow (delta)', 'A <span class="up">green</span> or <span class="down">red</span> bar per candle in a pane under the chart; some brighter', 'More market buys, or more market sells, in that candle. Bright = at least twice the average delta of the 20 candles before.'],
+  ['CVD line', 'A line in the delta pane', 'Every candle’s delta added up. Read the slope, not the level: price up with the CVD flat or falling = the rise isn’t coming from market buying.'],
+  ['Numbers', 'Three rows of cells: Vol, Δ, Δ%', 'The candle’s volume, its delta, and the delta as a share of the volume (how one-sided it was). A darker cell = bigger against the biggest in view. Zoom in and the numbers show.'],
+  ['Big trades (bubbles)', '<span class="up">Green</span> or <span class="down">red</span> circles where they traded', 'Single big market orders: green bought at the offer, red sold at the bid. A bigger circle = a bigger order. Hover one for its size.'],
+  ['Absorption marks', '<span class="up">▲</span> under a candle, <span class="down">▼</span> over it', '▲: heavy market selling (a big red delta) but the candle closed green: resting buyers absorbed it. ▼: heavy buying that closed red: resting sellers absorbed it.']])}
+${replay('ofread', '<b>Example</b> · Selling absorbed at the low, buyers take over, buying absorbed at the top (made-up prices and volumes)')}
+<h2>Reading it in four questions</h2>
+<ol class="steps"><li><b>Who is pushing?</b> The colour of the delta bars and the bubbles.</li>
+<li><b>Is it working?</b> A big delta with price moving the same way = aggression that works. A big delta with price stuck = absorption: the resting side is winning.</li>
+<li><b>Growing or fading?</b> The CVD’s slope against price.</li>
+<li><b>Where?</b> Bubbles and absorption matter at a level: a VAH, VAL, POC or range edge. In the middle of nowhere they are noise.</li></ol>
+${callout('warn', 'What it cannot show', '<p>All of this is per candle, from the exchange’s own candles and trades. There is no footprint (the buying and selling at each price inside one candle) and no order book. On a Bybit chart the flow is Binance’s for the same coin. FX has no shared record of trades, so it has no delta and no bubbles.</p>')}`,
+    keys: ['Delta = market buys − market sells: who was in a hurry.', 'A big delta with no price progress = absorption: the resting side won.', 'Read the CVD’s slope against price, not its level.', 'Order flow means something at a level, not in the middle of a range.'],
+    quiz: [
+      { q: 'A candle has a big red delta bar but closes green. The desk marks…', o: ['▲ absorption: resting buyers soaked up the selling', '▼ absorption', 'A breakout'], a: 0, why: 'Heavy market selling that still closed green = the sellers were absorbed.' },
+      { q: 'Price makes a higher high while the CVD line falls. That says…', o: ['Market buying is driving the rise', 'The rise isn’t coming from market buying', 'Nothing: CVD only matters on 1m charts'], a: 1, why: 'CVD adds up the deltas. Falling while price rises = more market selling than buying on the way up.' },
+      { q: 'A big green bubble is…', o: ['A big resting buy order', 'A single big market buy that lifted the offer', 'A candle with a lot of volume'], a: 1, why: 'Bubbles are single market orders: green bought at the offer, red sold at the bid.' },
+      { q: 'A candle shows Δ% +44%. That means…', o: ['44% of its volume was market buys', '72% was market buys: the delta was 44% of the volume', 'Price rose 44%'], a: 1, why: '72% buys − 28% sells = a delta of 44% of the volume.' },
+    ],
+    practice: 'On the desk tick Indicators → Order flow, Numbers, Absorption marks and Big trades. Replay a BTC 5m sell-off and find the candle where the selling stopped working.' },
+
+  { slug: 'value-trend', track: 'flow', title: 'Trend from value: where the volume moves', mins: 6, tags: ['Replay', 'Quiz'],
+    sum: 'Draw a profile over each pause and compare them. Value stepping up is an up-trend, stepping down a down-trend, overlapping a range.',
+    body: `<p>Price can wiggle in any direction; <b>value</b> is where the market actually agreed to trade. Draw a profile over each pause and compare them: the way value moves is the trend.</p>
+<h2>Value migration</h2>
+${table(['What the profiles do', 'Trend', 'What to look for'], [
+  ['Each new value area sits above the last (POCs rising)', R('Up', 'pos'), 'Longs at the edge of the newest value: a VAH retest after a break up'],
+  ['The value areas overlap, the POCs are flat', R('Balance', 'mix'), 'Rotation between VAH and VAL; wait for one side to leave'],
+  ['Each new value area sits below the last (POCs falling)', R('Down', 'neg'), 'Shorts at the edge of the newest value: a VAL retest after a break down']])}
+${replay('vpmig', '<b>Example</b> · Value steps up three times, then down (made-up prices)')}
+<h2>Price against value</h2>
+<ul><li><b>Above the VAH</b> of the latest profile: buyers are in control while it holds. A pullback into the VAH zone that holds is the long.</li>
+<li><b>Inside the value area</b>: balance. Price tends to travel to the POC and on to the other edge.</li>
+<li><b>Below the VAL</b>: sellers are in control. A rally into the VAL zone that fails is the short.</li></ul>
+<h2>The shape in context</h2>
+${table(['Shape', 'After a rise', 'After a fall'], [
+  ['<b>P</b>', 'Strength: buyers holding the highs. Look for the break up.', 'Often shorts covering: a bounce that may fade.'],
+  ['<b>b</b>', 'Weakness: the gains are being sold. Careful with longs.', 'Sellers in control: look for the break down.'],
+  ['<b>D</b>', 'A pause. Wait for the side that leaves.', 'A pause. Wait for the side that leaves.']])}
+${callout('info', 'The trend checklist', '<p>1. Are the last two or three POCs stepping one way? 2. Is price outside the latest value area on that side? 3. Does the latest shape agree (a P in an up-trend, a b in a down-trend)? Three yeses = a trend. Anything else: treat it as a range.</p>')}`,
+    keys: ['Value moving up (rising POCs) = up-trend; moving down = down-trend; overlapping = balance.', 'Above VAH = buyers in control, inside = balance, below VAL = sellers in control.', 'A P after a rise = strength; a b after a rise = a warning.'],
+    quiz: [
+      { q: 'Three profiles, each POC higher than the last. The trend in value is…', o: ['Up', 'Down', 'Balance'], a: 0, why: 'Value stepping up = buyers accepting higher prices.' },
+      { q: 'Price is back inside the latest value area. What tends to happen?', o: ['A fast trend', 'Rotation: towards the POC and on to the other edge', 'Nothing can be said'], a: 1, why: 'Inside value is balance: price travels between the edges, often through the POC.' },
+      { q: 'A b-shape forms right after a rise. It is…', o: ['Strength: buy it', 'A warning: the gains are being sold', 'The same as a D'], a: 1, why: 'Most of the volume traded low in the range: sellers took over the pause.' },
+    ],
+    practice: 'On a BTC 1H replay, draw a profile over each of the last four pauses with V. Are the POCs stepping up, down or sideways?' },
+
+  { slug: 'vah-retest', track: 'flow', title: 'Entry, stop, target: the VAH retest', mins: 8, tags: ['Replay', 'Quiz'],
+    sum: 'The order-flow video’s setup step by step: trend, a P-shaped range, the break, and a retest of VAH where sellers are absorbed. Plus a failure and the mirror short.',
+    body: `<p>This is the setup from the order-flow video, step by step. It joins everything so far: a trend, a range, its profile, a break, and the order flow at the retest.</p>
+<h2>The long, in eight steps</h2>
+<ol class="steps"><li><b>Trend up.</b> Higher highs and higher lows, value stepping up.</li>
+<li><b>A small range forms.</b> Draw its profile with V.</li>
+<li><b>P-shape.</b> The volume built in the top part of the range: buyers paying up.</li>
+<li><b>The break.</b> A candle closes above the range, then a higher high. Don’t chase it.</li>
+<li><b>The retest.</b> Price comes back to the VAH zone (the grey band).</li>
+<li><b>The order flow.</b> Sellers hit the zone (red delta, red bubbles) but price holds: absorbed (▲). Then buyers step in (green bubbles, green delta).</li>
+<li><b>Entry and stop.</b> Long there, stop just under the VAH zone. A close back inside value, under the zone, means the break failed.</li>
+<li><b>Target.</b> 3R, or the VAH of the profile the new move builds. Size the trade from the stop (<a href="/learn/position-size">Position size and R</a>).</li></ol>
+${replay('vrplong', '<b>Example</b> · The VAH retest long: absorbed sellers, aggressive buyers, +3R (made-up prices and volumes)')}
+<h2>When it fails</h2>
+<p>The same chart with a different retest. This is why the order flow matters: the zone alone doesn’t make the trade.</p>
+${replay('vrpfail', '<b>Example</b> · Buyers absorbed at the zone, a close back inside value, and price falls through the range (made-up)')}
+<h2>The short: everything upside down</h2>
+${replay('vrpshort', '<b>Example</b> · The VAL retest short after a b-shaped range (made-up: the long chart turned upside down)')}
+${table(['', 'Long', 'Short'], [
+  ['Trend', 'Up: higher highs, value stepping up', 'Down: lower lows, value stepping down'],
+  ['Range profile', 'P-shape', 'b-shape'],
+  ['Break', 'A close above the range, then a higher high', 'A close below the range, then a lower low'],
+  ['Retest', 'Back to the VAH zone', 'Back to the VAL zone'],
+  ['Order flow', 'Selling absorbed (▲), then market buying', 'Buying absorbed (▼), then market selling'],
+  ['Entry', 'Long at the zone', 'Short at the zone'],
+  ['Stop', 'Just under the VAH zone', 'Just over the VAL zone'],
+  ['Cancel', 'A close back inside value, under the zone', 'A close back inside value, over the zone'],
+  ['Target', '3R, or the new move’s VAH', '3R, or the new move’s VAL']])}
+${callout('warn', 'Two ways in', '<p>A <b>limit at VAH</b> fills on any touch: you never miss the trade, but you take the failed ones too (−1R in the second replay). <b>Waiting for the order flow</b> (absorbed sellers, then buyers) misses some fast moves but skips most failures. The trainer in the next lesson uses the limit, so the result can be scored fairly; on the desk, practise both.</p>')}`,
+    keys: ['Trend + P-shape + break + a VAH retest with absorbed sellers and then buyers = the long.', 'Stop just past the zone; a close back inside value cancels the idea.', 'Target 3R or the new move’s VAH. The short is the exact mirror.', 'The zone alone is not the trade: the order flow at the retest is.'],
+    quiz: [
+      { q: 'Price broke above a P-shaped range and comes back to the VAH zone. Sellers hit it hard but the candle closes green. What next?', o: ['Short: the sellers are strong', 'Wait for buyers to step in, then long with the stop under the zone', 'Buy at the POC'], a: 1, why: 'Selling absorbed at the zone is half the signal; the buyers stepping in is the other half.' },
+      { q: 'Where does the stop go on the long?', o: ['Under the range low', 'Just under the VAH zone', 'Under the POC, always'], a: 1, why: 'Just past the zone: if price closes back inside value under it, the idea is wrong.' },
+      { q: 'After the break, a candle closes back inside the value area under the VAH zone. The long is…', o: ['Still on: buy more', 'Off: the break failed', 'Moved to the POC'], a: 1, why: 'Back inside value = the break failed. Price often rotates to the POC and VAL next.' },
+      { q: 'The mirror short needs…', o: ['A down-trend, a b-shape, a break down and a VAL retest where buying is absorbed', 'A P-shape and a break up', 'Any red candle at VAL'], a: 0, why: 'Every step of the long, upside down.' },
+    ],
+    practice: 'In desk Replay, find three breaks out of a range on BTC 15m. Before stepping forward, write down the VAH and the stop, then see whether the order flow at the retest told you which one to take.' },
+
+  { slug: 'profile-trainer', track: 'flow', title: 'Profile trainer', mins: 10, tags: ['Simulator'],
+    sum: 'Real Binance charts stop on a break out of a range. Read the trend, shape and delta, take the retest or skip it, and watch what happened, scored against random entries.',
+    body: `<p>Every round loads a real Binance chart of a random coin and stops on the candle that broke out of a range. The range has its profile drawn, with the delta beside it and the order flow underneath. Two steps:</p>
+<ol class="steps"><li><b>Read it.</b> The trend into the range, the profile’s shape, and whether the range had more market buying or selling.</li>
+<li><b>Trade it, or don’t.</b> A limit waits for 12 candles at the edge price broke: VAH for a break up, VAL for a break down. Choose the stop and the target (2R or 3R), or skip. <i>Past the zone</i> puts the stop one row beyond the edge; <i>past the POC</i> puts it beyond the POC row. Either way it is at least 0.6 or 1.2 times the average candle’s range (ATR) away, so a normal wiggle doesn’t stop you and fees stay a small part of the risk.</li></ol>
+<p>The chart then plays on to the target, the stop or 30 candles. Your result is in R after fees, next to the same trade from random candles of the same chart. The <b>Textbook rule</b> box shows how the strict version did on the charts you saw: trend, shape and break all agree, stop past the zone, 3R.</p>
+${widget('vptrain', '')}
+<p class="muted">Candles load straight from Binance into your browser. The profile here is built from the chart’s own candles, so it is coarser than the desk’s 1-minute one. Play 10 rounds and this lesson completes. Your score stays in this browser.</p>`,
+    keys: ['Read first (trend, shape, delta), then decide.', 'Judge yourself against random entries with the same stop and target, not against zero.', 'Under about 100 trades, any gap from random is mostly luck.'],
+    quiz: [], practice: 'Play 20 rounds taking only the textbook setups, then 20 taking everything. Which beat random?' },
+
+  { slug: 'profile-tested', track: 'flow', title: 'What our tests say, and practising it', mins: 6, tags: ['Evidence'],
+    sum: 'We tested the pieces and close relatives of this setup on years of data. None beat random entries after fees. How to practise it on the desk anyway.',
+    body: `<p>Honest numbers. We have not yet tested this exact setup (trend, P-shape, break, VAH retest with order-flow confirmation). We have tested its pieces and close relatives, and none beat random entries after fees:</p>
+${table(['Idea', 'Data', 'Result after fees'], [
+  ['Break out of a tight one-day balance, buy the retest of its edge, stop at the other edge (the closest relative)', '8 coins, Jan 2023 – Aug 2026, 209 trades', R('−$395', 'neg')],
+  ['Fade the edge of the developing value area', '8 coins, 1m, Jan 2023 – Nov 2026', R('−0.19R a trade (≈ −0.01R before fees)', 'neg')],
+  ['Failed breakdown, then long at the profile’s POC', '8 coins, Jan 2023 – Aug 2026, 1,354 trades', R('−$1,147 (random −$1,094)', 'neg')],
+  ['The desk’s absorption mark as an entry', '8 coins, 5m, Jan 2023 – Aug 2026', R('−0.39R (random −0.40R)', 'neg')],
+  ['CVD divergence at 15m swings', '8 coins, Jan 2023 – Aug 2026', R('−0.18R', 'neg')],
+  ['Big orders at low-volume nodes, target the POC (a scalper’s model)', '10 coins, 1m, Dec 2024 – Nov 2026', R('−0.68R to −0.75R; ≈ random before fees', 'neg')],
+  ['Value area + delta, New York morning (another scalper’s model)', '8 coins, 1m, Jan 2023 – Oct 2026', R('−0.44R (random −0.45R)', 'neg')],
+  ['<a href="/learn/ny-open-plan">Our New York open plan</a>: buy the morning POC after a break above yesterday’s high', 'BTC 1m, Jan 2023 – Oct 2026', R('+0.31R × 43', 'pos')]])}
+<p>The pattern across all of them: volume levels do attract price, and order flow does show who is pushing, but by the time a rule can see it, most of the move is priced in, and on crypto perps the fees take the rest. The one volume rule in our plan, buying the morning POC on BTC, is small and narrow.</p>
+${callout('info', 'So why learn it?', '<p>Because it is a clear language for where trades are crowded: value, its edges, who is pushing and who is absorbing. Use it to <b>skip</b> bad trades (a break with no volume behind it, a retest where your side is being absorbed) as much as to take good ones. And test any rule before you risk money on it.</p>')}
+<h2>Practising on the desk</h2>
+<ol class="steps"><li>Open the desk, pick BTC 15m and start <b>Replay</b> a few days back.</li>
+<li>Tick Indicators → <b>Order flow</b> (with <b>Numbers</b> and <b>Absorption marks</b>) and <b>Big trades</b>.</li>
+<li>Find a trend and a pause. Press <b>V</b> and drag across the pause. Note the shape and the delta.</li>
+<li>Step forward to a break. Mark the trade on the VAH (or VAL) zone with the position tool: entry, stop just past the zone, 3R.</li>
+<li>Step through the retest and read the order flow before each candle closes. Log the call with <b>🎯 My calls</b> so your own record builds up.</li>
+<li>After 30 or more calls, compare your average with the trainer’s random column. If you beat it over 100 calls, write the rules down exactly and backtest them before trading them.</li></ol>
+<p class="muted">R is the amount risked: −0.19R means losing 19 cents per dollar risked, on average. All tests include exchange fees.</p>`,
+    keys: ['Volume levels attract price, but no volume or order-flow entry we tested beat random after fees.', 'Use the profile and order flow to skip bad trades as much as to find good ones.', 'Practise in Replay, log your calls, and compare with random before risking money.'],
+    quiz: [], practice: 'Do 30 replay calls of the VAH / VAL retest on BTC 15m, logged with 🎯 My calls. Then compare your average R with the trainer’s random column.' },
+
   // ---------------------------------------------------------------------------------------------------- our strategy: the New York open
   { slug: 'ny-open-plan', track: 'nyo', title: 'The plan on one page', mins: 6, tags: ['Replay', 'Quiz'],
     sum: 'Watch the morning, read it at 08:00 New York, then sell the open, buy the POC, or do nothing. Flat by 14:30.',
@@ -753,9 +918,9 @@ function learnIndex(who, nonce) {
 <section class="lx-hero wrap">
   <p class="announce">${icon('graduation-cap', 'i-35')} ReplayDesk Academy · free</p>
   <h1 class="display">Learn to read the chart.<br><span class="text-brand">Then prove it on replay.</span></h1>
-  <p class="lx-intro">${list.length} short lessons on candles, candlestick patterns, structure, smart money concepts and the derivatives data behind every move. Watch each setup form candle by candle, play with the numbers, answer a quick check — then practise it on real charts.</p>
+  <p class="lx-intro">${list.length} short lessons on candles, candlestick patterns, structure, smart money concepts, volume profile and order flow, and the derivatives data behind every move. Watch each setup form candle by candle, play with the numbers, answer a quick check — then practise it on real charts.</p>
   <div class="lx-cta">${btn('/learn/' + list[0].slug, `${icon('play')} <span>Start the course</span>`, 'btn-primary btn-lg btn-pill glow-btn').replace('<a ', `<a data-continue="${order}" `)}${btn(who ? '/app' : '/signup', `${icon('chart-candlestick')} ${who ? 'Open the desk' : 'Practise free'}`, 'btn-glass btn-lg btn-pill')}</div>
-  <dl class="lx-stats"><div><dt>Lessons</dt><dd data-all-prog="${order}">${list.length} lessons</dd></div><div><dt>Interactive</dt><dd>${nInteractive} with replays or tools</dd></div><div><dt>Practice</dt><dd>8 drills · pattern trainer</dd></div><div><dt>Price</dt><dd>Free</dd></div></dl>
+  <dl class="lx-stats"><div><dt>Lessons</dt><dd data-all-prog="${order}">${list.length} lessons</dd></div><div><dt>Interactive</dt><dd>${nInteractive} with replays or tools</dd></div><div><dt>Practice</dt><dd>8 drills · 2 chart trainers</dd></div><div><dt>Price</dt><dd>Free</dd></div></dl>
 </section>
 ${tracks.map((t, ti) => { const ls = list.filter(l => l.track === t.key); return `
 <section class="lx-track wrap" id="${t.key}">
