@@ -43,7 +43,7 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } },
   };
-  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', vpLook: 'desk', vpPrev: 'off', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
+  const U = Object.assign({ sym: 'BTCUSDT', ex: 'binance', tf: '15m', vol: true, volMa: true, volHi: true, ema20: false, ema50: false, ema200: false, smc: false, smcAll: false, smcTaken: true, smcFvg: false, tline: false, tlineHtf: true, choch: false, bos: false, eq: false, liq: false, zz: false, ob: false, kpoi: false, of: false, cvd: true, ofAbs: false, ofNum: false, rsi: false, bt: false, btMin: 'auto', vp: false, vpMode: 'vis', vpLook: 'desk', vpPrev: 'off', pdhl: false, pdhlAll: true, hilo: true, aplus: false, aplusPause: true, aplusDone: true, aplusAlert: false, aplusRing: false, aplusRingTrig: false, aplusFull: false, poi: false, poiAll: false, poiPause: true, wins: false, winsAp: true, winsRd: true, winsLoss: false, candles: 'color',
     lg: 'all', tmarks: true, magnet: false, bmin: false, smin: false, margin: 100, lev: 10, qt: true, qtk: 'mkt', bh: 0 }, store.get('rd-ui-v1', {}));
   if (!TF[U.tf]) U.tf = '15m';
   // frozen trend lines, per exchange | coin | timeframe: { at (when drawn: the clock), tf, last (newest candle used), atr, lines }
@@ -476,13 +476,51 @@
       const a = ofAvg(i), hi = a != null && a > 0 && Math.abs(d) >= 2 * a;
       return { time: t, value: d, color: hexA(d >= 0 ? COL.up : COL.down, hi ? 0.9 : 0.42) };
     }
+    // Numbers (sub-option): each candle's volume, delta and delta % (delta as a share of its volume: how one-sided it was) as
+    // a strip of cells at the bottom of the delta pane, like an order-flow platform's bid / ask strip; the cell's colour = its
+    // size against the biggest in view. Text once a candle is wide enough for it (zoom in); 2 rows when the pane is short.
+    const NUMX = { rows: 0, cells: 0, text: 0 };   // what the strip drew last (tests)
+    const numFmt = v => { const a = Math.abs(v), k = (x, u) => (x >= 10 ? x.toFixed(0) : x.toFixed(1)) + u; return a >= 1e9 ? k(a / 1e9, 'B') : a >= 1e6 ? k(a / 1e6, 'M') : a >= 1e3 ? k(a / 1e3, 'K') : a >= 100 ? a.toFixed(0) : a >= 1 ? a.toFixed(1) : a.toFixed(2); };   // ≤ 5 characters: fits a zoomed-in candle
+    function numDraw(g, W, PH) {
+      NUMX.rows = 0; NUMX.cells = 0; NUMX.text = 0;
+      if (!H.ind().ofNum || !ofD) return;
+      const ts = H.chart.timeScale(), vr = ts.getVisibleLogicalRange(), B = H.bars(); if (!vr || !B.length) return;
+      const i0 = Math.max(0, Math.floor(vr.from)), i1 = Math.min(B.length - 1, Math.ceil(vr.to));
+      const xa = ts.logicalToCoordinate(i0), xb = ts.logicalToCoordinate(i0 + 1), sp = xa != null && xb != null ? Math.abs(xb - xa) : 6;
+      let mv = 0, md = 0;
+      for (let i = i0; i <= i1; i++) { const f = ofVB(B[i]); if (!f) continue; if (f[0] > mv) mv = f[0]; const d = Math.abs(2 * f[1] - f[0]); if (d > md) md = d; }
+      if (!(mv > 0)) return;
+      const n = PH >= 104 ? 3 : 2, rh = Math.max(11, Math.min(15, Math.floor(PH * 0.45 / n))), yB = PH - 2, cw = Math.max(1, sp - (sp > 6 ? 1 : 0));
+      g.font = `600 ${rh >= 14 ? 9.5 : 8.5}px "Geist Mono", ui-monospace, monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      NUMX.rows = n;
+      for (let i = i0; i <= i1; i++) {
+        const f = ofVB(B[i]), x = ts.logicalToCoordinate(i); if (!f || x == null) continue;
+        const v = f[0], d = 2 * f[1] - f[0], dp = v > 0 ? d / v * 100 : 0, xl = x - cw / 2;
+        const cells = [[hexA(COL.muted, 0.1 + 0.45 * v / mv), numFmt(v)], [hexA(d >= 0 ? COL.up : COL.down, 0.12 + 0.68 * Math.abs(d) / (md || 1)), (d >= 0 ? '+' : '−') + numFmt(d)], [hexA(dp >= 0 ? COL.up : COL.down, 0.1 + 0.6 * Math.min(1, Math.abs(dp) / 60)), (dp >= 0 ? '+' : '−') + Math.abs(dp).toFixed(0) + '%']].slice(0, n);
+        cells.forEach(([bg, txt], r) => {
+          const y = yB - (n - r) * rh; g.fillStyle = bg; g.fillRect(xl, y, cw, rh - 1); NUMX.cells++;
+          if (sp >= 24) {
+            let fit = g.measureText(txt).width <= cw - 3; const f0 = g.font;
+            if (!fit) { g.font = '600 7.5px "Geist Mono", ui-monospace, monospace'; fit = g.measureText(txt).width <= cw - 2; }   // a 5-character number on a narrow candle
+            if (fit) { g.fillStyle = COL.text; g.fillText(txt, x, y + (rh - 1) / 2 + 0.5); NUMX.text++; }
+            g.font = f0;
+          }
+        });
+      }
+      g.textAlign = 'left'; g.font = '600 8.5px "Geist Mono", ui-monospace, monospace';   // what each row is, at the left
+      ['Vol', 'Δ', 'Δ%'].slice(0, n).forEach((t, r) => { const y = yB - (n - r) * rh; g.fillStyle = hexA(COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.85); g.fillRect(2, y + 1, 20, rh - 3); g.fillStyle = COL.muted; g.fillText(t, 4, y + (rh - 1) / 2 + 0.5); });
+    }
+    const NUMP = { _p: null, attached(p) { this._p = p; }, detached() { this._p = null; }, updateAllViews() { /* drawn from state */ },
+      paneViews() { return NUMV; } };
+    const NUMV = [{ zOrder: () => 'top', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(sc => { sc.context.save(); try { numDraw(sc.context, sc.mediaSize.width, sc.mediaSize.height); } finally { sc.context.restore(); } }) }) }];
+    function numMargins() { if (ofD) ofD.priceScale().applyOptions({ scaleMargins: H.ind().ofNum ? { top: 0.08, bottom: 0.48 } : { top: 0.2, bottom: 0.1 } }); }
     function ofPanes() {
       const on = !!H.ind().of && ofOK(), wantC = on && !!H.ind().cvd;
       if (!!ofD === on && !!ofC === wantC) return;
       if (ofC) { H.chart.removeSeries(ofC); ofC = null; }
       if (ofD) { H.chart.removeSeries(ofD); ofD = null; }
       for (let i = H.chart.panes().length - 1; i > 0; i--) if (!H.chart.panes()[i].getSeries().length) H.chart.removePane(i);
-      if (on) ofD = H.chart.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false, base: 0 }, 1);
+      if (on) { ofD = H.chart.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false, base: 0 }, 1); ofD.attachPrimitive(NUMP); }
       if (wantC) ofC = H.chart.addSeries(LC.LineSeries, { color: ofCvdCol(), lineWidth: 2, priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }, 2);
       if (H.layout) H.layout(); else { const P = H.chart.panes(); for (let i = 0; i < P.length; i++) P[i].setStretchFactor(i ? (phone() ? 0.22 : 0.2) : 1); }
       requestAnimationFrame(ofLift);
@@ -499,6 +537,7 @@
     function ofSet() {
       if (H.ind().of && ofBorrow()) flowLoad(); else flowStop();
       ofPanes();
+      numMargins();
       OFS = []; let c = 0;
       for (const b of H.bars()) { const d = ofDelta(b); if (d != null) c += d; OFS.push(c); }
       if (ofD) ofD.setData(H.bars().map((b, i) => ofPt(i)));
@@ -542,7 +581,7 @@
       }
       return l2;
     }
-    return { series: () => [ofD, ofC], X: OFX, FLOW, vb: ofVB, delta: ofDelta, ok: ofOK, borrow: ofBorrow, set: ofSet, upd: ofUpd, abs: ofAbs, flowLoad, flowStop, lift: ofLift, sums: () => OFS, legend: ofLegend };
+    return { series: () => [ofD, ofC], X: OFX, NUMX, FLOW, vb: ofVB, delta: ofDelta, ok: ofOK, borrow: ofBorrow, set: ofSet, upd: ofUpd, abs: ofAbs, flowLoad, flowStop, lift: ofLift, sums: () => OFS, legend: ofLegend };
   }
 
   // ------------------------------------------------------------------ RSI (Indicators → RSI)
@@ -1079,7 +1118,7 @@
       const prev = L ? ` · <span title="Yesterday's (${new Date(L.day).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })}, from its 5-minute candles) ${L.mode === 'tpo' ? 'TPO (time at each price, 30-minute periods)' : 'volume'} profile, carried across today as dashed lines: pPOC, and pVAL–pVAH = its 70% value area.">yday POC <b class="vp-poc${cl}">${H.fp(L.poc)}</b> · VA <b>${H.fp(L.val)}–${H.fp(L.vah)}</b>${L.mode === 'tpo' ? ' <em>TPO</em>' : ''}</span>` : '';
       return `<span title="Volume profile${VPX.day != null ? ' of the newest day on screen' : ' of the candles in view'}: POC = the price with the most volume, VA = the range holding 70% of it.${H.ex() === 'fx' ? ' ' + esc(fxVolTip(H.sym())) : ''}">POC <b class="vp-poc${cl}">${H.fp(VPX.poc)}</b> · VA <b>${H.fp(VPX.val)}–${H.fp(VPX.vah)}</b>${note}</span>${prev}`;
     }
-    return { draw: drawVP, legend: vpLegend, build: vpBuild, tpo: tpoBuild, prev: prevLevels, clear() { VPX = null; vpSig = ''; }, get X() { return VPX; } };   // clear: not drawn (no volume)
+    return { draw: drawVP, legend: vpLegend, build: vpBuild, tpo: tpoBuild, va: vaOf, prev: prevLevels, clear() { VPX = null; vpSig = ''; }, get X() { return VPX; } };   // clear: not drawn (no volume)
   }
   const VPM = vpMake({ chart, bars: () => S.bars, tf: () => U.tf, ex: () => U.ex, sym: () => U.sym, ind: () => U, p2y: p => p2y(p), vb: b => ofVB(b), fp: v => fp(v), legend: () => legend(), req: () => prim.req(), ph: () => paneH() });
   const drawVP = VPM.draw, vpLegend = VPM.legend, vpBuild = VPM.build;
@@ -1797,7 +1836,7 @@
     prim.req();
   });
   let TOOL = 'cursor', DRAFT = null, MEASURE = null, SEL = null, DRAG = null, PICK = null, SMCR = null, FVGS = null, TLS = null;
-  const ONE = new Set(['hline', 'ray']), TWO = new Set(['trend', 'rect', 'fib', 'measure']), POS = new Set(['long', 'short']);
+  const ONE = new Set(['hline', 'ray']), TWO = new Set(['trend', 'rect', 'fib', 'measure', 'vrp']), POS = new Set(['long', 'short']);
   const drawTool = t => ONE.has(t) || TWO.has(t) || POS.has(t) || t === 'pen' || t === 'zig' || t === 'wick';
   let PENS = [];   // strokes of this pencil session, newest last (Undo)
   let ZIGDRAWN = [];   // the labels of the last zig-zag drawn (tests)
@@ -1959,7 +1998,7 @@
   const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   const MODK = IS_MAC ? '⌘' : 'Ctrl';
   const ptOpts = (e, ty) => ({ flip: !!(IS_MAC ? e.metaKey : e.ctrlKey), touch: e.pointerType && e.pointerType !== 'mouse', edge: !!ty && EDGET(ty) });
-  const EDGET = ty => ty === 'rect' || POS.has(ty);   // drawings whose time edges snap to candle edges (tp o.edge)
+  const EDGET = ty => ty === 'rect' || ty === 'vrp' || POS.has(ty);   // drawings whose time edges snap to candle edges (tp o.edge)
 
   // a box edge dropped near a candle's edge goes exactly onto it (that candle's open / close time), so a box drawn round a
   // daily candle covers 00:00–24:00 on 1m. A candle body is only ~80 % of its slot, so an edge drawn on the body's edge sat a
@@ -2120,9 +2159,160 @@
     g.beginPath(); if (g.roundRect) g.roundRect(x - 8, y - 8, 16, 16, 4); else g.rect(x - 8, y - 8, 16, 16); g.fill(); g.stroke();
     g.beginPath(); g.arc(x, y - 1.5, 2.6, Math.PI, 0); g.stroke(); g.fillStyle = COL.pri; g.fillRect(x - 4, y - 1, 8, 6); g.restore();
   }
+  // ---- volume profile of a range (V): TradingView's fixed range volume profile with an order-flow platform's delta profile
+  // beside it (deepcharts video, 16 Dec 2026: "draw a volume profile on the little range after a trend"). Drag across the
+  // candles you want: rows = how much traded at each price (each candle's volume spread evenly over its high–low), the value
+  // area (70% around the POC) brighter, POC / VAH / VAL lines across the box, and to its left the delta at each price (market
+  // buys − market sells: green = more buying, purple = more selling, bright = at least twice the average row = a cluster).
+  // VAH / VAL carry on to the right as zones (price coming back to test them is the setup the video trades) and the POC as a
+  // dashed line. Shape: P (POC high, volume piled at the top), b (low) or D. The box's height follows its candles' high / low.
+  // Data: the finest candles with at most VRP_MAX over the range, never coarser than the chart (1m for up to ~4 days), fetched
+  // once after the box is drawn (the chart's own candles while it is drawn or dragged); live, the newest again every 30 s while
+  // the range reaches them. Replay: only candles the clock has closed. Split: Binance candles; a Bybit chart borrows the same
+  // coin's Binance split ("Binance flow"); FX: volume only (the CME future's), no delta. Untested: practice, not a signal.
+  const VRP_IV = ['1m', '5m', '15m', '1H', '4H'], VRP_MAX = 6000, VRPC = new Map(), VRPM = new WeakMap();
+  let VRPDRAWN = [], VRPBUSY = 0;   // what the range profiles showed last (tests) · loads running
+  const vrpRows = d => (d.rows === 40 || d.rows === 160 ? d.rows : 80);
+  const vrpPurple = () => isLight() ? '#9333ea' : '#c084fc', vrpVA = () => isLight() ? '#ea580c' : '#f59e0b', vrpPoc = () => isLight() ? '#e11d48' : '#fb7185';
+  function vrpIv(ta, tb) {   // the finest timeframe with at most VRP_MAX candles over the range, not coarser than the chart's
+    const cm = TF[U.tf].ms;
+    for (const iv of VRP_IV) { const ms = TF[iv].ms; if (ms > cm) break; if ((tb - ta) / ms <= VRP_MAX) return iv; }
+    return U.tf;
+  }
+  async function vrpLoad(E, ex, sym, iv, ta, tb) {
+    E.busy = true; VRPBUSY++; const ms = TF[iv].ms;
+    try {
+      if (ex === 'binance' && U.ex === 'bybit' && !(await symList('binance')).some(s => s.s === sym)) { E.bars = []; E.none = true; return; }
+      const end = Math.min(tb, floorTo(Date.now(), ms) + ms);
+      const from = E.bars && E.bars.length ? E.bars[E.bars.length - 1][0] : floorTo(ta, ms);   // live: from the newest candle again
+      const ks = from < end ? await fetchRange(sym, iv, from, end, ex) : [];
+      E.bars = (E.bars || []).filter(b => b[0] < from).concat(ks); E.err = '';
+    } catch (e) { E.err = e.message || 'no answer'; }
+    finally { E.busy = false; VRPBUSY--; E.at = Date.now(); prim.req(); if (SEL && SEL.type === 'vrp') requestAnimationFrame(() => requestAnimationFrame(() => { if (SEL && SEL.type === 'vrp' && !PD) selUI(); })); }
+  }
+  function vrpEntry(ex, iv, ta, tb, quick) {
+    const key = [ex, U.sym, iv, ta, tb].join('|');
+    let E = VRPC.get(key);
+    if (!E) { if (quick) return null; E = { bars: null, at: 0, busy: false, err: '' }; VRPC.set(key, E); if (VRPC.size > 40) VRPC.delete(VRPC.keys().next().value); }
+    const now = Date.now(), live = !R.on && tb > now - 2 * TF[iv].ms;   // the range reaches the newest candles
+    if (!quick && !E.busy && VRPBUSY < 2 && (E.bars ? live && now - E.at > 30e3 : !E.err || now - E.at > 30e3)) vrpLoad(E, ex, U.sym, iv, ta, tb);
+    return E;
+  }
+  // the candles for a range: { bars, ms, iv, chart (the chart's own), share(b) (market-buy share or null), wait, err, lent, none }
+  function vrpSrc(ta, tb, quick) {
+    let iv = vrpIv(ta, tb), bars = S.bars, wait = false, err = '';
+    if (iv !== U.tf || !S.bars.length || S.bars[0][0] > ta) {   // finer candles, or the chart's own don't reach back to the range's start
+      const E = vrpEntry(U.ex, iv, ta, tb, quick);
+      if (E && E.bars && E.bars.length) bars = E.bars;
+      else { wait = !!E && !E.err && E.bars == null; err = E ? E.err : ''; iv = U.tf; }   // the chart's candles meanwhile
+    }
+    const chartSrc = bars === S.bars;
+    let share = b => (b[7] != null && b[5] > 0 ? b[7] / b[5] : null), lent = false, none = false;
+    if (U.ex === 'bybit') {   // Bybit's candles carry no split: the same coin's Binance candles lend theirs
+      const SH = vrpEntry('binance', iv, ta, tb, quick && !chartSrc);
+      if (SH && SH.bars) {
+        if (SH.mapAt !== SH.at) { SH.map = new Map(); for (const b of SH.bars) if (b[7] != null && b[5] > 0) SH.map.set(b[0], b[7] / b[5]); SH.mapAt = SH.at; }
+        if (SH.map.size) { share = b => { const v = SH.map.get(b[0]); return v == null ? null : v; }; lent = true; }
+        none = !!SH.none;
+      }
+      if (!lent && chartSrc) share = b => { const f = ofVB(b); return f ? f[1] / f[0] : null; };   // Order flow's borrowed flow
+    } else if (U.ex === 'fx') share = () => null;
+    return { bars, ms: TF[iv].ms, iv, chart: chartSrc, share, wait, err, lent, none };
+  }
+  function vrpBuild(src, ta, tb, N) {   // null = no candle with volume in the range
+    const { bars, ms } = src, clock = R.on && !src.chart ? R.clock : null;
+    let lo = Infinity, hi = -Infinity, a = -1, z = -1;
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i], m = b[0] + ms / 2;
+      if (m < ta) continue; if (m > tb) break;
+      if (clock != null && b[0] + ms > clock) break;   // a replay shows only candles its clock has closed
+      if (a < 0) a = i; z = i; if (b[3] < lo) lo = b[3]; if (b[2] > hi) hi = b[2];
+    }
+    if (a < 0 || !(hi > lo)) return null;
+    const bw = (hi - lo) / N, tot = new Float64Array(N), buy = new Float64Array(N), sell = new Float64Array(N);
+    let split = false, vol = 0, bv = 0, sv = 0;
+    for (let i = a; i <= z; i++) {
+      const b = bars[i], v = b[5]; if (!(v > 0)) continue;
+      const s = src.share(b), x = Math.max(0, Math.min(N - 1, Math.floor((b[3] - lo) / bw))), y = Math.max(0, Math.min(N - 1, Math.floor((b[2] - lo) / bw))), k = v / (y - x + 1);
+      vol += v; if (s != null) { split = true; bv += v * s; sv += v * (1 - s); }
+      for (let j = x; j <= y; j++) { tot[j] += k; if (s != null) { buy[j] += k * s; sell[j] += k * (1 - s); } }
+    }
+    const V = VPM.va(tot, N, lo, bw, false); if (!V) return null;
+    let up = 0; for (let j = 0; j < N; j++) if (lo + (j + 0.5) * bw >= (lo + hi) / 2) up += tot[j];
+    const pp = (V.pocP - lo) / (hi - lo), f = vol > 0 ? up / vol : 0.5;
+    const shape = pp >= 0.6 && f >= 0.55 ? 'P' : pp <= 0.4 && f <= 0.45 ? 'b' : 'D';
+    return Object.assign({ lo, hi, bw, N, tot, buy, sell, split, vol, bv, sv, n: z - a + 1, t0: bars[a][0], t1: bars[z][0] + ms, shape }, V);
+  }
+  function vrpProfile(d, ta, tb, quick) {   // memoised: the crosshair redraws the chart on every move
+    const src = vrpSrc(ta, tb, quick), N = vrpRows(d), B = src.bars, L = B[B.length - 1];
+    const sig = [src.iv, src.chart, ta, tb, N, B.length, L ? L[0] + '|' + L[4] + '|' + L[5] : '', R.on ? R.clock : '', src.lent, U.ex, U.sym].join('|');
+    const m = VRPM.get(d);
+    if (m && m.sig === sig) return { src, P: m.P };
+    const P = vrpBuild(src, ta, tb, N); VRPM.set(d, { sig, P });
+    return { src, P };
+  }
+  const vrpQuick = d => d === DRAFT || (!!PD && PD.kind === 'drawing' && PD.d === d);
+  function drawVrp(g, d, P, W, sel) {
+    const xl = Math.min(P[0][0], P[1][0]), xr = Math.max(P[0][0], P[1][0]), ta = Math.min(d.pts[0].t, d.pts[1].t), tb = Math.max(d.pts[0].t, d.pts[1].t);
+    const { src, P: F } = vrpProfile(d, ta, tb, vrpQuick(d)), fsz = '600 9.5px "Geist Mono", ui-monospace, monospace';
+    g.font = fsz; g.textBaseline = 'middle'; g.textAlign = 'left';
+    if (!F || !volOK()) {   // nothing to show yet: the box as drawn and why
+      const ya = Math.min(P[0][1], P[1][1]), yb = Math.max(P[0][1], P[1][1]);
+      g.strokeStyle = hexA(COL.muted, 0.8); g.lineWidth = 1; g.setLineDash([4, 3]); g.strokeRect(xl, ya, xr - xl, yb - ya); g.setLineDash([]);
+      const why = !volOK() ? `no volume for ${mktName(U.sym, U.ex)}` : src.wait ? `loading ${vrpIv(ta, tb)} candles…` : 'no candles in this range yet';
+      label(g, `Volume profile · ${why}`, xl, ya - 10, COL.muted, 'left');
+      VRPDRAWN.push({ id: d.id, empty: true, why }); return;
+    }
+    const top = d.pts[0].p >= d.pts[1].p ? 0 : 1; d.pts[top].p = F.hi; d.pts[1 - top].p = F.lo;   // the box (and its handles) on its candles' high / low
+    const yT = p2y(F.hi), yB = p2y(F.lo); if (yT == null || yB == null) return;
+    const wBox = Math.max(0, xr - xl), wMax = Math.max(24, Math.min(wBox * 0.42, 260));
+    g.fillStyle = hexA(COL.muted, 0.05); g.fillRect(xl, yT, wBox, yB - yT);
+    g.strokeStyle = hexA(COL.muted, sel ? 0.95 : 0.6); g.lineWidth = 1; g.strokeRect(xl + 0.5, yT + 0.5, wBox, yB - yT);
+    const rowY = j => { const ya = p2y(F.lo + j * F.bw), yb = p2y(F.lo + (j + 1) * F.bw); if (ya == null || yb == null) return null; const h = Math.abs(ya - yb); return [Math.min(ya, yb) + (h > 3 ? 0.5 : 0), Math.max(1, h > 3 ? h - 1 : h)]; };
+    for (let j = 0; j < F.N; j++) {   // volume rows, from the left edge rightwards
+      if (!F.tot[j]) continue; const r = rowY(j); if (!r) continue;
+      const inVA = j >= F.dn && j <= F.up;
+      g.fillStyle = inVA ? hexA(vrpVA(), 0.62) : hexA(COL.muted, 0.36); g.fillRect(xl, r[0], wMax * F.tot[j] / F.max, r[1]);
+    }
+    let clusters = 0;
+    if (F.split && !d.nodp) {   // delta at each price, leftwards from the left edge
+      let mx = 0, s = 0, c = 0; for (let j = 0; j < F.N; j++) { const v = Math.abs(F.buy[j] - F.sell[j]); if (v > mx) mx = v; if (F.tot[j]) { s += v; c++; } }
+      const avg = c ? s / c : 0, dW = Math.max(18, Math.min(wMax * 0.7, 150));
+      if (mx > 0) for (let j = 0; j < F.N; j++) {
+        const v = F.buy[j] - F.sell[j]; if (!v) continue; const r = rowY(j); if (!r) continue;
+        const strong = Math.abs(v) >= 2 * avg; if (strong) clusters++;
+        const w = dW * Math.abs(v) / mx;
+        g.fillStyle = hexA(v > 0 ? COL.up : vrpPurple(), strong ? 0.92 : 0.42); g.fillRect(xl - w, r[0], w, r[1]);
+      }
+    }
+    const ext = d.ext !== false, xs = Math.max(xr, 0);
+    const lines = [[F.vah, 'VAH', COL.text, 1, []], [F.pocP, 'POC', vrpPoc(), 1.5, []], [F.val, 'VAL', COL.text, 1, []]];
+    for (const [p, nm, c, lw] of lines) {
+      const y = p2y(p); if (y == null) continue;
+      g.strokeStyle = hexA(c, nm === 'POC' ? 0.95 : 0.7); g.lineWidth = lw; g.beginPath(); g.moveTo(xl, y); g.lineTo(xr, y); g.stroke();
+      if (ext && xr < W) {   // carried to the right: VAH / VAL as zones (one row each side), the POC dashed
+        if (nm !== 'POC') { const ya = p2y(p + F.bw), yb = p2y(p - F.bw); if (ya != null && yb != null) { const h = Math.max(4, Math.abs(ya - yb)); g.fillStyle = hexA(COL.muted, 0.16); g.fillRect(xs, y - h / 2, W - xs, h); } }
+        g.strokeStyle = hexA(c, nm === 'POC' ? 0.7 : 0.45); g.lineWidth = 1; g.setLineDash(nm === 'POC' ? [6, 4] : []);
+        g.beginPath(); g.moveTo(xs, y); g.lineTo(W, y); g.stroke(); g.setLineDash([]);
+        label(g, `${nm} ${fp(p)}`, W - 4, y - 9, nm === 'POC' ? c : COL.muted, 'right');
+      } else if (xr + 4 < W) label(g, `${nm} ${fp(p)}`, xr + 4, y, nm === 'POC' ? c : COL.muted, 'left', 'transparent');
+    }
+    const dl = F.bv - F.sv, fine = src.iv !== U.tf ? ` · ${src.iv}` : '';
+    const head = `${F.shape}-shape · POC ${fp(F.pocP)}${F.split ? ` · Δ ${dl >= 0 ? '+' : '−'}${fv(Math.abs(dl))} (${(F.bv / F.vol * 100).toFixed(0)}% buy)` : ' · volume only (no buy / sell split)'}${src.lent ? ' · Binance flow' : ''}${fine}${src.wait ? ' · loading…' : ''}`;
+    if (yT - 10 > 8) { g.font = fsz; g.fillStyle = hexA(COL.muted, 0.95); g.textAlign = 'left'; g.fillText(head, Math.max(4, xl), yT - 8); }
+    VRPDRAWN.push({ id: d.id, iv: src.iv, chart: src.chart, n: F.n, rows: F.N, poc: F.pocP, vah: F.vah, val: F.val, lo: F.lo, hi: F.hi, vol: F.vol, delta: F.split ? dl : null, buyPct: F.split ? F.bv / F.vol * 100 : null,
+      shape: F.shape, split: F.split, lent: src.lent, ext, clusters, xl, xr, yT, yB, wait: src.wait, head });
+  }
   function drawOne(g, d, W, sel) {
     const P = d.pts.map(q => [dt2x(d, q.t), p2y(q.p)]);
     if (P.some(q => q[0] == null || q[1] == null)) return;
+    if (d.type === 'vrp') {
+      drawVrp(g, d, P, W, sel);
+      const Q = d.pts.map(q => [dt2x(d, q.t), p2y(q.p)]);   // the handles, after the box went onto its candles' high / low
+      if (sel && d.lock) lockBadge(g, Math.min(Math.max(Q[0][0], Q[1][0]) + 14, W - 12), (Q[0][1] + Q[1][1]) / 2);
+      else if (sel) for (const [x, y] of Q) { if (x == null || y == null) continue; g.beginPath(); g.arc(x, y, 4.5, 0, Math.PI * 2); g.fillStyle = COL.bg; g.fill(); g.lineWidth = 1.5; g.strokeStyle = COL.pri; g.stroke(); }
+      return;
+    }
     const c = d.type === 'measure' ? (d.pts[1].p >= d.pts[0].p ? COL.up : COL.down) : COL.pri;
     g.strokeStyle = c; g.lineWidth = sel ? 2 : 1.5; g.setLineDash([]);
     const [x0, y0] = P[0];
@@ -2511,7 +2701,7 @@
       if (U.tline && TLS) { g.save(); drawTL(g, W); g.restore(); }
       if (U.pdhl && PDAY) { g.save(); drawPD(g, W); g.restore(); }
       if (U.bt && U.ex !== 'fx') { g.save(); drawBT(g); g.restore(); } else if (BTM.hits.length) BTM.clearHits();
-      POSDRAWN = []; WICKDRAWN = [];
+      POSDRAWN = []; WICKDRAWN = []; VRPDRAWN = [];
       for (const d of DRAW[U.sym] || []) drawOne(g, d, W, d === SEL);
       if (DRAFT) drawOne(g, DRAFT, W, DRAFT.type !== 'pen');
       if (MEASURE) drawOne(g, MEASURE, W, false);
@@ -2530,8 +2720,8 @@
   // position) is see-through like on TradingView: a click there opens the trade menu and a drag pans the chart, so a box never
   // stands between you and an order. fill: true = every box's inside counts (the trade menu's "Box here" chips), a drawing =
   // only that one's (a selected box moves by its inside)
-  const BOXT = d => !!d && (d.type === 'rect' || POS.has(d.type));
-  const DNAME = { wick: 'Wick line', trend: 'Trend line', hline: 'Line', ray: 'Ray', rect: 'Box', fib: 'Fib', long: 'Long position', short: 'Short position', zig: 'Zig-zag', pen: 'Pencil line' };
+  const BOXT = d => !!d && (d.type === 'rect' || d.type === 'vrp' || POS.has(d.type));
+  const DNAME = { wick: 'Wick line', trend: 'Trend line', hline: 'Line', ray: 'Ray', rect: 'Box', vrp: 'Volume profile', fib: 'Fib', long: 'Long position', short: 'Short position', zig: 'Zig-zag', pen: 'Pencil line' };
   function hitDrawing(x, y, touch, fill) {
     const list = DRAW[U.sym] || [], hr = touch ? 18 : 10, lr = touch ? 12 : 6;
     const near = (v, a) => Math.abs(v - a) < lr, along = (v, a, b) => v >= Math.min(a, b) - lr && v <= Math.max(a, b) + lr;
@@ -2548,7 +2738,7 @@
       else if (d.type === 'wick') { const e = wickEnd(d), xe = e ? l2xOf(chart.timeScale(), e.i) : null; if (xe != null && along(x, x0, xe) && near(y, y0)) return { d, h: 0 }; }
       else if (d.type === 'pen') { for (let s = 1; s < P.length && !hit; s++) hit = distSeg(x, y, P[s - 1][0], P[s - 1][1], P[s][0], P[s][1]) < 7; }
       else if (d.type === 'zig') { for (let s = 1; s < P.length && !hit; s++) hit = distSeg(x, y, P[s - 1][0], P[s - 1][1], P[s][0], P[s][1]) < lr; }
-      else if (d.type === 'rect') {
+      else if (d.type === 'rect' || d.type === 'vrp') {
         const xl = Math.min(x0, x1), xr = Math.max(x0, x1), ya = Math.min(y0, y1), yb = Math.max(y0, y1);
         hit = (along(x, xl, xr) && (near(y, ya) || near(y, yb))) || (along(y, ya, yb) && (near(x, xl) || near(x, xr)));
         if (!hit && inside(d, xl, xr, ya, yb)) return { d, h: -1, fill: true };
@@ -2776,7 +2966,8 @@
   function finishDraft() {
     const d = DRAFT; DRAFT = null;
     if (d.type === 'measure') { MEASURE = d; setTool('cursor'); prim.req(); return; }
-    addDrawing(d); setTool('cursor');
+    const o = addDrawing(d); setTool('cursor');
+    if (d.type === 'vrp') { SEL = o; selUI(); prim.req(); requestAnimationFrame(() => requestAnimationFrame(() => { if (SEL === o) selUI(); })); }   // its options + numbers in the bar
   }
   // zig-zag: the last point follows the pointer until the next click; Finish keeps the clicked ones (2 or more)
   function zigFinish() {
@@ -2800,7 +2991,7 @@
   }
   function addDrawing(d) {
     const o = { id: Date.now() + Math.random(), type: d.type, v: d.v === 1 ? 1 : 2, pts: d.pts.map(q => ({ t: q.t, p: q.p })) };
-    for (const k of ['side', 'text', 'end']) if (d[k] != null) o[k] = d[k];
+    for (const k of ['side', 'text', 'end', 'ext', 'nodp', 'rows']) if (d[k] != null) o[k] = d[k];
     (DRAW[U.sym] = DRAW[U.sym] || []).push(o);
     const L = DRAW[U.sym];
     if (L.length > 200) {   // too many: the oldest unlocked one goes (said, so it isn't a mystery)
@@ -2914,6 +3105,7 @@
     if (t === 'pen') hint('Pencil: drag on the chart to draw', [['Undo', penUndo], ['Done', () => setTool('cursor')]]);
     else if (t === 'zig') zigHint();
     else if (t === 'wick') { WKTXT = ''; wickHint(); }
+    else if (t === 'vrp') hint('Volume profile: drag across the candles you want (the range after a trend, a day, a swing). It shows the volume at each price, the value area, POC, VAH / VAL and the delta at each price', [['Cancel', () => setTool('cursor')]]);
     else if (t !== 'cursor' && t !== 'cross') { hint(`${{ trend: 'Trend line', hline: 'Horizontal line', ray: 'Horizontal ray', rect: 'Rectangle', fib: 'Fibonacci', measure: 'Measure', long: 'Long position', short: 'Short position' }[t]}: ${POS.has(t) ? 'tap the chart at the entry price' : ONE.has(t) ? 'tap the chart at the price' : 'drag across the chart, or tap two points'}`, [['Cancel', () => setTool('cursor')]]); }
     else hint();
     if (phone()) root.classList.toggle('tools-open', false);
@@ -2945,8 +3137,11 @@
       const um = !d.lock && LASTMOVE && LASTMOVE.d === d ? [['Undo move', () => { d.pts = LASTMOVE.pts; if (LASTMOVE.side) d.side = LASTMOVE.side; LASTMOVE = null; saveDraw(); selUI(); prim.req(); }]] : [];
       const sh = offScreen(d) ? [['Show it', () => showDrawing(d)]] : [], nx = (DRAW[U.sym] || []).length > 1 ? [['Next', findNext]] : [];
       const wk = d.type === 'wick' && !d.lock ? [[d.end === 'touch' ? 'End at the close' : 'End at the first wick', () => { d.end = d.end === 'touch' ? 'close' : 'touch'; saveDraw(); selUI(); prim.req(); }]] : [];
-      const txt = d.type === 'wick' ? wickBar(d.text || '', d.end, d.lock) : d.lock ? 'Drawing locked' : phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it';
-      hint(txt, [...sh, ...um, ...wk, ...st, ...lk, ...(d.lock ? [] : [['Delete', removeSel]]), ...nx, ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
+      const vq = d.type === 'vrp' ? VRPDRAWN.find(q => q.id === d.id) : null, vset = (k, v) => { if (v == null) delete d[k]; else d[k] = v; saveDraw(); selUI(); prim.req(); };
+      const vr = d.type === 'vrp' && !d.lock ? [[d.ext === false ? 'Carry VAH / VAL right' : 'Stop at the box', () => vset('ext', d.ext === false ? null : false)], ...(vq && vq.split ? [[d.nodp ? 'Show delta' : 'Hide delta', () => vset('nodp', d.nodp ? null : true)]] : []), [`Rows ${vrpRows(d)}`, () => vset('rows', { 40: null, 80: 160, 160: 40 }[vrpRows(d)])]] : [];
+      const vtx = vq && !vq.empty ? `Volume profile · ${vq.n} × ${vq.iv} · ${vq.shape}-shape` : '';
+      const txt = d.type === 'wick' ? wickBar(d.text || '', d.end, d.lock) : d.lock ? 'Drawing locked' : vtx || (phone() ? 'Drawing selected' : 'Drawing selected · arrow keys nudge it');
+      hint(txt, [...sh, ...um, ...wk, ...vr, ...st, ...lk, ...(d.lock ? [] : [['Delete', removeSel]]), ...nx, ['Done', () => { SEL = null; touchUI(); prim.req(); hint(); }]]);
     } else if (!PICK && TOOL === 'cursor') hint();
   }
 
@@ -3890,7 +4085,7 @@
     else if (i.dataset.ind === 'smc') { U.choch = U.smc; U.bos = U.smc; U.eq = U.smc; U.liq = U.smc; saveUI(); headUI(); smcSchedule(); }
     else if (i.dataset.ind === 'choch' || i.dataset.ind === 'bos' || i.dataset.ind === 'eq' || i.dataset.ind === 'liq' || i.dataset.ind === 'ob' || i.dataset.ind === 'kpoi') smcSchedule();
     else if (i.dataset.ind === 'zz') { smcSchedule(); setMarkers(); }
-    else if (i.dataset.ind === 'of' || i.dataset.ind === 'cvd' || i.dataset.ind === 'ofAbs') { ofSet(); setMarkers(); } else if (i.dataset.ind === 'rsi') { RSI.set(); legend(); }
+    else if (i.dataset.ind === 'of' || i.dataset.ind === 'cvd' || i.dataset.ind === 'ofAbs' || i.dataset.ind === 'ofNum') { ofSet(); setMarkers(); } else if (i.dataset.ind === 'rsi') { RSI.set(); legend(); }
     else if (i.dataset.ind === 'bt') btSet();
     else if (i.dataset.ind === 'vp') prim.req();
     else if (i.dataset.ind === 'pdhl') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
@@ -3918,7 +4113,7 @@
     else if ((k === 'Delete' || k === 'Backspace') && SEL) { e.preventDefault(); removeSel(); }
     else if (k === 'd' || k === 'D') setLg();   // Details: All → Short → Off
     else if (k === 'a' || k === 'A') { e.preventDefault(); emit('alertkey'); }   // Market → Alerts, the price box ready (deskmkt.js)
-    else { const map = { w: 'wick', p: 'pen', t: 'trend', z: 'zig', h: 'hline', r: 'ray', b: 'rect', f: 'fib', m: 'measure', l: 'long', s: 'short' }; if (map[k.toLowerCase()]) setTool(map[k.toLowerCase()]); }
+    else { const map = { w: 'wick', p: 'pen', t: 'trend', z: 'zig', h: 'hline', r: 'ray', b: 'rect', v: 'vrp', f: 'fib', m: 'measure', l: 'long', s: 'short' }; if (map[k.toLowerCase()]) setTool(map[k.toLowerCase()]); }
   });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) root.classList.remove('full'); });
   // drag the top edge of the positions panel to make it taller or shorter (remembered)
@@ -3942,10 +4137,10 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (R.on) saveR(); saveAcctNow(); emit('hide'); } if (!document.hidden) pollLive(); });   // the live feed checks itself on return
 
   // ------------------------------------------------------------------ start
-  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get VPP() { return VPM.prev(); }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
+  window.__rd = { get BT() { return BT; }, get BTD() { return BTD; }, get BTB() { return BTB; }, get BTHIT() { return BTM.hits; }, get VPX() { return VPM.X; }, get VPP() { return VPM.prev(); }, get RSIX() { return RSI.X; }, get hoverPt() { return hoverPt; }, get hoverBar() { return hoverBar; }, btThr, btAuto, btOrder, btFlush, vpBuild, get OFX() { return OFX; }, get NUMX() { return OF.NUMX; }, get FLOW() { return FLOW; }, ofSums: () => OF.sums(), ofDelta, S, R, U, EX, exFor, resOf, mktName, get A() { return A; }, P, acct: { fresh: freshAcct, fix: acctFix, bal: acctBal, saveNow: saveAcctNow, set: a => { A = acctFix(a); R.back = []; saveAcctNow(); renderAll(); setMarkers(); prim.req(); }, changed: () => changed(), newId, HIST_MAX }, chart, cs, step, stepBack, get SEL() { return SEL; }, drawings: () => DRAW[U.sym] || [], marks: () => (markers && markers.markers ? markers.markers() : []), tmCount, enterReplay, exitReplay, setSymbol, setTF, place, showSpan, showRecent,   // for tests and the curious
     // the admin layer's handles (deskadmin.js loads after this file)
     ext: X, watchlist: () => WL.slice(), renderWatch, on: (n, f) => { (X.ev[n] = X.ev[n] || []).push(f); }, openAt, syncLines, setMarkers, openSheet, closeSheets, sideTab, openModal, closeModals,
-    startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get WICKDRAWN() { return WICKDRAWN; }, wickEnd, get POSDRAWN() { return POSDRAWN; }, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
+    startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get WICKDRAWN() { return WICKDRAWN; }, wickEnd, get POSDRAWN() { return POSDRAWN; }, get VRPDRAWN() { return VRPDRAWN; }, VRPC, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
     setBTab: t => { BTAB = t; if (U.bmin) { U.bmin = false; saveUI(); root.classList.remove('b-min'); } renderBottom(false); }, renderBottom: () => renderBottom(false),
     menuOpen: (x, y, p) => menuOpen(x, y, p != null ? { p: rt(p), what: 'chart price', t: null } : snapAt(x, y)), menuClose, qStart, qPlan, qEnd, Q, paperSubmit, readT, store, chartEl, box,
     t2x, dt2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
