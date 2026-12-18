@@ -560,6 +560,9 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .dk-ghost.up { border-color: var(--up); } .dk-ghost.up span { background: var(--up); color: #04140d; }
 .dk-ghost.down { border-color: var(--down); } .dk-ghost.down span { background: var(--down); color: #fff; }
 .dk-ghost.bad { border-color: var(--muted); } .dk-ghost.bad span { background: var(--panel-3); color: var(--text-2); }
+.dk-cut { position: absolute; z-index: 5; pointer-events: none; border-left: 2px solid var(--primary); background: color-mix(in oklab, var(--dk-bg) 80%, transparent); }
+.dk-cut span { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 5px; background: var(--primary); color: #fff; font: 600 11px var(--mono); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.dk-cut.flip span { left: auto; right: calc(100% + 8px); }
 /* the menu's ⚡ (entry here → stop → target) stands out */
 .mi.mi-main { margin: 2px 0; padding: 8px; border: 1px solid color-mix(in oklab, var(--warn) 40%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
 .mi.mi-main span { font-weight: 600; } .mi.mi-main em { white-space: normal; line-height: 1.4; }

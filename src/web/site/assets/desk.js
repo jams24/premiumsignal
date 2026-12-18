@@ -2990,9 +2990,26 @@
     GH.style.left = box.offsetLeft + 'px'; GH.style.width = paneW() + 'px'; GH.style.top = (box.offsetTop + yy) + 'px';
     GH.hidden = false;
   }
-  box.addEventListener('pointerleave', () => { ltip.hidden = true; GH.hidden = true; if (HOVPOS != null) { HOVPOS = null; prim.req(); } });
+  // picking where a replay starts (TradingView's Select bar): the candle under the pointer and everything after it is greyed
+  // out — what the replay will hide — behind a blue line, with the start time
+  const CUT = document.createElement('div');
+  CUT.className = 'dk-cut'; CUT.hidden = true; CUT.setAttribute('aria-hidden', 'true'); CUT.innerHTML = '<span></span>';
+  $('.dk-chart').appendChild(CUT);
+  function cutAt(x, y) {
+    const last = lastBar();
+    if (!PICK || PICK.kind !== 'replay' || x == null || !inPane(x, y) || !last) { CUT.hidden = true; return; }
+    const t = x2t(x), b = t == null ? null : bucket(t, U.tf), xc = b == null || b > last[0] ? null : t2x(b);
+    if (xc == null) { CUT.hidden = true; return; }
+    const xl = Math.max(0, xc - (chart.timeScale().options().barSpacing || 6) / 2), w = paneW() - xl;
+    if (w <= 1) { CUT.hidden = true; return; }
+    CUT.style.left = (box.offsetLeft + xl) + 'px'; CUT.style.top = box.offsetTop + 'px'; CUT.style.width = w + 'px'; CUT.style.height = paneH() + 'px';
+    CUT.firstChild.textContent = `✂ Replay from ${tnice(b)}`;
+    CUT.classList.toggle('flip', xl > paneW() - 230);   // near the right edge: the label sits left of the line
+    CUT.hidden = false;
+  }
+  box.addEventListener('pointerleave', () => { ltip.hidden = true; GH.hidden = true; CUT.hidden = true; if (HOVPOS != null) { HOVPOS = null; prim.req(); } });
   function hover(x, y) {
-    lineTip(x, y); plusAt(x, y); ghostAt(x, y);
+    lineTip(x, y); plusAt(x, y); ghostAt(x, y); cutAt(x, y);
     const hp = !PICK && !drawTool(TOOL) && inPane(x, y) ? posAt(x, y) : null;
     if (hp !== HOVPOS) { HOVPOS = hp; prim.req(); }
     let c = '';
@@ -3193,7 +3210,7 @@
     if (!quiet) hint(kind === 'replay' ? 'Scroll back and click the candle where the replay should start' : `Click the chart to set the ${label || { price: 'limit price', sl: 'stop', tp: 'target' }[field]}`, [['Cancel', clearPick]]);
     $$('.pick').forEach(b => b.classList.toggle('on', (b.dataset.pickF || b.dataset.pickX) === field));
   }
-  function clearPick() { PICK = null; $$('.pick').forEach(b => b.classList.remove('on')); hint(); box.className = 'dk-canvas'; GH.hidden = true; }
+  function clearPick() { PICK = null; $$('.pick').forEach(b => b.classList.remove('on')); hint(); box.className = 'dk-canvas'; GH.hidden = true; CUT.hidden = true; }
   function doPick(x, y) {
     const pk = PICK; clearPick();
     if (pk.kind === 'replay') { const t = x2t(x); if (t != null) enterReplay(t); return; }
