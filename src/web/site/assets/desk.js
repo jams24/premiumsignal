@@ -1144,7 +1144,7 @@
   // the newest candles at TradingView's default size: 6 px a candle and 10 empty candles on the right whatever the screen
   // width (a fixed 160 candles made them ~10 px wide on a big screen); phones keep the last 90 candles
   function showRecent() {
-    const n = S.bars.length, ts = chart.timeScale(); cs.priceScale().applyOptions({ autoScale: true });
+    const n = S.bars.length, ts = chart.timeScale(); cs.priceScale().applyOptions({ autoScale: true }); S.anc = null;
     if (phone()) ts.setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 10 });
     else { ts.applyOptions({ barSpacing: 6 }); ts.scrollToPosition(10, false); }
     fitUI();
@@ -1157,9 +1157,12 @@
   function fitUI() { let off = false; try { off = cs.priceScale().options().autoScale === false; } catch (e) { /* older chart */ } fitBtn.hidden = !off; }
   fitBtn.addEventListener('click', e => { e.stopPropagation(); cs.priceScale().applyOptions({ autoScale: true }); fitUI(); });
   for (const ev of ['pointerup', 'wheel', 'touchend', 'dblclick']) box.addEventListener(ev, () => setTimeout(fitUI, 30), { passive: true });
+  // a scroll or zoom of the chart ends the remembered timeframe-switch moment (viewAnchor measures the view again)
+  for (const ev of ['pointerdown', 'wheel', 'touchstart']) box.addEventListener(ev, () => { S.anc = null; }, { passive: true });
 
   // ------------------------------------------------------------------ live mode
-  async function loadLive() {
+  // at: a timeframe switch while scrolled back (viewAnchor) — open on that moment, not on the newest candles
+  async function loadLive(at) {
     const g = ++S.gen; stopStream(); clearPick();
     loading(`Loading ${U.sym} ${U.tf}…`);
     try {
@@ -1167,9 +1170,45 @@
       if (g !== S.gen) return;
       if (!bars.length) throw new Error(`No candles for ${U.sym} on ${api().name}.`);
       S.bars = bars; S.key = U.ex + '|' + U.sym + '|' + U.tf; S.noOld = false; S.lastPx = bars[bars.length - 1][4]; S.marks[U.sym] = S.lastPx;
-      applyMeta(); setAll(); showRecent(); hideMsg(); headUI(); tickUI();
+      applyMeta(); setAll(); const far = at && !anchorView(at); if (!at || far) showRecent(); hideMsg(); headUI(); tickUI();
       startStream(g); btSet(); emit('load');
-    } catch (e) { if (g === S.gen) loadFailed(e, loadLive); }
+      if (far) anchorOlder(at, g);
+    } catch (e) { if (g === S.gen) loadFailed(e, () => loadLive(at)); }
+  }
+  // the moment in the middle of the chart while it is scrolled back (null: the newest candle is in view), with the time
+  // the view covers and its width in candles — taken before a timeframe switch, in the old timeframe's candles
+  function viewAnchor() {
+    if (S.anc) return S.anc;   // not scrolled or zoomed since the last switch: that moment and stretch again (1m → 1H → 15m never drifts)
+    const n = S.bars.length, r = chart.timeScale().getVisibleLogicalRange(); if (!n || !r || r.to >= n - 1) return null;
+    const c = (r.from + r.to) / 2, i = Math.max(0, Math.min(n - 1, Math.floor(c))), b = S.bars[i];
+    return { t: b[0] + (c - i) * (b[6] || TF[U.tf].ms), span: (r.to - r.from) * TF[U.tf].ms, w: r.to - r.from };
+  }
+  // the same moment in the middle on the new timeframe, over the same stretch of time when that leaves a sensible
+  // number of candles (1m → 5m shows the same move in 5× fewer candles; 1H → 1m keeps the old count, or 300 at most);
+  // never more than 10 empty candles on the right. false: the moment is older than the candles loaded
+  function anchorView(a) {
+    const n = S.bars.length, c = t2l(a.t); if (!n || c == null || c < 0) return false;
+    const w = Math.min(Math.max(a.span / TF[U.tf].ms, Math.min(40, a.w)), Math.max(a.w, phone() ? 120 : 300));
+    let from = c - w / 2, to = c + w / 2;
+    if (to > n + 10) { from -= to - (n + 10); to = n + 10; }
+    cs.priceScale().applyOptions({ autoScale: true });
+    chart.timeScale().setVisibleLogicalRange({ from, to }); fitUI(); S.anc = a;
+    return true;
+  }
+  // the moment is further back than the first page: load older pages up to it (at most ~20), then go there
+  async function anchorOlder(a, g) {
+    const per = Math.min(1000, api().cap || 1000) * TF[U.tf].ms;
+    const tooFar = () => toast(`That moment is too far back to load on ${U.tf} here, so the chart shows the newest candles. Replay can start there.`);
+    if (!S.bars.length || (S.bars[0][0] - a.t) / per > 20) { tooFar(); return; }
+    loading(`Loading older ${U.sym} ${U.tf} candles…`);
+    try {
+      for (let i = 0; i < 25 && S.bars.length && S.bars[0][0] > a.t && !S.noOld; i++) {
+        if (S.loadingOld) { await new Promise(r => setTimeout(r, 150)); if (g !== S.gen) return; i--; continue; }
+        const n0 = S.bars.length; await loadOlder(); if (g !== S.gen) return;
+        if (S.bars.length === n0) break;
+      }
+    } finally { if (g === S.gen) hideMsg(); }
+    if (!anchorView(a)) tooFar();
   }
   function loadFailed(e, retry) {
     if (!S.fellBack && U.ex === 'binance' && (!e.status || e.status === 451 || e.status === 403)) {
@@ -1274,7 +1313,7 @@
     stopStream(); btSet(); modeUI(); saveR();
     await rebuildReplay();
   }
-  async function rebuildReplay() {
+  async function rebuildReplay(at) {   // at: as loadLive's (a timeframe switch while scrolled back)
     const g = ++S.gen; R.gen = g; pausePlay(); R.ready = false;
     R.res = resOf(U.tf); R.buf = []; R.bufEnd = R.clock; R.end = false; R.fetching = null; R.back = [];
     stepLabel();
@@ -1290,9 +1329,10 @@
       if (!S.bars.length) throw new Error(`No candles for ${U.sym} before ${tnice(R.clock)} — it was probably not listed yet. Pick a later start.`);
       S.lastPx = lastBar()[4]; S.rpx[U.sym] = S.lastPx;
       R.ready = true;
-      applyMeta(); setAll(); showRecent(); hideMsg(); clockUI(); headUI(); tickUI(); saveR(); emit('load');
+      applyMeta(); setAll(); const far = at && !anchorView(at); if (!at || far) showRecent(); hideMsg(); clockUI(); headUI(); tickUI(); saveR(); emit('load');
       ensureBuf(R.clock + aheadMs()).catch(() => { /* step retries */ });
-    } catch (e) { if (g === S.gen) loadFailed(e, rebuildReplay); }
+      if (far) anchorOlder(at, g);
+    } catch (e) { if (g === S.gen) loadFailed(e, () => rebuildReplay(at)); }
   }
   // the feed candles up to `until`. Resolves at once when the buffer already reaches it — a step never waits on a
   // top-up fetch it doesn't need (it used to: every step behind a slow answer stalled, then failed with the buffer full).
@@ -3919,10 +3959,11 @@
   }
   function setTF(tf) {
     if (!TF[tf] || tf === U.tf) return;
+    const at = viewAnchor();   // scrolled back: the new timeframe opens on the same moment (null: on the newest candles)
     U.tf = tf; saveUI(); hoverBar = null; headUI();
     // drop the selection: on 1D an arrow key or a drag moves a drawing whole days, so a box drawn on 1m went far off its chart
     if (SEL) { SEL = null; selUI(); }
-    if (R.on) rebuildReplay(); else loadLive();
+    if (R.on) rebuildReplay(at); else loadLive(at);
   }
 
   // ------------------------------------------------------------------ sheets, modals, panels
