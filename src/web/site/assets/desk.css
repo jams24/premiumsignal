@@ -28,7 +28,7 @@
 .dk-pill[aria-pressed="true"], .dk-pill[aria-expanded="true"] { background: color-mix(in oklab, var(--primary) 16%, transparent); color: var(--primary); }
 .dk-smc { font-family: var(--mono); font-weight: 600; letter-spacing: .02em; }
 .dk-rbtn { color: var(--warn); } .dk-rbtn:hover { color: var(--warn); background: color-mix(in oklab, var(--warn) 12%, transparent); }
-.dk.replay .dk-rbtn { display: none; }
+.dk-rbtn[aria-pressed="true"] { background: color-mix(in oklab, var(--warn) 16%, transparent); }
 .dk-ind { position: relative; }
 [data-indpop] { max-height: calc(100dvh - 58px); overflow-y: auto; overscroll-behavior: contain; }
 .dk-pop { position: absolute; left: 0; top: 38px; z-index: 40; width: 300px; overflow-x: hidden; padding: 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
@@ -44,8 +44,23 @@
 .dk-smcall span { padding: 0 3px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .dk-smcall button { flex: 1 1 auto; min-width: 0; height: 24px; padding: 0 4px; white-space: nowrap; border-radius: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted); }
 .dk-smcall button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.16); }
-.dk-rp { display: flex; align-items: center; gap: 4px; flex: none; padding: 3px 4px 3px 6px; border: 1px solid color-mix(in oklab, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in oklab, var(--warn) 7%, transparent); }
-.dk-rp select { height: 28px; }
+/* the replay bar floats at the bottom of the price pane, like TradingView's replay panel */
+.dk-rp { position: absolute; left: 0; right: 0; bottom: calc(38px + var(--ofh, 0px)); z-index: 7; width: max-content; margin: 0 auto; display: flex; align-items: center; gap: 4px; padding: 5px 6px;
+  border: 1px solid color-mix(in oklab, var(--warn) 40%, var(--line-strong)); border-radius: 12px; background: var(--dk-panel); box-shadow: 0 6px 22px rgba(0,0,0,.28); white-space: nowrap; }
+.dk-chart.cmp-on .dk-rp { right: 50%; }
+.dk-rp select { height: 30px; }
+.dk-rp .dk-ib { width: 32px; height: 32px; }
+.dk-rpill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--text-2); }
+.dk-rpill:hover { background: var(--dk-hover); color: var(--text); }
+.dk-rsel[aria-pressed="true"] { background: color-mix(in oklab, var(--primary) 18%, transparent); color: var(--primary); }
+.dk-rsep { width: 1px; height: 20px; margin: 0 3px; background: var(--line-strong); }
+.dk-rsel-t { padding: 0 8px; font-size: 12.5px; color: var(--primary); }
+.dk:not(.rsel) .dk-rsel-t { display: none; }
+.dk.rsel:not(.replay) .dk-rp .rc { display: none; }
+.dk.rsel.replay .dk-rp .dk-clock { display: none; }
+.dk-rp.rf1 .dk-rpill span { display: none; } .dk-rp.rf1 .dk-rpill { padding: 0 8px; }
+.dk-rp.rf2 [data-stepsize] { display: none; }
+.dk-rp.rf3 .dk-rsel-t, .dk-rp.rf3 .rj-tally .rj-lbl { font-size: 11px; } .dk-rp.rf3 .dk-clock { font-size: 11px; padding: 0 3px; }
 .dk-clock { padding: 0 6px; font-size: 12px; color: var(--warn); white-space: nowrap; }
 .dk-exit { height: 28px; color: var(--text-2); }
 .dk-ib { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--text-2); flex: none; }
@@ -561,8 +576,10 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .dk-ghost.down { border-color: var(--down); } .dk-ghost.down span { background: var(--down); color: #fff; }
 .dk-ghost.bad { border-color: var(--muted); } .dk-ghost.bad span { background: var(--panel-3); color: var(--text-2); }
 .dk-cut { position: absolute; z-index: 5; pointer-events: none; border-left: 2px solid var(--primary); background: color-mix(in oklab, var(--dk-bg) 80%, transparent); }
-.dk-cut span { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 5px; background: var(--primary); color: #fff; font: 600 11px var(--mono); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
-.dk-cut.flip span { left: auto; right: calc(100% + 8px); }
+.dk-cut span { position: absolute; left: -1px; top: calc(100% + 3px); transform: translateX(-50%); padding: 3px 8px; border-radius: 5px; background: var(--primary); color: #fff; font: 600 11px var(--mono); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.dk-cut.lft span { transform: none; } .dk-cut.flip span { transform: translateX(-100%); }
+/* the scissors cursor while picking where the replay starts */
+.dk.rsel .dk-canvas.c-pick { cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%232962ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='6' cy='6' r='3'/><path d='M8.12 8.12 12 12'/><path d='M20 4 8.12 15.88'/><circle cx='6' cy='18' r='3'/><path d='M14.8 14.8 20 20'/></svg>") 12 12, crosshair; }
 /* the menu's ⚡ (entry here → stop → target) stands out */
 .mi.mi-main { margin: 2px 0; padding: 8px; border: 1px solid color-mix(in oklab, var(--warn) 40%, transparent); background: color-mix(in oklab, var(--warn) 8%, transparent); }
 .mi.mi-main span { font-weight: 600; } .mi.mi-main em { white-space: normal; line-height: 1.4; }
@@ -1136,8 +1153,8 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .rj-tally { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px; font: 500 11.5px var(--mono); color: var(--text-2); white-space: nowrap; background: color-mix(in oklab, var(--warn) 10%, transparent); }
 .rj-tally:hover { color: var(--text); background: color-mix(in oklab, var(--warn) 18%, transparent); }
 .rj-tally .rj-n { font-weight: 600; color: var(--text); } .rj-tally .up { color: var(--up); } .rj-tally .down { color: var(--down); } .rj-tally .rj-ph { display: none; }
-.dk-top.t2 .rj-tally .rj-lbl, .dk-top.t3 .rj-tally .rj-lbl { display: none; } .dk-top.t2 .rj-tally .rj-ph, .dk-top.t3 .rj-tally .rj-ph { display: inline; }
-.dk-top.t2 .rj-tally:has(.rj-n) .rj-ph, .dk-top.t3 .rj-tally:has(.rj-n) .rj-ph { display: none; }
+.dk-rp.rf2 .rj-tally .rj-lbl { display: none; } .dk-rp.rf2 .rj-tally .rj-ph { display: inline; }   /* a narrow chart: the replay bar's score goes compact */
+.dk-rp.rf2 .rj-tally:has(.rj-n) .rj-ph { display: none; }
 .rj-card { position: absolute; left: 50%; bottom: 44px; z-index: 30; width: min(400px, calc(100% - 24px)); transform: translateX(-50%); padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); font-size: 12.5px; color: var(--text-2); }
 .rj-card.win { border-color: color-mix(in oklab, var(--up) 45%, var(--line-strong)); } .rj-card.loss { border-color: color-mix(in oklab, var(--down) 45%, var(--line-strong)); }
 .rj-card .rj-h { display: flex; align-items: center; gap: 8px; }

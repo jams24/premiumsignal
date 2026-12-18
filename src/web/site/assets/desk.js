@@ -3002,9 +3002,9 @@
     if (xc == null) { CUT.hidden = true; return; }
     const xl = Math.max(0, xc - (chart.timeScale().options().barSpacing || 6) / 2), w = paneW() - xl;
     if (w <= 1) { CUT.hidden = true; return; }
-    CUT.style.left = (box.offsetLeft + xl) + 'px'; CUT.style.top = box.offsetTop + 'px'; CUT.style.width = w + 'px'; CUT.style.height = paneH() + 'px';
+    CUT.style.left = (box.offsetLeft + xl) + 'px'; CUT.style.top = box.offsetTop + 'px'; CUT.style.width = w + 'px'; CUT.style.height = Math.max(paneH(), box.clientHeight - chart.timeScale().height()) + 'px';   // down to the time axis, order-flow panes too
     CUT.firstChild.textContent = `✂ Replay from ${tnice(b)}`;
-    CUT.classList.toggle('flip', xl > paneW() - 230);   // near the right edge: the label sits left of the line
+    CUT.classList.toggle('lft', xl < 120); CUT.classList.toggle('flip', xl > paneW() - 120);   // at the edges the time label stays inside the chart
     CUT.hidden = false;
   }
   box.addEventListener('pointerleave', () => { ltip.hidden = true; GH.hidden = true; CUT.hidden = true; if (HOVPOS != null) { HOVPOS = null; prim.req(); } });
@@ -3158,6 +3158,8 @@
   function setTool(t) {
     if (t === 'magnet') { U.magnet = !U.magnet; saveUI(); toolUI(); toast(U.magnet ? `Magnet on: a point near a candle's open / high / low / close snaps to it${phone() ? '' : ` · hold ${MODK} to place it freely`}` : `Magnet off${phone() ? '' : ` · hold ${MODK} to snap for a moment`}`); return; }
     if (t === 'clear') { clearAsk(); return; }
+    if (t === 'cut') { if (selecting()) clearPick(); else { if (TOOL !== 'cursor') setTool('cursor'); selectBar(); } return; }
+    if (drawTool(t) && selecting()) clearPick();
     TOOL = t; DRAFT = null; PENS = []; lock(drawTool(t)); toolUI();
     if (t === 'pen') hint('Pencil: drag on the chart to draw', [['Undo', penUndo], ['Done', () => setTool('cursor')]]);
     else if (t === 'zig') zigHint();
@@ -3170,7 +3172,7 @@
   }
   // phones: otherwise the browser takes a finger drag for scrolling and cancels the stroke after a few points
   const touchUI = () => { box.style.touchAction = drawTool(TOOL) || SEL ? 'none' : ''; };
-  function toolUI() { $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === TOOL || (b.dataset.tool === 'magnet' && U.magnet))); touchUI(); }
+  function toolUI() { $$('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === TOOL || (b.dataset.tool === 'magnet' && U.magnet) || (b.dataset.tool === 'cut' && selecting()))); touchUI(); }
   const hintEl = $('[data-hint]');
   function hint(text, btns) {
     if (!text) { hintEl.hidden = true; hintEl.innerHTML = ''; return; }
@@ -3205,12 +3207,16 @@
   // pick a price for the ticket, or a candle to start the replay from
   // cb (admin layer): the picked price goes to cb instead of the paper ticket; field names the button that lights up
   function startPick(kind, field, cb, label, quiet) {
-    PICK = { kind, field, cb, label };
+    PICK = { kind, field, cb, label }; rpUI();
     if (phone()) closeSheets();
     if (!quiet) hint(kind === 'replay' ? 'Scroll back and click the candle where the replay should start' : `Click the chart to set the ${label || { price: 'limit price', sl: 'stop', tp: 'target' }[field]}`, [['Cancel', clearPick]]);
     $$('.pick').forEach(b => b.classList.toggle('on', (b.dataset.pickF || b.dataset.pickX) === field));
   }
-  function clearPick() { PICK = null; $$('.pick').forEach(b => b.classList.remove('on')); hint(); box.className = 'dk-canvas'; GH.hidden = true; CUT.hidden = true; }
+  function clearPick() { PICK = null; $$('.pick').forEach(b => b.classList.remove('on')); hint(); box.className = 'dk-canvas'; GH.hidden = true; CUT.hidden = true; rpUI(); }
+  // TradingView's Replay: the button goes straight to Select bar — the line follows the mouse, the future is greyed out, a
+  // click starts the replay there. The floating bar at the bottom of the chart says so (a phone keeps the hint at the top).
+  function selecting() { return !!(PICK && PICK.kind === 'replay'); }
+  function selectBar() { startPick('replay', null, null, null, !phone()); }
   function doPick(x, y) {
     const pk = PICK; clearPick();
     if (pk.kind === 'replay') { const t = x2t(x); if (t != null) enterReplay(t); return; }
@@ -3859,11 +3865,32 @@
   }
   function modeUI() {
     root.classList.toggle('replay', R.on);
-    $('[data-rp]').hidden = !R.on; $('[data-rpm]').hidden = !R.on;
+    rpUI();
     $('[data-mode] span').textContent = R.on ? 'REPLAY' : 'LIVE';
     $('[data-speed]').value = String(R.speed); $('[data-stepsize]').value = R.step;
     clockUI(); headUI(); renderAll(); emit('mode'); ltip.hidden = true; qEnd(); menuClose();
   }
+  // the floating replay bar: shown in a replay and while selecting its start; its labels fold away on a narrow chart
+  function rpUI() {
+    const sel = selecting(), bar = $('[data-rp]');
+    root.classList.toggle('rsel', sel);
+    bar.hidden = !(R.on || sel); $('[data-rpm]').hidden = !R.on;
+    $$('[data-act="rselect"]').forEach(b => b.setAttribute('aria-pressed', String(sel)));
+    $$('[data-tool="cut"]').forEach(b => b.classList.toggle('on', sel || b.dataset.tool === TOOL));
+    const rb = $('.dk-rbtn');
+    if (rb) { rb.setAttribute('aria-pressed', String(R.on || sel)); rb.title = R.on ? 'Close the replay: back to live' : sel ? 'Cancel: back to live' : 'Replay: pick a candle on the chart and trade from there, candle by candle'; }
+    $('[data-rselt]').textContent = R.on ? 'Click the candle to restart from' : 'Click the candle the replay starts from';
+    rpFit();
+  }
+  function rpFit() {
+    const bar = $('[data-rp]'), ch = $('.dk-chart');
+    if (!bar || bar.hidden || !ch) return;
+    bar.classList.remove('rf1', 'rf2', 'rf3');   // not f1 / f2: site.css uses those
+    const max = (ch.classList.contains('cmp-on') ? ch.clientWidth / 2 : ch.clientWidth) - 24;
+    for (const c of ['rf1', 'rf2', 'rf3']) { if (bar.offsetWidth <= max) break; bar.classList.add(c); }
+  }
+  window.addEventListener('resize', () => rpFit());
+  if (window.ResizeObserver) { let q = false; new ResizeObserver(() => { if (!q) { q = true; requestAnimationFrame(() => { q = false; rpFit(); }); } }).observe($('[data-rp]')); }   // the clock and the trade tally fill in after it shows
   function clockUI() { $$('[data-clock]').forEach(e => { e.textContent = R.on ? tnice(R.clock) : ''; }); }
   function playUI() { $$('[data-act="play"]').forEach(b => { b.innerHTML = ic(R.playing ? 'pause' : 'play'); b.setAttribute('aria-label', R.playing ? 'Pause' : 'Play'); }); }
   function stepLabel() { const o = $('[data-stepsize] option[value="small"]'); if (o) o.textContent = 'Step: ' + ({ '1H': '1 hour', '4H': '4 hours', '1D': '1 day' }[resOf(U.tf)] || resOf(U.tf)); }
@@ -4083,9 +4110,11 @@
       else if (act === 'smcall') { if (U.tline) { delete TLF[R.on ? 'replay' : 'live'][U.ex + '|' + U.sym + '|' + U.tf]; if (!R.on) tlSave(); } U.smcAll = a.dataset.v === '1'; if (!smcAny() && !U.smcFvg && !U.tline) { U.smc = true; U.choch = true; U.bos = true; U.eq = true; U.liq = true; }   // FVG / trend lines / CHoCH / BOS alone use it too: don't switch SMC on for them
       saveUI(); headUI(); smcSchedule(); legend(); if (!window.SMC) toast('The SMC overlay did not load. Reload the page.', 'down'); }
       else if (act === 'smc') { const on = !smcAny(); U.smc = on; U.choch = on; U.bos = on; U.eq = on; U.liq = on; if (!on) { U.zz = false; U.ob = false; U.kpoi = false; } saveUI(); headUI(); smcSchedule(); if (U.smc && !window.SMC) toast('The SMC overlay did not load. Reload the page.', 'down'); }
-      else if (act === 'replay') openModal($('[data-rmodal]'));
-      else if (act === 'rstart') openModal($('[data-rmodal]'));
-      else if (act === 'rpick-chart') { closeModals(); if (!R.on) startPick('replay'); else startPick('replay'); }
+      else if (act === 'replay') { if (R.on) { if (selecting()) clearPick(); exitReplay(); } else if (selecting()) clearPick(); else selectBar(); }
+      else if (act === 'rselect') { if (selecting()) clearPick(); else selectBar(); }
+      else if (act === 'rclose') { if (selecting()) clearPick(); if (R.on) exitReplay(); }
+      else if (act === 'rstart') { if (selecting()) clearPick(); openModal($('[data-rmodal]')); }
+      else if (act === 'rpick-chart') { closeModals(); selectBar(); }
       else if (act === 'rrandom') randomStart();
       else if (act === 'rgo') { const t = fromLocalInput($('[data-rdate]').value); if (isNaN(t)) toast('Choose a date and time first.'); else enterReplay(t); }
       else if (act === 'rexit') exitReplay();

@@ -11,7 +11,7 @@ const TFN = { '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes', '30m': '
 const TOOLS = [
   ['cursor', 'mouse-pointer-2', 'Cursor (Esc)'], ['cross', 'crosshair', 'Crosshair'], null,
   ['pen', 'pencil', 'Pencil: draw freehand (P)'], ['trend', 'move-diagonal', 'Trend line (T)'], ['zig', 'activity', 'Zig-zag: click each swing high and low, labelled HH / HL / LH / LL (Z)'], ['hline', 'minus', 'Horizontal line (H)'], ['ray', 'move-horizontal', 'Horizontal ray (R)'], ['wick', 'wick-line', 'Wick line: click a candle\'s wick, the line runs from its high / low to the candle that closes through it (BOS), plain, add your own text if you want (W)'],
-  ['rect', 'rectangle-horizontal', 'Rectangle / zone (B)'], ['vrp', 'vp-range', 'Volume profile of a range (V): drag across the candles you want, like the little range after a trend. Volume at each price with the value area (70%, orange), POC, VAH / VAL, the delta at each price beside it (green = more market buys, purple = more market sells, bright = a cluster) and VAH / VAL carried to the right as zones. Built from 1-minute candles where the range allows'], ['fib', 'list', 'Fibonacci retracement (F)'], ['long', 'trending-up', 'Long position: click the entry, then drag the stop, target and right edge · R:R and $ at your paper ticket size (L)'], ['short', 'trending-down', 'Short position: click the entry, then drag the stop, target and right edge · R:R and $ at your paper ticket size (S)'], ['measure', 'ruler', 'Measure (M)'], null,
+  ['rect', 'rectangle-horizontal', 'Rectangle / zone (B)'], ['vrp', 'vp-range', 'Volume profile of a range (V): drag across the candles you want, like the little range after a trend. Volume at each price with the value area (70%, orange), POC, VAH / VAL, the delta at each price beside it (green = more market buys, purple = more market sells, bright = a cluster) and VAH / VAL carried to the right as zones. Built from 1-minute candles where the range allows'], ['fib', 'list', 'Fibonacci retracement (F)'], ['long', 'trending-up', 'Long position: click the entry, then drag the stop, target and right edge · R:R and $ at your paper ticket size (L)'], ['short', 'trending-down', 'Short position: click the entry, then drag the stop, target and right edge · R:R and $ at your paper ticket size (S)'], ['measure', 'ruler', 'Measure (M)'], ['cut', 'scissors', 'Replay from here (✂ Select bar): click a candle and it and everything after it are erased, then play or step forward to backtest'], null,
   ['magnet', 'magnet', 'Magnet: snap to candle high / low / open / close'], ['clear', 'trash-2', 'Clear this chart: your drawings on this coin, its trade marks (your trades, the bot\'s), or the drawings and every indicator on the candles (can be undone; also in the right-click menu)'],
 ];
 // icons the browser code builds rows with
@@ -182,17 +182,7 @@ function desk(who, nonce) {
     <div class="dk-pop dk-morepop" data-morepop hidden><button type="button" class="mo-i" data-mi="smc">${icon('scan-line', 'i-4')}<span><b>SMC</b><small>Structure, zones and liquidity on the chart</small></span><i class="mo-on">On</i></button><button type="button" class="mo-i" data-mi="coach">${icon('graduation-cap', 'i-4')}<span><b>Walk me through</b><small>The SMC coach reads this chart step by step and quizzes you</small></span><i class="mo-on">On</i></button><button type="button" class="mo-i" data-mi="find">${icon('search', 'i-4')}<span><b>Find setups</b><small>Check a list of coins for A+ setups</small></span><i class="mo-on">On</i></button><button type="button" class="mo-i" data-mi="cmp">${icon('layers', 'i-4')}<span><b>Compare</b><small>A second coin under this chart</small></span><i class="mo-on">On</i></button><button type="button" class="mo-i" data-mi="theme">${icon('sun', 'i-4')}<span><b>Light / dark</b><small>Switch the colour theme</small></span><i class="mo-on">On</i></button><button type="button" class="mo-i" data-mi="full">${icon('maximize', 'i-4')}<span><b>Full screen</b><small>Hide the browser bars</small></span><i class="mo-on">On</i></button></div>
   </div>
   <span class="dk-vsep"></span>
-  <button type="button" class="dk-pill dk-rbtn" data-act="replay" title="Replay: trade past candles one by one">${icon('rewind', 'i-35')}<span>Replay</span></button>
-  <div class="dk-rp" data-rp hidden>
-    ${ib('rstart', 'calendar-clock', 'Choose the start')}
-    ${ib('back', 'step-back', 'Back one step (←)')}
-    <button type="button" class="dk-ib dk-play" data-act="play" aria-label="Play" title="Play / pause (Space)">${icon('play', 'i-4')}</button>
-    ${ib('step', 'step-forward', 'Next candle (→)')}
-    <select data-speed aria-label="Speed"><option value="1500">0.5×</option><option value="800" selected>1×</option><option value="400">2×</option><option value="160">5×</option><option value="60">10×</option></select>
-    <select data-stepsize aria-label="Step size"><option value="bar">Step: 1 bar</option><option value="1m">Step: 1 minute</option></select>
-    <span class="dk-clock mono" data-clock></span>
-    <button type="button" class="dk-pill dk-exit" data-act="rexit">${icon('x', 'i-35')}<span>Exit</span></button>
-  </div>
+  <button type="button" class="dk-pill dk-rbtn" data-act="replay" aria-pressed="false" title="Replay: pick a candle on the chart and trade from there, candle by candle">${icon('rewind', 'i-35')}<span>Replay</span></button>
   <div class="dk-right">
     <div class="dk-snd" data-snd><button type="button" class="dk-ib dk-bell" data-act="snd" aria-expanded="false" aria-label="Sounds and alarms" title="Sounds and alarms">${icon('bell', 'i-4 b-on')}${icon('bell-off', 'i-4 b-off')}<span class="dk-bell-t">Stop alarm</span></button><div class="dk-pop dk-sndpop" data-sndpop hidden role="dialog" aria-label="Sounds and alarms"></div></div>
     ${A ? `<button type="button" class="dk-wt" data-wt hidden aria-label="Web trading status"><i></i><span>Web trading</span></button>` : ''}
@@ -212,6 +202,20 @@ function desk(who, nonce) {
   <a class="dk-credit" data-credit href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" title="Charts: TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView, Inc. · https://www.tradingview.com/" aria-label="Charts: TradingView Lightweight Charts™ · Copyright (с) 2025 TradingView, Inc. · https://www.tradingview.com/">TradingView</a>
   <div class="dk-hint" data-hint hidden></div>
   <div class="dk-msg" data-msg hidden></div>
+  <div class="dk-rp" data-rp role="toolbar" aria-label="Replay" hidden>
+    <button type="button" class="dk-rpill dk-rsel" data-act="rselect" aria-pressed="false" title="Select bar: a line follows the mouse and greys out what the replay hides; click the candle to start from">${icon('scissors', 'i-35')}<span>Select bar</span></button>
+    <button type="button" class="dk-rpill" data-act="rstart" title="Jump to a date, a random moment or a quick start">${icon('calendar-clock', 'i-35')}<span>Jump to…</span></button>
+    <span class="dk-rsep"></span>
+    <span class="dk-rsel-t" data-rselt>Click the candle the replay starts from</span>
+    ${ib('back', 'step-back', 'Back one step (←)').replace('class="dk-ib"', 'class="dk-ib rc"')}
+    <button type="button" class="dk-ib dk-play rc" data-act="play" aria-label="Play" title="Play / pause (Space)">${icon('play', 'i-4')}</button>
+    ${ib('step', 'step-forward', 'Next candle (→)').replace('class="dk-ib"', 'class="dk-ib rc"')}
+    <select class="rc" data-speed aria-label="Speed"><option value="1500">0.5×</option><option value="800" selected>1×</option><option value="400">2×</option><option value="160">5×</option><option value="60">10×</option></select>
+    <select class="rc" data-stepsize aria-label="Step size"><option value="bar">Step: 1 bar</option><option value="1m">Step: 1 minute</option></select>
+    <span class="dk-rsep rc"></span>
+    <span class="dk-clock mono rc" data-clock></span>
+    ${ib('rclose', 'x', 'Close the replay: back to live')}
+  </div>
   <div class="dk-fab" data-fab><button type="button" data-act="tools-m" aria-label="Drawing tools">${icon('pen-line', 'i-45')}</button></div>
   <div class="dk-rpm" data-rpm hidden>
     <button type="button" data-act="rstart" aria-label="Choose the start">${icon('calendar-clock', 'i-45')}</button>
