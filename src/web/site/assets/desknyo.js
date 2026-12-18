@@ -455,6 +455,7 @@
     function legend() {
       if (!HO.on()) return '';
       const t = ` title="${esc(TESTED)}"`;
+      if (HO.ex() === 'fx' && u.FXSTK && u.FXSTK[HO.sym()]) return `<span title="${esc('Built and tested on crypto perps (BTC first). Not tested on stocks, whose session opens at 09:30 New York, so the plan stays off here.')}">🗽 NY open plan: <b class="warn">off on ${esc(HO.sym())}</b> (not tested on stocks)</span>`;
       if (HO.ex() === 'fx' && u.FXIDX && u.FXIDX[HO.sym()]) return `<span title="${esc('Built and tested on crypto perps (BTC first). Not tested on the Nasdaq 100 futures, and this free CME feed is about 10 minutes behind, so the plan stays off here.')}">🗽 NY open plan: <b class="warn">off on ${esc(HO.sym())}</b> (not tested)</span>`;
       if (HO.ex() === 'fx') return `<span title="${esc('Tested 29 Nov 2026 on 8 FX pairs (EUR/USD, GBP/USD, USD/JPY, AUD/USD, NZD/USD, USD/CAD, USD/CHF, USD/MXN), Dukascopy 1-minute candles Jan 2023 – Nov 2026, every % number scaled to the pair’s usual day, FX costs in: 2,526 trades, −119R in 2023–24 and −35R in 2025–26. It read FX better than random days and was slightly positive before costs, but the moves are too small for the costs. Only USD/JPY made money in both halves.')}">🗽 NY open plan: <b class="warn">not for FX</b> (lost on 8 FX pairs after costs)</span>`;
       if (D.err) return `<span${t}>🗽 NY open plan: <b class="warn">${esc(u.coin(HO.sym()))} candles did not load</b> (${esc(D.err)}) · tries again on the next candle</span>`;
@@ -729,7 +730,7 @@
     const t = e.target;
     if (t.matches('[data-nyo-on]')) {
       P.on = t.checked; box.querySelector('[data-nyo-opts]').hidden = !P.on; save();
-      if (P.on) { if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) RD.toast('NY open plan: off on NAS100 (not tested on it, and its free CME feed is ~10 min behind).'); else if (U.ex === 'fx') RD.toast('NY open plan: not for FX charts (tested on 8 FX pairs 2023–26: it lost after costs).'); else if (!tfOk()) RD.toast('NY open plan marks show on 4H charts and lower.'); load(); } else { reset(); redraw(); }
+      if (P.on) { if (U.ex === 'fx' && u.FXSTK && u.FXSTK[U.sym]) RD.toast(`NY open plan: off on ${U.sym} (not tested on stocks).`); else if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) RD.toast('NY open plan: off on NAS100 (not tested on it, and its free CME feed is ~10 min behind).'); else if (U.ex === 'fx') RD.toast('NY open plan: not for FX charts (tested on 8 FX pairs 2023–26: it lost after costs).'); else if (!tfOk()) RD.toast('NY open plan marks show on 4H charts and lower.'); load(); } else { reset(); redraw(); }
       return;
     }
     if (t.matches('[data-nyo-callson]')) {

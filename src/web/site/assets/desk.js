@@ -92,8 +92,14 @@
   // index futures on the FX feed (site/fx.js): the chart IS the CME future (its own volume), from a free feed ~10 min behind
   const FXIDX = { NAS100: 'NQ' };
   const IDXTIP = 'CME E-mini Nasdaq-100 futures (NQ, front month) — the free stand-in for a US100 / NAS100 cash CFD. It sits a little above the cash index and jumps when it rolls to the next quarter’s contract. The free CME feed is about 10 minutes behind: use it for replay, backtests and levels; for live prices or trading use QQQUSDT (Binance / Bybit), which moves with it. Chart and paper trades only.';
-  const volOK = (ex = U.ex, sym = U.sym) => ex !== 'fx' || !!FXFUT[sym] || !!FXIDX[sym];
-  const fxVolTip = sym => GOLD[sym] ? 'Spot gold has no shared volume of its own: this is the volume of COMEX gold futures (GC, front month, in contracts) in each candle’s time — the last 30 days on 1m, 60 on 5m / 15m, 2 years from 1H up (older candles: none). Volume only, no buy / sell split.' : FXIDX[sym] ? `Volume of the ${FXIDX[sym]} CME future itself (contracts, front month) in each candle's time. Volume only, no buy / sell split.` : `Spot FX has no shared volume of its own: this is the volume of the ${FXFUT[sym]} CME future (the same currency pair, in contracts) in each candle's time. Volume only, no buy / sell split.`;
+  // US stocks on the FX feed (site/fx.js): the stock itself from Yahoo, regular hours, with its own share volume. Each one
+  // → the exchanges' 24/7 perpetual of the same stock, for live trading, order flow and funding (listed only since 2026)
+  const FXSTK = { NVDA: 'NVDAUSDT' };
+  const stkTip = s => `${s} stock prices (Nasdaq, regular hours 09:30–16:00 New York = 14:30–21:00 UTC in winter, 13:30–20:00 in summer, like TradingView’s default chart), live through our server from Yahoo Finance: daily candles back to the listing, 1H for 2 years, 5m–30m for 60 days, 1m for 30 days. Shut at night, at the weekend and on US holidays. Volume = shares traded (a few older hour candles have 0 in Yahoo’s data). 1H candles older than 60 days are the exchange’s own 9:30-based hours, each drawn at the UTC hour it starts in (14:00 holds 14:30–15:30). Chart and paper trades only; ${FXSTK[s] || 'its USDT perpetual'} (Binance / Bybit) is the 24/7 perpetual of the same stock.`;
+  const volOK = (ex = U.ex, sym = U.sym) => ex !== 'fx' || !!FXFUT[sym] || !!FXIDX[sym] || !!FXSTK[sym];
+  const fxVolTip = sym => FXSTK[sym] ? `Shares of ${sym} traded in each candle's time (all US exchanges, regular hours). Volume only, no buy / sell split.` : GOLD[sym] ? 'Spot gold has no shared volume of its own: this is the volume of COMEX gold futures (GC, front month, in contracts) in each candle’s time — the last 30 days on 1m, 60 on 5m / 15m, 2 years from 1H up (older candles: none). Volume only, no buy / sell split.' : FXIDX[sym] ? `Volume of the ${FXIDX[sym]} CME future itself (contracts, front month) in each candle's time. Volume only, no buy / sell split.` : `Spot FX has no shared volume of its own: this is the volume of the ${FXFUT[sym]} CME future (the same currency pair, in contracts) in each candle's time. Volume only, no buy / sell split.`;
+  const fxVolTag = sym => (FXSTK[sym] ? 'shares' : 'CME ' + (FXFUT[sym] || FXIDX[sym]));   // the legend's "Vol" tag on the FX feed
+  const exLabel = (ex = U.ex, sym = U.sym) => (ex === 'fx' && FXIDX[sym] ? 'CME' : ex === 'fx' && FXSTK[sym] ? 'NASDAQ' : api(ex).name);
   const mktName = (s, ex) => ((ex || U.ex) === 'fx' ? (/^[A-Z]{6}$/.test(s) ? s.slice(0, 3) + '/' + s.slice(3) : s) : coin(s) + '/USDT');
   const tnice = t => new Date(t).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' UTC';
   const tshort = t => new Date(t).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -288,7 +294,7 @@
   const SYMS = {}, T24 = {};
   async function symList(ex) {
     if (SYMS[ex]) return SYMS[ex];
-    const key = 'rd-syms4-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains or changes markets (2: NAS100, 30 Nov 2026; 3: XAUUSD, 11 Dec; 4: XAUUSD 3 decimals, 11 Dec)
+    const key = 'rd-syms5-' + ex;   // a tab keeps its market list 6 h: bump the key when a list gains or changes markets (2: NAS100, 30 Nov 2026; 3: XAUUSD, 11 Dec; 4: XAUUSD 3 decimals, 11 Dec; 5: NVDA stock, 18 Dec)
     try { const c = JSON.parse(sessionStorage.getItem(key)); if (c && Date.now() - c.at < 6 * HOUR && c.list.length) return (SYMS[ex] = c.list); } catch (e) { /* none */ }
     const list = await EX[ex].symbols();
     try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), list })); } catch (e) { /* too big or private */ }
@@ -572,6 +578,7 @@
       if (H.ind().of) {   // order flow of this candle (Binance's own; on a Bybit chart the same coin's Binance candles)
         const f = ofVB(b), d = f ? 2 * f[1] - f[0] : null, bi = d != null ? H.bars().indexOf(b) : -1, lent = d != null && b[7] == null;
         if (d != null) l2 += `<span title="Order flow of this candle: market buys minus market sells (delta) and the share of its volume that was market buying${H.ind().cvd ? '; CVD = the deltas added up from the first loaded candle (read its slope, not its level)' : ''}">Δ <b class="${d >= 0 ? 'up' : 'down'}">${fd(d)}</b> · buy <b>${(f[1] / f[0] * 100).toFixed(0)}%</b>${H.ind().cvd && bi >= 0 && OFS[bi] != null ? ` · CVD <b>${fd(OFS[bi])}</b>` : ''}${lent ? ' <em title="This chart shows Bybit prices. Bybit’s candles don’t record which trades were market buys and which were market sells, so the order flow comes from the same coin on Binance futures, the biggest futures market. The volume bars are still Bybit’s.">Binance flow</em>' : ''}</span>`;
+        else if (H.ex() === 'fx' && FXSTK[H.sym()]) l2 += `<span title="The stock candles have each candle's volume but not which trades were market buys and which were market sells. ${FXSTK[H.sym()]} on Binance (the 24/7 perpetual of the same stock) has order flow from its 2026 listing.">Order flow: <b class="warn">not for ${esc(H.sym())}</b> · try ${FXSTK[H.sym()]}</span>`;
         else if (H.ex() === 'fx' && FXIDX[H.sym()]) l2 += `<span title="The free CME data has each candle's volume but not which trades were market buys and which were market sells. For order flow on the Nasdaq 100, open QQQUSDT on Binance (it moves with it).">Order flow: <b class="warn">not for ${esc(H.sym())}</b> · try QQQUSDT</span>`;
         else if (H.ex() === 'fx') l2 += '<span title="Spot FX has no shared record of trades, so nobody can count its market buys and sells. The main USD pairs show their CME future’s volume (volume bars and the volume profile), but that volume has no buy / sell split either.">Order flow: <b class="warn">not for FX</b></span>';
         else if (ofBorrow() && FLOW.none) l2 += `<span title="Bybit’s candles don’t record market buys and sells, and this coin has no Binance futures market to borrow them from.">Order flow: <b class="warn">${esc(mktName(H.sym()))} is not on Binance futures</b></span>`;
@@ -906,6 +913,7 @@
       }
     }
     function btLegend() {
+      if (H.ex() === 'fx' && FXSTK[H.sym()]) return `<span title="The stock candles have no single trades. ${FXSTK[H.sym()]} on Binance shows its big trades.">Big trades: <b class="warn">not for ${esc(H.sym())}</b></span>`;
       if (H.ex() === 'fx' && FXIDX[H.sym()]) return `<span title="The free CME data has candles only, no single trades. QQQUSDT on Binance shows its big trades.">Big trades: <b class="warn">not for ${esc(H.sym())}</b></span>`;
       if (H.ex() === 'fx') return '<span title="FX prices have no shared trades to show.">Big trades: <b class="warn">not for FX</b></span>';
       if (H.hover()) for (let i = BTHIT.length - 1; i >= 0; i--) {   // the circle under the pointer (smallest on top)
@@ -1305,6 +1313,9 @@
 
   // the latest replay start: 2 candles of the replay feed ago (1D plays 15m candles into the forming day, so today works)
   const rpMin = () => 2 * TF[resOf(U.tf)].ms;
+  // the replay feed: FX-feed 1D charts play 1H candles (the forming day grows hour by hour), but Yahoo keeps 1H for 2 years
+  // only, so an older start plays daily candles (one step = one day) — it used to step through empty hours, nothing moving
+  const replayRes = () => { const r = resOf(U.tf); return U.ex === 'fx' && r === '1H' && U.tf !== '1H' && U.tf !== '4H' && R.clock < Date.now() - 700 * DAY ? '1D' : r; };
   async function enterReplay(t) {
     if (!isFinite(t) || t > Date.now() - rpMin()) { toast('Pick a moment in the past.'); return; }
     closeModals(); pausePlay(); clearPick();
@@ -1315,7 +1326,7 @@
   }
   async function rebuildReplay(at) {   // at: as loadLive's (a timeframe switch while scrolled back)
     const g = ++S.gen; R.gen = g; pausePlay(); R.ready = false;
-    R.res = resOf(U.tf); R.buf = []; R.bufEnd = R.clock; R.end = false; R.fetching = null; R.back = [];
+    R.res = replayRes(); R.buf = []; R.bufEnd = R.clock; R.end = false; R.fetching = null; R.back = [];
     stepLabel();
     loading(`Rewinding ${U.sym} to ${tnice(R.clock)}…`);
     try {
@@ -3795,7 +3806,7 @@
     let l2 = '';
     if (U.vol && volOK()) {   // FX: the main USD pairs, with their CME future's volume
       const bi = S.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null;
-      l2 = `<span title="Volume of this candle${x != null ? ` and how it compares with the average of the ${VMA} candles before it` : ''}${U.ex === 'fx' ? '. ' + esc(fxVolTip(U.sym)) : ''}">Vol${U.ex === 'fx' ? ` <em class="lg-fx">CME ${FXFUT[U.sym] || FXIDX[U.sym]}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`;
+      l2 = `<span title="Volume of this candle${x != null ? ` and how it compares with the average of the ${VMA} candles before it` : ''}${U.ex === 'fx' ? '. ' + esc(fxVolTip(U.sym)) : ''}">Vol${U.ex === 'fx' ? ` <em class="lg-fx">${fxVolTag(U.sym)}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`;
     }
     if (U.of) l2 += OF.legend(b);
     if (U.rsi) l2 += RSI.legend(b);
@@ -3836,7 +3847,7 @@
     const main = m === 'all' ? pre + ext + l2 : m === 'short' ? pre + l2 + ext : '';   // Short: the levels before the add-ons, so they make the one line
     LG.classList.toggle('lg-short', m === 'short');
     const det = `<button type="button" class="lg-btn lg-det${m === 'all' ? '' : ' on'}" data-act="lgm" title="${LGTIP}" aria-label="Details: ${LGW[m]}. Switch to ${LGW[LGN[m]]}">👁 ${LGW[m]}</button>`;
-    LG.innerHTML = `<div class="l1"><b>${esc(mktName(U.sym))} · ${U.tf} · ${U.ex === 'fx' && FXIDX[U.sym] ? 'CME' : api().name}${U.ex === 'fx' && FXIDX[U.sym] ? ` <em class="lg-fx" title="${esc(IDXTIP)}">futures · ~10 min delayed</em>` : U.ex === 'fx' && GOLD[U.sym] ? ` <em class="lg-fx" title="${esc(GOLDTIP)}">spot gold · Dukascopy</em>` : U.ex === 'fx' ? ' <em class="lg-fx" title="Interbank prices (the market TradingView’s FX charts show), via our server, ~10 s refresh. Chart and paper trades only.' + (FXFUT[U.sym] ? ' Volume: the ' + FXFUT[U.sym] + ' CME future’s.' : ' No volume (no busy CME future for this pair).') + '">interbank</em>' : ''}</b><span class="ohlc"><span><em>O</em>${fp(b[1])}</span><span><em>H</em>${fp(b[2])}</span><span><em>L</em>${fp(b[3])}</span><span class="${cl}"><em>C</em>${fp(b[4])}</span><span class="${cl}">${up ? '+' : '−'}${fp(Math.abs(ch))} (${pct(ch / b[1] * 100)})</span></span>${det}</div>${main ? `<div class="l2">${main}</div>` : ''}${keep ? `<div class="l3">${keep}</div>` : ''}`;
+    LG.innerHTML = `<div class="l1"><b>${esc(mktName(U.sym))} · ${U.tf} · ${exLabel()}${U.ex === 'fx' && FXIDX[U.sym] ? ` <em class="lg-fx" title="${esc(IDXTIP)}">futures · ~10 min delayed</em>` : U.ex === 'fx' && FXSTK[U.sym] ? ` <em class="lg-fx" title="${esc(stkTip(U.sym))}">stock · US hours</em>` : U.ex === 'fx' && GOLD[U.sym] ? ` <em class="lg-fx" title="${esc(GOLDTIP)}">spot gold · Dukascopy</em>` : U.ex === 'fx' ? ' <em class="lg-fx" title="Interbank prices (the market TradingView’s FX charts show), via our server, ~10 s refresh. Chart and paper trades only.' + (FXFUT[U.sym] ? ' Volume: the ' + FXFUT[U.sym] + ' CME future’s.' : ' No volume (no busy CME future for this pair).') + '">interbank</em>' : ''}</b><span class="ohlc"><span><em>O</em>${fp(b[1])}</span><span><em>H</em>${fp(b[2])}</span><span><em>L</em>${fp(b[3])}</span><span class="${cl}"><em>C</em>${fp(b[4])}</span><span class="${cl}">${up ? '+' : '−'}${fp(Math.abs(ch))} (${pct(ch / b[1] * 100)})</span></span>${det}</div>${main ? `<div class="l2">${main}</div>` : ''}${keep ? `<div class="l3">${keep}</div>` : ''}`;
     if (m === 'short') { const e2 = LG.querySelector('.l2'); if (e2) e2.classList.toggle('cut', e2.scrollWidth > e2.clientWidth + 1); }   // fade the cut end
   }
   chart.subscribeCrosshairMove(p => {
@@ -3846,7 +3857,7 @@
     legend();
   });
   function headUI() {
-    $('[data-sym]').textContent = U.sym; $('[data-exname]').textContent = U.ex === 'fx' && FXIDX[U.sym] ? 'CME' : api().name;
+    $('[data-sym]').textContent = U.sym; $('[data-exname]').textContent = exLabel();
     $$('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === U.tf)); $('[data-tfsel]').value = U.tf;
     $('[data-act="smc"]').setAttribute('aria-pressed', String(smcAny()));
     $$('[data-act="smcall"]').forEach(b => { if (!b.closest('[data-legend]')) b.classList.toggle('on', (b.dataset.v === '1') === !!U.smcAll); });
@@ -3893,7 +3904,7 @@
   if (window.ResizeObserver) { let q = false; new ResizeObserver(() => { if (!q) { q = true; requestAnimationFrame(() => { q = false; rpFit(); }); } }).observe($('[data-rp]')); }   // the clock and the trade tally fill in after it shows
   function clockUI() { $$('[data-clock]').forEach(e => { e.textContent = R.on ? tnice(R.clock) : ''; }); }
   function playUI() { $$('[data-act="play"]').forEach(b => { b.innerHTML = ic(R.playing ? 'pause' : 'play'); b.setAttribute('aria-label', R.playing ? 'Pause' : 'Play'); }); }
-  function stepLabel() { const o = $('[data-stepsize] option[value="small"]'); if (o) o.textContent = 'Step: ' + ({ '1H': '1 hour', '4H': '4 hours', '1D': '1 day' }[resOf(U.tf)] || resOf(U.tf)); }
+  function stepLabel() { const o = $('[data-stepsize] option[value="small"]'); if (o) o.textContent = 'Step: ' + ({ '1H': '1 hour', '4H': '4 hours', '1D': '1 day' }[R.on && R.res ? R.res : resOf(U.tf)] || (R.on && R.res ? R.res : resOf(U.tf))); }
   $('[data-stepsize]').innerHTML = '<option value="bar">Step: 1 bar</option><option value="small">Step: 1m</option>';
 
   // The top bar never runs under the right-hand buttons: when it doesn't fit (a narrower screen, the replay controls, the
@@ -3926,7 +3937,7 @@
   const WLD = {};
   const saveWL = () => { store.set('rd-wl-v1', WL); emit('watchlist', WL); };
   const exFor = s => { for (const ex of [U.ex, 'binance', 'bybit', 'fx']) if (SYMS[ex] && SYMS[ex].some(x => x.s === s)) return ex; return /USDT$/.test(s) ? (U.ex === 'fx' ? 'binance' : U.ex) : 'fx'; };
-  const wlDec = (s, px) => (exFor(s) === 'fx' ? (FXIDX[s] ? 2 : GOLD[s] || /JPY$|^DXY$/.test(s) ? 3 : 5) : px >= 100 ? 2 : px >= 1 ? 4 : 6);
+  const wlDec = (s, px) => (exFor(s) === 'fx' ? (FXIDX[s] || FXSTK[s] ? 2 : GOLD[s] || /JPY$|^DXY$/.test(s) ? 3 : 5) : px >= 100 ? 2 : px >= 1 ? 4 : 6);
   function renderWatch() {
     $('[data-watch]').innerHTML = WL.map(s => { const d = WLD[s]; return `<div class="wl-row${s === U.sym ? ' on' : ''}" data-s="${esc(s)}"><b>${esc(coin(s))}${X.wlMark ? X.wlMark(s) : ''}</b><span class="mono">${d ? fp(d.px, wlDec(s, d.px)) : '…'}</span><span class="chg ${d && d.chg < 0 ? 'down' : 'up'}">${d ? pct(d.chg) : ''}</span></div>`; }).join('') || '<p class="wl-note">Your watchlist is empty.</p>';
   }
@@ -3965,7 +3976,7 @@
     } else rows.sort((a, b) => (WL.includes(b.s.s) - WL.includes(a.s.s)) || (b.t.vol || 0) - (a.t.vol || 0));
     sRows = rows.slice(0, 80); sSel = 0;
     sList.innerHTML = sRows.map((r, i) => `<div class="s-row${i === 0 ? ' sel' : ''}" role="option" data-i="${i}"><button type="button" class="s-star${WL.includes(r.s.s) ? ' on' : ''}" data-star="${esc(r.s.s)}" aria-label="Watchlist">${ic('star')}</button>
-      <b>${r.ex === 'fx' ? esc(mktName(r.s.s, 'fx')) : `${esc(r.s.b)}<span>/USDT</span>`}${r.s.cat ? `<em class="s-cat">${esc(r.s.cat)}</em>` : ''}</b><span class="s-ex ${r.ex}" title="${r.ex === 'fx' && FXIDX[r.s.s] ? esc(IDXTIP) : r.ex === 'fx' && GOLD[r.s.s] ? esc(GOLDTIP) : r.ex === 'fx' ? 'Interbank FX prices (TradingView’s FX charts): chart and paper only' : esc(EX[r.ex].name) + ' USDT perpetual'}">${r.ex === 'fx' && FXIDX[r.s.s] ? 'CME' : r.ex === 'fx' ? 'FX' : esc(EX[r.ex].name)}</span><span class="mono">${r.t.px ? fp(r.t.px, Math.min(8, decs(r.s.k))) : ''}</span><span class="chg ${(r.t.chg || 0) < 0 ? 'down' : 'up'}">${r.t.chg != null ? pct(r.t.chg) : ''}</span></div>`).join('') ||
+      <b>${r.ex === 'fx' ? esc(mktName(r.s.s, 'fx')) : `${esc(r.s.b)}<span>/USDT</span>`}${r.s.cat ? `<em class="s-cat">${esc(r.s.cat)}</em>` : ''}</b><span class="s-ex ${r.ex}" title="${r.ex === 'fx' && FXSTK[r.s.s] ? esc(stkTip(r.s.s)) : r.ex === 'fx' && FXIDX[r.s.s] ? esc(IDXTIP) : r.ex === 'fx' && GOLD[r.s.s] ? esc(GOLDTIP) : r.ex === 'fx' ? 'Interbank FX prices (TradingView’s FX charts): chart and paper only' : esc(EX[r.ex].name) + ' USDT perpetual'}">${r.ex === 'fx' && FXIDX[r.s.s] ? 'CME' : r.ex === 'fx' && FXSTK[r.s.s] ? 'NASDAQ' : r.ex === 'fx' ? 'FX' : esc(EX[r.ex].name)}</span><span class="mono">${r.t.px ? fp(r.t.px, Math.min(8, decs(r.s.k))) : ''}</span><span class="chg ${(r.t.chg || 0) < 0 ? 'down' : 'up'}">${r.t.chg != null ? pct(r.t.chg) : ''}</span></div>`).join('') ||
       `<div class="pt-empty">Nothing matches “${esc(sIn.value)}”${sEx === 'all' ? '' : ' on ' + EX[sEx].name}.</div>`;
     if (fail.length && sRows.length) sList.insertAdjacentHTML('beforeend', `<div class="pt-empty">${esc(fail.join(' and '))} did not answer, so ${fail.length > 1 ? 'they are' : 'it is'} missing here.</div>`);
   }
@@ -4233,7 +4244,7 @@
     t2x, dt2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
     pause: () => { if (R.playing) pausePlay(); },
     get lastPx() { return S.lastPx; },
-    util: { volOK, fxVolTip, FXFUT, FXIDX, IDXTIP, GOLD, fp, money, pct, fq, fr, fv, esc, rt, coin, tshort, tnice, dur, num, ic, phone, hexA, nowT, fetchRange, fetchSpan, api, TF, RES, resOf, mktName, bucket, nextB, smcOpt, MIN, HOUR, DAY, WEEK, WEEK_OFF, liqOf, fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } };
+    util: { volOK, fxVolTip, fxVolTag, exLabel, FXFUT, FXIDX, IDXTIP, GOLD, FXSTK, stkTip, fp, money, pct, fq, fr, fv, esc, rt, coin, tshort, tnice, dur, num, ic, phone, hexA, nowT, fetchRange, fetchSpan, api, TF, RES, resOf, mktName, bucket, nextB, smcOpt, MIN, HOUR, DAY, WEEK, WEEK_OFF, liqOf, fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } };
   root.classList.toggle('b-min', !!U.bmin); sideUI();
   playUI(); toolUI(); headUI(); renderWatch(); renderAll(); stepLabel();
   symList(U.ex).then(() => { if (S.bars.length) applyMeta(); }).catch(() => { /* precision guessed from prices */ });

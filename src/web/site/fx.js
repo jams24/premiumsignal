@@ -53,6 +53,14 @@ PAIRS.set('NAS100', { s: 'NAS100', y: 'NQ=F', name: 'Nasdaq 100 (US100, NDX) · 
 // XAUUSD=X, so its prices come from Dukascopy (a Swiss forex bank) — see "spot gold" below. Volume: COMEX gold futures (GC).
 PAIRS.set('XAUUSD', { s: 'XAUUSD', duka: 'XAU/USD', sq: 'XAU/USD', name: 'Gold / US dollar (spot gold, forex XAU/USD)', d: 3, k: '0.001', fut: 'GC',
   F: { s: 'GC', y: 'GC=F', d: 8, vol: true }, cat: 'Metals' });
+// US stocks (added 18 Dec 2026): the stock itself from Yahoo, regular session only (09:30–16:00 New York = 14:30–21:00 UTC
+// in winter, 13:30–20:00 in summer — TradingView's default stock chart), live, with its real share volume (so the volume
+// profile works). The exchanges' stock perps are young (NVDAUSDT: Binance since 26 Mar 2026, Bybit since 6 May 2026); here
+// daily candles go back to the listing (NVDA: Jan 1999, split-adjusted), 1h 2 years, 5m / 15m / 30m 60 days, 1m 30 days.
+// Daily candles are Yahoo's own (the session's OHLC, no FX fix); 1H / 4H see stockHours below. 4 decimals kept so the
+// split-adjusted early years (NVDA ~$0.04 in 1999) keep their shape; the desk shows 2 (k).
+for (const [s, name] of [['NVDA', 'NVIDIA Corporation (Nasdaq: NVDA) · US stock, regular hours']])
+  PAIRS.set(s, { s, y: s, name, d: 4, k: '0.01', fut: null, F: null, vol: true, idx: true, stock: true, cat: 'Stock' });
 
 // desk timeframe → Yahoo interval, how far back Yahoo keeps it, and how candles are bucketed
 const IV = {
@@ -110,9 +118,19 @@ function getJSON(url) {
 async function chart(P, yiv, from, to, ttl) {
   // futures volume: Yahoo gives the first intraday candle of a window volume 0 and a candle starting at its end a partial
   // one, so the window is asked wider each side and the first intraday candle Yahoo sends is left out (daily bars are fine)
-  const pad = P.vol ? (yiv === '1d' ? 4 * DAY : 2 * IVMS[yiv]) : 0, skip = P.vol && yiv !== '1d' ? 1 : 0;
-  const p1 = Math.floor((from - pad) / 1000), p2 = Math.ceil((to + pad) / 1000);
-  return remember(`c|${P.y}|${yiv}|${p1}|${p2}`, ttl, async () => {
+  let pad = P.vol ? (yiv === '1d' ? 4 * DAY : 2 * IVMS[yiv]) : 0, skip = P.vol && yiv !== '1d' ? 1 : 0, lo = from - (IVMS[yiv] || DAY), hi = to;
+  let p1 = Math.floor((from - pad) / 1000), p2 = Math.ceil((to + pad) / 1000), key = '';
+  if (P.stock && yiv !== '1d') {
+    // stocks: the same Yahoo quirk, but a padded edge often lands in the shut hours, where the first candle Yahoo sends
+    // is the session's first one. So stock windows run on whole UTC days instead: midnight UTC is always shut, so no
+    // edge cuts a candle. Callers filter to what they asked for (the rows here are the whole days); live and history
+    // windows can then cover the same days, so they are cached apart
+    lo = Math.floor(from / DAY) * DAY; if (lo < Date.now() - YKEEP[yiv]) lo += DAY;   // past Yahoo's limit: the next day
+    hi = Math.ceil(to / DAY) * DAY; pad = 0; skip = 0;
+    if (lo >= hi) return [];
+    p1 = lo / 1000; p2 = hi / 1000; key = ttl < HOUR ? '|l' : '|h';
+  }
+  return remember(`c|${P.y}|${yiv}|${p1}|${p2}${key}`, ttl, async () => {
     const j = await getJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(P.y)}?interval=${yiv}&period1=${p1}&period2=${p2}&includePrePost=false`);
     const r = j.chart && j.chart.result && j.chart.result[0];
     if (!r || !r.timestamp) return [];
@@ -125,13 +143,14 @@ async function chart(P, yiv, from, to, ttl) {
         t = Math.floor((t + 3 * HOUR) / DAY) * DAY;
         const wd = new Date(t).getUTCDay(); if (wd === 6) t -= DAY; else if (wd === 0) t += DAY;
       } else t = Math.floor(t / IVMS[yiv]) * IVMS[yiv];
-      if (t < from - (IVMS[yiv] || DAY) || t > to) continue;
+      if (t < lo || t > hi) continue;
       out.push([t, rd(o), rd(Math.max(o, h, c)), rd(Math.min(o, l, c)), rd(c), P.vol ? +(q.volume && q.volume[i]) || 0 : 0]);
     }
     return dedupe(out);
   });
 }
-const IVMS = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '60m': HOUR };
+const IVMS = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '30m': 30 * MIN, '60m': HOUR };
+const YKEEP = { '1m': 29.5 * DAY, '5m': 59 * DAY, '15m': 59 * DAY, '30m': 59 * DAY, '60m': 729 * DAY };   // how far back Yahoo keeps each
 // candles into buckets: first open, highest high, lowest low, last close
 const dayKey = t => { let d = Math.floor(t / DAY) * DAY; const wd = new Date(d).getUTCDay(); if (wd === 0) d += DAY; else if (wd === 6) d -= DAY; return d; };   // weekend hours join Monday / Friday
 const weekKey = t => Math.floor((t - WEEK_OFF) / WEEK) * WEEK + WEEK_OFF;
@@ -291,6 +310,21 @@ async function goldTicker(P) {
   return { px, chg: prev > 0 ? (px / prev - 1) * 100 : null, vol: 0 };
 }
 
+// stock hours on the desk's UTC grid. Yahoo's hour bars start at :30 (09:30 New York), half way through a UTC hour, so
+// the last 60 days are built from its 30m bars into whole UTC hours (14:00 = 14:30–15:00, 15:00 = 15:00–16:00 … in winter),
+// the same hours as a 1m–30m chart. Older days only have the hour bars: each is drawn at the UTC hour it starts in
+// (14:00 holds 14:30–15:30), the same seven candles a day, so the chart joins up. 4H: those hours in 4-hour UTC buckets.
+async function stockHours(P, tf, from, to, live, ttl, now) {
+  const cut = Math.ceil((now - YKEEP['30m']) / DAY) * DAY;
+  const [old, recent] = await Promise.all([
+    from < cut ? chart(P, '60m', from, Math.min(cut, to), 6 * HOUR) : [],
+    to > cut ? rawRange(P, '30m', Math.max(from, cut), to, live, ttl, YKEEP['30m']) : [],
+  ]);
+  let rows = dedupe(old.filter(r => r[0] < cut).concat(merge(recent.slice(), t => Math.floor(t / HOUR) * HOUR)));
+  if (tf === '4H') rows = merge(rows, t => Math.floor(t / (4 * HOUR)) * 4 * HOUR);
+  return rows;
+}
+
 // the desk's klines call: up to `limit` candles, either from `start` forward or ending at `end` (default: now)
 async function klines(sym, tf, o = {}) {
   const P = PAIRS.get(sym), I = IV[tf];
@@ -309,9 +343,12 @@ async function klines(sym, tf, o = {}) {
     if (!gold.length) return [];
     to = Math.min(now, gold[gold.length - 1][0] + I.ms);
   }
-  // the markets are shut ~2 days a week: ask for 1.45× the time plus a weekend so `limit` candles come back
-  let from = gold ? gold[0][0] : fwd ? o.start : to - limit * I.ms * 1.45 - 3 * DAY;
-  from = Math.max(from, now - I.keep, to - I.span);
+  // the markets are shut ~2 days a week: ask for 1.45× the time plus a weekend so `limit` candles come back. Stocks trade
+  // 6.5 hours a weekday (~1 day in 5): 5.6× for 1m–1H, 3.6× for 4H (2–3 four-hour candles a day), plus holidays
+  const more = P.stock ? (I.ms >= DAY ? 1.5 : I.ms >= 4 * HOUR ? 3.6 : 5.6) : 1.45;
+  let from = gold ? gold[0][0] : fwd ? o.start : to - limit * I.ms * more - (P.stock ? 5 : 3) * DAY;
+  // stock windows are asked on whole days (chart): 1m over 5 days stays inside Yahoo's 8 days a call
+  from = Math.max(from, now - I.keep, to - (P.stock && tf === '1m' ? 5 * DAY : I.span));
   if (gold && !(from < to)) return gold.map(r => r.slice());
   if (!(from < to)) return [];
   const live = now - to < 2 * HOUR;
@@ -321,7 +358,12 @@ async function klines(sym, tf, o = {}) {
   const qFrom = Math.floor(from / q) * q, qTo = live ? Math.ceil(now / ttl) * ttl : Math.ceil(to / q) * q;
   const build = async P => {
     let rows;
-    if (tf === '1D' || tf === '1W' || tf === '1M') {
+    if (P.stock && (tf === '1D' || tf === '1W' || tf === '1M')) {
+      rows = await rawRange(P, '1d', from, to, live, ttl, Infinity);   // the exchange's own daily candles, back to the listing
+      if (tf === '1W') rows = merge(rows, weekKey);
+      if (tf === '1M') rows = merge(rows, monthKey);
+    } else if (P.stock && (tf === '1H' || tf === '4H')) rows = await stockHours(P, tf, qFrom, live ? now : qTo, live, ttl, now);
+    else if (tf === '1D' || tf === '1W' || tf === '1M') {
       const hKeep = IV['1H'].keep, hFrom = Math.max(from, now - hKeep + DAY);
       rows = hFrom < to ? merge(await rawRange(P, '60m', hFrom, to, live, ttl, hKeep), dayKey) : [];
       if (from < hFrom) {   // older than Yahoo's 1h history: its daily bars, each close = the next day's open

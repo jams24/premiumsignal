@@ -16,7 +16,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const { fp, pct, esc, coin, fv, ic, phone, hexA, nowT, fetchSpan, api, TF, RES, bucket, nextB, smcOpt, MIN, HOUR, tshort, WEEK,
-    fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA, volOK, fxVolTip, FXFUT } = RD.util;
+    fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA, volOK, fxVolTip, FXFUT, fxVolTag } = RD.util;
   const U = RD.U, R = RD.R, S = RD.S, COL = RD.COL, chartEl = RD.chartEl, PAINT = RD.paint, TLF = RD.TLF;
   const btn = $('[data-act="cmp"]');
   const C = Object.assign({ on: false, sym: 'ETHUSDT', tf: '', smc: true, ind: null }, RD.store.get('rd-cmp-v1', {}),
@@ -266,7 +266,7 @@
         const clock = nowT(), b0 = bucket(clock, tf);
         const hist = await api(C.ex).klines(C.sym, tf, { end: b0 - 1, limit: 1000 });
         if (g !== C.gen) return;
-        C.hist = hist.filter(k => k[0] < b0); C.bars = C.hist.slice(); C.fine = []; C.fi = 0; C.b0 = b0; C.bufEnd = b0; C.res = RD.util.resOf ? RD.util.resOf(tf, C.ex) : RES[tf]; C.fetching = null; C.clock = b0;
+        C.hist = hist.filter(k => k[0] < b0); C.bars = C.hist.slice(); C.fine = []; C.fi = 0; C.b0 = b0; C.bufEnd = b0; C.res = RD.util.resOf ? RD.util.resOf(tf, C.ex) : RES[tf]; if (C.ex === 'fx' && C.res === '1H' && tf !== '1H' && tf !== '4H' && clock < Date.now() - 700 * 864e5) C.res = '1D'; C.fetching = null; C.clock = b0;   // the FX feed keeps 1H 2 years: older days play daily candles
         await feed(clock + 120 * TF[C.res].ms, g);
         if (g !== C.gen) return;
         reveal(clock, true);
@@ -475,7 +475,7 @@
         const nb = C.TL.filter(l => l.liveBrk != null).length, ht = C.TL.filter(l => l.htf).length;
         bits.push(`<span>Trend lines drawn <b>${esc(tshort(C.TL.at))}</b>${ht ? ` · +${ht} higher tf` : ''}${nb ? ` · ${nb} broken since` : ''} <button type="button" class="cmp-lb" data-cx="tlredraw" title="Draw the lines again from the latest closed candles">Redraw now</button></span>`);
       }
-      if (I.vol && volOK(C.ex, C.sym)) { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span${C.ex === 'fx' ? ` title="${esc(fxVolTip(C.sym))}"` : ''}>Vol${C.ex === 'fx' ? ` <em class="lg-fx">CME ${FXFUT[C.sym] || (RD.util.FXIDX || {})[C.sym]}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
+      if (I.vol && volOK(C.ex, C.sym)) { const bi = C.bars.indexOf(b), av = bi >= 0 ? volAvg(bi, false) : null, x = av > 0 ? b[5] / av : null; bits.push(`<span${C.ex === 'fx' ? ` title="${esc(fxVolTip(C.sym))}"` : ''}>Vol${C.ex === 'fx' ? ` <em class="lg-fx">${fxVolTag(C.sym)}</em>` : ''} <b>${fv(b[5])}</b>${x != null ? ` · <b class="${x >= 2 ? 'warn' : ''}">${x.toFixed(1)}×</b> avg` : ''}</span>`); }
       if (I.of) { const h = OFc.legend(b); if (h) bits.push(h); }
       if (I.rsi && RSIc) { const h = RSIc.legend(b); if (h) bits.push(h); }
       if (I.bt) bits.push(BTc.legend());
