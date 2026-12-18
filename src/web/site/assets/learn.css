@@ -159,6 +159,7 @@
   font-size: 14.5px; line-height: 1.5; color: var(--text-2); }
 .sub ol.notes button:hover { background: var(--panel-2); color: var(--text); }
 .sub ol.notes button .k { font: 500 12px/1.9 var(--mono); color: var(--muted); }
+.sub ol.notes.wide button { grid-template-columns: 7.4em 1fr; }
 .sub ol.notes button.on { background: var(--panel-2); color: var(--text); box-shadow: inset 2px 0 0 var(--primary); }
 @media (max-width: 520px) { .figure .counter { min-width: 0; text-align: left; } .sub ol.notes button { grid-template-columns: 3.8em 1fr; } }
 
@@ -325,6 +326,20 @@
 .figure svg .l-vpoc2 { stroke: color-mix(in oklab, var(--vp-poc) 75%, transparent); stroke-width: 1.2; stroke-dasharray: 6 4; fill: none; }
 .figure svg text.t-va { fill: var(--text-2); font: 500 10.5px var(--mono); } .figure svg text.t-vpoc { fill: var(--vp-poc); font: 500 10.5px var(--mono); }
 .figure svg text.t-vrph { fill: var(--text-2); font: 600 10.5px var(--mono); }
+/* the desk's daily profile (Indicators → Volume profile, Each day): buy / sell rows, pink POC, dashed value area; yesterday's carried as pPOC / pVAH / pVAL */
+:root { --dv-poc: #e879f9; } :root[data-theme="light"] { --dv-poc: #c026d3; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --dv-poc: #c026d3; } }
+.figure svg .dv-buy { fill: color-mix(in oklab, var(--up) 24%, transparent); } .figure svg .dv-buy.in { fill: color-mix(in oklab, var(--up) 52%, transparent); }
+.figure svg .dv-sell { fill: color-mix(in oklab, var(--down) 24%, transparent); } .figure svg .dv-sell.in { fill: color-mix(in oklab, var(--down) 52%, transparent); }
+.figure svg .dv-tot { fill: color-mix(in oklab, var(--muted) 30%, transparent); } .figure svg .dv-tot.in { fill: color-mix(in oklab, var(--muted) 58%, transparent); }
+.figure svg .l-dpoc { stroke: var(--dv-poc); stroke-width: 1.5; fill: none; }
+.figure svg .l-dva { stroke: color-mix(in oklab, var(--muted) 75%, transparent); stroke-width: 1; stroke-dasharray: 3 3; fill: none; }
+.figure svg .l-ppoc { stroke: color-mix(in oklab, var(--dv-poc) 85%, transparent); stroke-width: 1.25; stroke-dasharray: 6 4; fill: none; }
+.figure svg .l-pva { stroke: color-mix(in oklab, var(--muted) 80%, transparent); stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
+.figure svg text.t-ppoc, .figure svg text.t-dpoc { fill: var(--dv-poc); font: 600 10px var(--mono); }
+.figure svg text.t-pva, .figure svg text.t-dva { fill: var(--text-2); font: 600 10px var(--mono); }
+.sw-dbuy { background: color-mix(in oklab, var(--up) 55%, transparent); } .sw-dsell { background: color-mix(in oklab, var(--down) 55%, transparent); }
+.sw-dpoc { height: 3px; background: var(--dv-poc); vertical-align: 2px; } .sw-dva { height: 0; border-top: 2px dashed var(--muted); background: none; vertical-align: 3px; }
 .figure svg .pane-sep { stroke: var(--line-strong); stroke-width: 1; }
 .figure svg .dl-up { fill: color-mix(in oklab, var(--up) 48%, transparent); } .figure svg .dl-up.big { fill: var(--up); }
 .figure svg .dl-dn { fill: color-mix(in oklab, var(--down) 48%, transparent); } .figure svg .dl-dn.big { fill: var(--down); }

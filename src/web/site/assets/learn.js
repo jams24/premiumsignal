@@ -73,13 +73,13 @@
     (S.fit ? C.slice(0, n) : C).forEach(k => { lo = Math.min(lo, k[2]); hi = Math.max(hi, k[1]); });
     (S.ann || []).filter(a => !S.fit || ((a.at ?? 0) <= n - 1 && (!a.post || post))).forEach(a => { for (const v of [a.y, a.y0, a.y1, a.stop, a.tp, a.tp2]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
-    const slot = (W - padL - padR) / N, X = i => padL + slot * (i + 0.5), Y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
+    const slot = (W - padL - padR) / (N + (S.slotsR || 0)), X = i => padL + slot * (i + 0.5), Y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
     const svg = mk('svg', { viewBox: `0 0 ${W} ${HH}`, width: W, height: HH, role: 'img', 'aria-label': S.aria || '' });
     if (S.hl && S.hl !== 'all') svg.setAttribute('class', 'hl hl-' + S.hl);   // the colour key: one part of the profile lit, the rest dimmed
     const tk = ticks(lo, hi, 5);
     tk.out.forEach(v => { mk('line', { x1: padL, x2: W - padR + 4, y1: Y(v), y2: Y(v), class: 'grid' }, svg); txt(svg, W - padR + 8, Y(v) + 3.5, v.toFixed(tk.dec), 'ax'); });
-    const every = S.xEvery || 5;
-    for (let i = 0; i < N; i += every) txt(svg, X(i), HH - 7, S.times ? S.times[i] : String(i + 1), 'ax', 'middle');
+    let every = S.xEvery || 5; while (slot * every < 44 && every < N) every *= 2;
+    for (let i = 0; i < N; i += every) { const xi = X(i), st = xi < 18; txt(svg, st ? 2 : xi, HH - 7, S.times ? S.times[i] : String(i + 1), 'ax', st ? 'start' : 'middle'); }   // the first label never clipped at the left edge
 
     const seen = a => (a.at ?? 0) <= n - 1 && (!a.post || post);
     const xEnd = (i0, i1) => X(Math.max(i0, Math.min(i1 ?? N - 1, n - 1))) + slot / 2;
@@ -140,6 +140,24 @@
         }
       }
       a._F = F; a._g = { x0, x1, wMax, dW, rowY, i1 }; vrps.push(a);
+    }
+    // the desk's daily profile (Indicators → Volume profile, Range: Each day): one per day from its first candle, rows rightwards,
+    // each split into market buys (green) and sells (red), stronger inside the value area; the POC across the day, VAH / VAL
+    // dashed. carry: once the day is over, its POC / VAH / VAL run on across the next day as pPOC / pVAH / pVAL (labelled at the
+    // right edge). dev: the newest day's dPOC / dVAH / dVAL beside its last candle (they move until the day ends).
+    const dvps = [];
+    for (const a of anns.filter(a => a.type === 'dvp')) {
+      const i1 = Math.min(a.i1, n - 1); a._F = null; if (i1 < a.i0) continue;
+      const F = vrpCalc(C, FL, a.i0, i1, a.rows || 24); if (!F) continue;
+      const g = mk('g', { class: 'dvp' }, svg), x0 = X(a.i0) - slot / 2, x1 = X(i1) + slot / 2, wMax = Math.max(16, Math.min((x1 - x0) * 0.45, 220));
+      for (let r = 0; r < F.R; r++) {
+        if (!F.tot[r]) continue;
+        const ya = Y(F.lo + (r + 1) * F.w), yb = Y(F.lo + r * F.w), h = yb - ya, y = ya + (h > 3 ? 0.5 : 0), hh = Math.max(1, h > 3 ? h - 1 : h);
+        const w = wMax * F.tot[r] / F.max, va = r >= F.dn && r <= F.up ? ' in' : '';
+        if (F.split) { const wb = w * F.buy[r] / F.tot[r]; mk('rect', { x: x0, y, width: wb, height: hh, class: 'dv-buy' + va }, g); mk('rect', { x: x0 + wb, y, width: Math.max(0, w - wb), height: hh, class: 'dv-sell' + va }, g); }
+        else mk('rect', { x: x0, y, width: w, height: hh, class: 'dv-tot' + va }, g);
+      }
+      a._F = F; a._x = [x0, x1]; dvps.push(a);
     }
     const bw = Math.max(2, Math.min(14, slot * 0.62));
     // order flow pane: one delta bar per candle (green = more market buys, red = more market sells, bright = at least twice the
@@ -218,6 +236,28 @@
         let head = F.split ? `${F.shape}-shape · POC ${F.pocP.toFixed(d)} · Δ ${fdel(dl)} · ${pc}` : `${F.shape}-shape · POC ${F.pocP.toFixed(d)}`;
         if (head.length * 6.5 > x1 - x0 + 50) head = F.split ? (W < 480 ? `${F.shape} · Δ ${fdel(dl)}` : `${F.shape}-shape · Δ ${fdel(dl)} · ${pc}`) : `${F.shape} · POC ${F.pocP.toFixed(d)}`;
         txt(g, x0 + 2, Y(F.hi) - 7, head, 't-vrph p-shape');
+      }
+    }
+    const taken = [];   // label boxes, so a developing label never sits on yesterday's
+    for (const a of dvps) {
+      const F = a._F, [x0, x1] = a._x, g = mk('g', { class: 'dvp' }, svg), xR = W - padR + 2, done = n - 1 > a.i1;
+      mk('line', { x1: x0, x2: x1, y1: Y(F.pocP), y2: Y(F.pocP), class: 'l-dpoc' }, g);
+      for (const p of [F.vah, F.val]) mk('line', { x1: x0, x2: x1, y1: Y(p), y2: Y(p), class: 'l-dva' }, g);
+      if (a.carry && done) {
+        const xs = X(a.i1 + 1) - slot / 2;
+        for (const [p, nm, lc, tc] of [[F.vah, 'pVAH', 'l-pva', 't-pva'], [F.pocP, 'pPOC', 'l-ppoc', 't-ppoc'], [F.val, 'pVAL', 'l-pva', 't-pva']]) {
+          const y = Y(p), s2 = W < 600 ? nm : `${nm} ${p.toFixed(d)}`;
+          mk('line', { x1: xs, x2: xR, y1: y, y2: y, class: lc }, g);
+          txt(g, xR - 3, y - 5, s2, tc, 'end'); taken.push([xR - 3 - s2.length * 6.4, xR, y - 14, y - 3]);
+        }
+      }
+      if (a.dev && !done && W >= 420) {
+        const xl = Math.min(x1 + 4, xR - 34);
+        for (const [p, nm, tc] of [[F.vah, 'dVAH', 't-dva'], [F.pocP, 'dPOC', 't-dpoc'], [F.val, 'dVAL', 't-dva']]) {
+          const y = Y(p) + 3.5, bx = [xl, xl + 28, y - 9, y + 1];
+          if (taken.some(t => bx[0] < t[1] && bx[1] > t[0] && bx[2] < t[3] && bx[3] > t[2])) continue;
+          txt(g, xl, y, nm, tc); taken.push(bx);
+        }
       }
     }
     for (const a of anns.filter(a => a.type === 'bub')) {   // big trades: one market order each, green = bought at the offer, red = sold at the bid
@@ -808,6 +848,39 @@
       { at: 47, t: '…and range 4 builds lower: POC 105.02, under range 3’s value area. Value stepped down, so the up-trend in value is broken. No more longs until a new base builds and breaks up again.' },
     ],
   };
+  // the daily profile: yesterday's value carried across today (made-up hourly candles, two UTC days)
+  {
+    const D1 = [100.6, 100.9, 101.3, 101.0, 101.6, 102.1, 101.8, 102.4, 102.9, 102.5, 102.2, 102.6, 102.3, 102.0, 102.4, 102.1, 101.7, 102.0, 102.5, 102.2, 102.6, 103.0, 103.3, 103.6];
+    const D2 = [103.9, 104.2, 104.0, 103.5, 102.9, 102.7, 102.6, 102.5, 102.2, 102.0, 101.7, 101.9, 101.5, 101.2, 101.6, 101.9, 101.7, 102.1, 101.9, 102.2, 102.0, 101.8, 102.1, 101.9];
+    const V = [0.9, 1.0, 1.1, 0.9, 1.1, 1.3, 1.2, 1.4, 1.3, 1.4, 1.5, 1.4, 1.6, 1.5, 1.4, 1.5, 1.2, 1.3, 1.4, 1.2, 1.1, 1.0, 1.1, 1.0,
+      1.6, 1.8, 1.7, 1.9, 1.5, 1.3, 1.1, 1.2, 1.3, 1.4, 1.5, 1.4, 1.6, 1.5, 1.4, 1.5, 1.3, 1.2, 1.3, 1.2, 1.1, 1.0, 1.0, 0.9];
+    const CL = D1.concat(D2), BS = CL.map((c, i) => (c >= (i ? CL[i - 1] : 100.3) ? (i < 24 ? 0.58 : 0.57) : (i < 24 ? 0.44 : 0.43)));
+    L.dayprof = {
+      aria: 'Two days of hourly candles with a daily volume profile each. Yesterday’s POC and value area carry across today; today opens above them, fails, comes back inside and rotates down to yesterday’s value area low',
+      candles: gen(CL, { seed: 7, wick: 0.0026, H: { 25: 104.45 } }), flow: vk(V, BS),
+      times: HRS(0, 48), labs: HRS(0, 48).map((t, i) => (i < 24 ? 'Yday ' : 'Today ') + t), xEvery: 6, slotsR: 6, speed: 460, digits: 2,
+      ann: [
+        { type: 'dvp', i0: 0, i1: 23, rows: 24, carry: true, dev: true },
+        { type: 'dvp', i0: 24, i1: 47, rows: 24, dev: true, at: 24 },
+        { type: 'vline', i: 24, cls: 'mor', label: '00:00 UTC · a new day', labelS: '00:00 UTC', at: 24 },
+        { type: 'mark', i: 25, y: 104.45, cls: 'sweep', label: 'Look above pVAH', at: 25 },
+        { type: 'mark', i: 30, y: 102.6, cls: 'struct', label: '2nd close back inside', pos: 'below', at: 30, minW: 560 },
+        { type: 'mark', i: 34, y: 101.53, cls: 'tp', label: 'pVAL reached', pos: 'below', at: 34 },
+      ],
+      notes: [
+        { at: 6, t: 'Yesterday, hour by hour. The desk draws one profile per UTC day from its first candle: green = market buys at that price, red = market sells, the brighter rows = the value area (70% of the day’s volume), the pink line = the POC, dashed = VAH and VAL.' },
+        { at: 23, t: 'Yesterday is done: POC 102.22, value area 101.57–102.72. It closed at 103.60, above its own value: a late push up.' },
+        { at: 24, t: 'A new day at 00:00 UTC. Yesterday’s POC and value area carry on across today as dashed lines: pPOC, pVAH, pVAL. Today opens at 103.60, above yesterday’s value.' },
+        { at: 25, t: 'Buyers try higher, to 104.45. Today’s own profile starts building beside its candles, labelled dPOC / dVAH / dVAL (d = developing: they move with every candle).' },
+        { at: 28, t: 'No follow-through: a close at 102.90, just above pVAH 102.72.' },
+        { at: 30, t: 'Two closes back inside yesterday’s value (102.70, 102.60). On the desk you would count two 30-minute periods. The look above failed: the textbook read is a rotation through pPOC to the other side, pVAL.' },
+        { at: 32, t: 'Through pPOC 102.22, yesterday’s fairest price.' },
+        { at: 34, t: 'pVAL 101.57 reached: price crossed the whole of yesterday’s value. Books call this the “80% rule” and claim it happens 8 times in 10. We have not tested that number; see what we have tested below.' },
+        { at: 39, t: 'Watch dPOC: it sat up near 104 all morning because the early hours were the busiest. Only now, after 16 hours, does the afternoon’s trading outweigh them and dPOC drops to 101.46. Early in the day the developing levels say little.' },
+        { at: 47, t: 'Day over: today’s POC 101.75, value area 101.24–102.99, overlapping yesterday’s and a little lower: balance, drifting down. Tomorrow these become the new pPOC / pVAH / pVAL.' },
+      ],
+    };
+  }
   L.ofread = {
     aria: 'Order flow: heavy selling into a low that is absorbed, buyers taking over, then buying absorbed at the top',
     candles: gen([102.4, 101.6, 100.9, 101.8, 102.5, 102.9, 102.3, 101.9, 101.4, 101.6, 101.1, 100.9, 101.2, 100.95, 101.05, 100.98, 101.1, 101.15, 101.9, 102.3, 102.1, 102.7, 103.1, 102.9, 103.4, 103.7, 103.9, 103.8, 104.1, 104.2, 104.0, 103.4, 102.9, 102.6],
@@ -849,8 +922,8 @@
       </div>
       <p class="caption" aria-live="polite"></p>`;
     sec.appendChild(fig);
-    const ol = document.createElement('ol'); ol.className = 'notes'; sec.appendChild(ol);
-    const lab = i => S.times ? S.times[i] : 'C' + (i + 1);
+    const ol = document.createElement('ol'); ol.className = 'notes' + (S.labs ? ' wide' : ''); sec.appendChild(ol);
+    const lab = i => S.labs ? S.labs[i] : S.times ? S.times[i] : 'C' + (i + 1);
     S.notes.forEach(nt => { const li = document.createElement('li'); li.innerHTML = `<button type="button"><span class="k">${lab(nt.at)}</span><span></span></button>`; li.querySelector('span:last-child').textContent = nt.t; li.firstChild.onclick = () => { stop(); n = nt.at + 1; render(); }; ol.appendChild(li); });
     const host = fig.querySelector('.chart'), range = fig.querySelector('input'), counter = fig.querySelector('.counter'), cap = fig.querySelector('.caption'), playBtn = fig.querySelector('[data-a=play]');
     let n = N, timer = null;

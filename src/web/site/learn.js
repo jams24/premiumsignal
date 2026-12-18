@@ -20,7 +20,7 @@ const TRACKS = [
   { key: 'basics', title: 'Chart basics', icon: 'chart-candlestick', blurb: 'Candles, trends and the one rule that keeps you in the game: size every trade from its stop.' },
   { key: 'candles', title: 'Candlestick patterns', icon: 'layers', blurb: 'Hammers, engulfings, stars and soldiers: what each one says, how to enter, a trainer on real charts — and how 63,000 real trades from them did against random entries.' },
   { key: 'smc', title: 'Smart money concepts', icon: 'crosshair', blurb: 'Liquidity, sweeps, order blocks, premium and discount — watched candle by candle, then drilled. Ends with what our backtests found.' },
-  { key: 'flow', title: 'Volume profile & order flow', icon: 'vp-range', blurb: 'Every colour of the desk’s range profile and order flow, reading the trend from where volume moves, and the VAH retest entry — watched candle by candle, then practised on real charts.' },
+  { key: 'flow', title: 'Volume profile & order flow', icon: 'vp-range', blurb: 'Every colour of the desk’s range profile, the daily profile with yesterday’s value carried across today, order flow, reading the trend from where volume moves, and the VAH retest entry — watched candle by candle, then practised on real charts.' },
   { key: 'nyo', title: 'Our strategy: the New York open', icon: 'clock', blurb: 'Our own BTC plan: read yesterday’s high and the morning’s volume profile, then sell the 08:00 open or buy the POC. Every rule, the timeframes, and the test with its wins and losses.' },
   { key: 'derivs', title: 'Derivatives & on-chain', icon: 'activity', blurb: 'Open interest, funding, squeezes, long/short ratios and whale wallet flows: the data behind a move.' },
   { key: 'desk', title: 'Desk notes', icon: 'shield', admin: true, blurb: 'Our bot’s own trades and test results. Visible to admins only.' },
@@ -457,7 +457,7 @@ ${table(['Shape', 'The desk’s rule', 'What it says'], [
   ['<b>P</b>', 'POC in the top 40% of the range and at least 55% of the volume in its upper half', 'Buyers accepted higher prices. After a rise that is strength: the market is holding its gains.'],
   ['<b>b</b>', 'POC in the bottom 40% and at most 45% of the volume in the upper half', 'Sellers accepted lower prices. After a fall it is weakness; after a rise, a warning.'],
   ['<b>D</b>', 'Anything else', 'Balance: two-sided trade around the middle. Expect rotation between VAH and VAL.']])}
-${callout('muted', 'The other profile on the desk', '<p>Indicators → Volume profile is a separate, automatic profile (the candles in view, or one per day) with its own colours: each row split into green buys and red sells, and a pink POC. Its Classic colours (grey rows, red POC, blue VAH / VAL) match the value-area traders’ charts. The V tool on this page is the one from the order-flow video.</p>')}`,
+${callout('muted', 'The other profile on the desk', '<p>Indicators → Volume profile is a separate, automatic profile (the candles in view, or one per day) with its own colours: each row split into green buys and red sells, and a pink POC. Its Classic colours (grey rows, red POC, blue VAH / VAL) match the value-area traders’ charts. The V tool on this page is the one from the order-flow video. The daily one has its own lesson: <a href="/learn/daily-profile">The daily profile</a>.</p>')}`,
     keys: ['Orange = the 70% value area, grey = outside it, rose = POC, white lines = VAH and VAL.', 'Green / purple bars left of the box = market buys / sells at each price; bright = a cluster (2× the average row).', 'P = volume high in the range (buyers holding), b = volume low (sellers holding), D = balance.', 'The grey bands carried to the right are where to watch for the retest.'],
     quiz: [
       { q: 'What do the orange rows show?', o: ['The prices where most market buys happened', 'The value area: the prices holding 70% of the range’s volume', 'The prices the range touched only once'], a: 1, why: 'Orange = the value area, grown from the POC until it holds 70% of the volume.' },
@@ -466,6 +466,67 @@ ${callout('muted', 'The other profile on the desk', '<p>Indicators → Volume pr
       { q: 'After a break out of the range, where do you watch for the retest?', o: ['Only at the POC', 'In the grey bands: VAH / VAL carried to the right', 'At the range’s first candle'], a: 1, why: 'The bands are the value area’s edges, carried forward so you can see them when price comes back.' },
     ],
     practice: 'On the desk, open BTC 15m, find a pause after a move, press V and drag across it. Say the shape and the delta out loud before you read the header.' },
+
+  { slug: 'daily-profile', track: 'flow', title: 'The daily profile: yesterday’s value and today’s', mins: 8, tags: ['Replay', 'Quiz'],
+    sum: 'Indicators → Volume profile, Each day: one profile per UTC day, yesterday’s POC and value area carried across today (pPOC, pVAH, pVAL), today’s developing levels (dPOC, dVAH, dVAL), volume or time (TPO), and how to read today against yesterday.',
+    body: `<p>The range tool in the last lesson profiles a stretch <i>you</i> pick. The desk also has an automatic one: <b>Indicators → Volume profile</b>. Set to <b>Each day</b>, it draws a profile for every UTC day — the session profile value-area traders work from — and it can carry <b>yesterday’s</b> levels across today.</p>
+<h2>Turning it on</h2>
+<ol class="steps"><li>Open <b>Indicators</b> and tick <b>Volume profile</b>.</li>
+<li><b>Range: Each day</b> draws one profile per UTC day, from its 00:00 UTC candle. It needs a 1H chart or lower; 15m and 30m are the usual choice. (<b>Candles in view</b> instead profiles whatever is on screen, against the right edge.)</li>
+<li><b>Colours: Buy / sell</b> splits every row into market buys and market sells. <b>Classic</b> is the TradingView look: grey rows, a red POC, blue VAH and VAL.</li>
+<li><b>Yesterday: Volume</b> or <b>Time (TPO)</b> carries yesterday’s POC and value area across today. <b>Off</b> hides them.</li></ol>
+<h2>Every mark</h2>
+${table(['On the chart', 'Means'], [
+  ['<i class="sw sw-dbuy"></i><i class="sw sw-dsell"></i> Green and red rows from the day’s first candle', 'The volume at each price that day, split into market buys (green) and market sells (red). Brighter rows are inside the value area, faint ones outside it.'],
+  ['<i class="sw sw-dpoc"></i> Pink line across the day', 'The day’s <b>POC</b>: the price with the most volume. Red in Classic.'],
+  ['<i class="sw sw-dva"></i> Dashed lines across the day', 'The day’s <b>VAH</b> and <b>VAL</b>: the edges of the value area, the 70% of its volume around the POC. Solid blue in Classic.'],
+  ['<b>pPOC · pVAH · pVAL</b>, dashed across today', 'Yesterday’s POC and value area, labelled at the right edge. <i>p</i> = previous. “TPO” after the number = the time version.'],
+  ['<b>dPOC · dVAH · dVAL</b>, beside today’s profile', 'Today’s levels so far. <i>d</i> = developing: they move with every candle until 00:00 UTC.'],
+  ['The legend, top left', '<span class="mono">POC · VA · 18 Dec · yday POC · VA … TPO</span>: today’s numbers, then yesterday’s.'],
+  ['▲ pPOC or ▼ pPOC at an edge', 'Yesterday’s POC is above or below the part of the chart on screen.']])}
+${replay('dayprof', '<b>Example</b> · Yesterday’s value carried across today: a look above that fails and rotates to the other side (made-up hourly candles)')}
+<h2>Volume or time (TPO)?</h2>
+${table(['', 'Volume', 'Time (TPO)'], [
+  ['Counts', 'How much traded at each price', 'How long price spent at each price: every 30-minute period marks each price it touched'],
+  ['Built from', 'Yesterday’s 5-minute candles', 'The same candles, grouped into 30-minute periods'],
+  ['Differs when', 'A fast, heavy move: a lot of volume in little time', 'A slow drift on thin volume: a lot of time, little trading'],
+  ['BTC, 17 Dec 2026', 'POC 45,075.3 · VA 44,772.7–45,930.6', 'POC 45,128.0 · VA 44,772.7–45,904.3']])}
+<p>On most days the two land within a few ticks of each other, as on 17 Dec. Pick one and stay with it. The value-area trader whose chart this copies uses time (TPO) for yesterday and volume for each day.</p>
+<h2>Reading today against yesterday</h2>
+${table(['Where today trades', 'The textbook read', 'What to watch'], [
+  ['Opens <b>inside</b> yesterday’s value', R('Balance', 'mix'), 'Rotation between pVAL and pVAH, with pPOC in the middle. A trade in the middle of value is a coin flip.'],
+  ['Opens <b>above pVAH</b> and stays above', R('Buyers in control', 'pos'), 'pVAH is the floor to hold. Today’s value should build higher: dPOC above pVAH by the afternoon.'],
+  ['Opens above, then comes back <b>inside</b> for two 30-minute periods', R('Failed auction', 'neg'), 'The textbook “80% rule”: price crosses yesterday’s value to pVAL. We have not tested it.'],
+  ['Opens <b>below pVAL</b> and stays below', R('Sellers in control', 'neg'), 'pVAL is the ceiling. Today’s value should build lower.'],
+  ['Opens below, then comes back inside for two periods', R('Failed auction', 'pos'), 'The mirror: a crossing up to pVAH.']])}
+<p>Then compare the two days’ value: <b>dPOC above pVAH</b> = value moved up, <b>overlapping</b> = balance, <b>dPOC below pVAL</b> = value moved down. It is the idea of <a href="/learn/value-trend">Trend from value</a>, one day at a time.</p>
+<h2>A real day: BTC, 18 Dec 2026</h2>
+<p>Yesterday’s levels (TPO): pVAH 45,904.3 · pPOC 45,128.0 · pVAL 44,772.7. Binance BTCUSDT, 30-minute closes, UTC.</p>
+${table(['Time', 'What price did', 'The read'], [
+  ['00:00', 'Opens at 44,820.2, just inside yesterday’s value', 'Balance'],
+  ['02:00', 'Closes below pVAL; 44,316 by 02:30', 'Sellers in control while it stays below'],
+  ['05:30–07:30', 'Five 30-minute closes back inside', 'Back inside: the read says rotate up to pVAH…'],
+  ['08:00–13:36', '…instead it drops back below and on to 43,780', R('The read failed', 'neg')],
+  ['15:00, 15:30', 'Two closes back inside, after a burst of buying at 14:44', 'Back inside again'],
+  ['16:30', 'Reaches pVAH: high 45,947.2', R('The read worked', 'pos')]])}
+<p>The same read twice in one day: once it failed, once it worked. And today’s own value sat below yesterday’s all day (dPOC about 44,530 in the afternoon), so value moved <i>down</i> even though price finished the afternoon near pVAH. One day proves nothing either way; that is why we test.</p>
+<h2>What our tests say</h2>
+${table(['Idea', 'Data', 'Result after fees'], [
+  ['Fade the edge of today’s developing value area (dVAH / dVAL), far target', '8 coins, 1m, Jan 2023 – Nov 2026', R('−0.19R a trade; beats random by 0.06R, ≈ −0.01R before fees', 'neg')],
+  ['“Lose the dVA and price tests today’s low”', '8 coins, 1m, Jan 2023 – Nov 2026', R('the low was reached 35% of the time vs 38% from random moments', 'neg')],
+  ['Rejected at yesterday’s POC (pPOC)', '8 coins, 1m, Jan 2023 – Nov 2026', R('≈ random (−0.02R)', 'neg')],
+  ['Failed breakdown below a day’s value, long at its POC', '8 coins, Jan 2023 – Aug 2026, 1,354 trades', R('−$1,147 (random −$1,094)', 'neg')],
+  ['Break out of a tight day, buy the retest of its edge', '8 coins, Jan 2023 – Aug 2026, 209 trades', R('−$395', 'neg')]])}
+${callout('info', 'So why use it?', '<p>As a map. Yesterday’s value shows where the market agreed; today’s shows whether it still agrees. Use it to tell balance days from trend days and to stay out of the middle of value. Don’t treat a touch of pPOC, pVAH or pVAL as an entry on its own: none of the rules built on them beat random entries after fees.</p>')}
+<p class="muted">R is the amount risked: −0.19R means losing 19 cents per dollar risked, on average. All tests include exchange fees.</p>`,
+    keys: ['Each day = one profile per UTC day (1H charts and below). Yesterday carries its POC and value area across today as pPOC / pVAH / pVAL.', 'd = developing: dPOC, dVAH and dVAL move until 00:00 UTC and say little early in the day.', 'Inside yesterday’s value = balance; accepted outside it = that side in control; outside then back inside = a failed auction.', 'Volume counts trading at each price, TPO counts time. They usually agree.', 'No rule built on these levels beat random entries after fees in our tests.'],
+    quiz: [
+      { q: 'What is pVAH?', o: ['Today’s highest price', 'Yesterday’s value area high, carried across today', 'Today’s developing value area high'], a: 1, why: 'p = previous: yesterday’s VAH, drawn across today as a dashed line.' },
+      { q: 'At 03:00 UTC the dPOC sits near the day’s high. How much does that tell you?', o: ['A lot: a POC is fixed once it forms', 'Little: it is still developing, with only three hours of trading in it', 'That the day will close at its high'], a: 1, why: 'd = developing. In the example the dPOC sat near 104 for 16 hours, then dropped 2.5 points in one candle.' },
+      { q: 'Today opened above pVAH, then closed two 30-minute periods back inside yesterday’s value. The textbook read is…', o: ['Buyers in control: buy at pVAH', 'A failed auction: a rotation through pPOC towards pVAL', 'Nothing: only the POC matters'], a: 1, why: 'Back inside value after a look above = the move up was rejected. Books say price tends to cross to the other side (the “80% rule”, which we have not tested).' },
+      { q: 'A day’s volume profile and TPO profile differ most when…', o: ['Price drifted slowly on thin volume, or a fast heavy burst went through', 'Never: they are the same thing', 'Only at weekends'], a: 0, why: 'Volume counts trading, TPO counts time. A slow, thin drift adds time but little volume; a fast, heavy burst adds volume but little time.' },
+    ],
+    practice: 'On the desk open BTC 30m, tick Volume profile, set Range to Each day and Yesterday to Time (TPO). For the last five days, note where each day opened against yesterday’s value (inside, above or below) and whether it crossed it. Then do 20 more in Replay before you trust the read.' },
 
   { slug: 'order-flow-colours', track: 'flow', title: 'Order flow: delta, CVD, numbers, bubbles, absorption', mins: 7, tags: ['Replay', 'Quiz'],
     sum: 'Who is pushing and is it working? Every order-flow colour on the desk, watched through a sell-off that gets absorbed and a top where buyers do.',
@@ -574,6 +635,7 @@ ${widget('vptrain', '')}
     body: `<p>Honest numbers. We have not yet tested this exact setup (trend, P-shape, break, VAH retest with order-flow confirmation). We have tested its pieces and close relatives, and none beat random entries after fees:</p>
 ${table(['Idea', 'Data', 'Result after fees'], [
   ['Break out of a tight one-day balance, buy the retest of its edge, stop at the other edge (the closest relative)', '8 coins, Jan 2023 – Aug 2026, 209 trades', R('−$395', 'neg')],
+  ['A range profile’s VAH, VAL and POC: does price turn back on the first return?', 'BTC (and 7 coins), 1m, hourly and 4-hour ranges, Jan 2023 – Nov 2026', R('turned back 48.7% vs 49.3% at random prices in the range; fading it −0.25 to −0.32R', 'neg')],
   ['Fade the edge of the developing value area', '8 coins, 1m, Jan 2023 – Nov 2026', R('−0.19R a trade (≈ −0.01R before fees)', 'neg')],
   ['Failed breakdown, then long at the profile’s POC', '8 coins, Jan 2023 – Aug 2026, 1,354 trades', R('−$1,147 (random −$1,094)', 'neg')],
   ['The desk’s absorption mark as an entry', '8 coins, 5m, Jan 2023 – Aug 2026', R('−0.39R (random −0.40R)', 'neg')],
