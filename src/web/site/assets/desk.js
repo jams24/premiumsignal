@@ -3164,7 +3164,7 @@
     if (t === 'pen') hint('Pencil: drag on the chart to draw', [['Undo', penUndo], ['Done', () => setTool('cursor')]]);
     else if (t === 'zig') zigHint();
     else if (t === 'wick') { WKTXT = ''; wickHint(); }
-    else if (t === 'vrp') hint('Volume profile: drag across the candles you want (the range after a trend, a day, a swing). It shows the volume at each price, the value area, POC, VAH / VAL and the delta at each price', [['Cancel', () => setTool('cursor')]]);
+    else if (t === 'vrp') hint('Volume profile: drag across the candles you want (the range after a trend, a day, a swing). It shows the volume at each price, the value area, POC, VAH / VAL and the delta at each price', [['Lesson', () => window.open('/learn/volume-profile-colours', '_blank', 'noopener')], ['Cancel', () => setTool('cursor')]]);
     else if (t !== 'cursor' && t !== 'cross') { hint(`${{ trend: 'Trend line', hline: 'Horizontal line', ray: 'Horizontal ray', rect: 'Rectangle', fib: 'Fibonacci', measure: 'Measure', long: 'Long position', short: 'Short position' }[t]}: ${POS.has(t) ? 'tap the chart at the entry price' : ONE.has(t) ? 'tap the chart at the price' : 'drag across the chart, or tap two points'}`, [['Cancel', () => setTool('cursor')]]); }
     else hint();
     if (phone()) root.classList.toggle('tools-open', false);
