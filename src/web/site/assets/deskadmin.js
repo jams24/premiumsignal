@@ -804,10 +804,18 @@
   // ------------------------------------------------------------------ Watchlist → Bot coins
   // Every coin the pump bot signalled in the last 24 h / 3 / 7 days, newest first: what it traded (auto shorts, switch longs /
   // shorts, with the result), what it skipped and why, signals that never said ✅ ENTER, and no-spot pumps it left out.
-  // A coin's row opens its chart (on the signal's exchange); ⏪ replays from that signal.
-  const BC = { days: store.get('rd-adm-bcdays', 3), f: store.get('rd-adm-bcf', 'all'), sigs: [], unposted: [], at: 0, err: null, busy: false, px: {}, pxAt: 0 };
+  // A coin's row opens its chart (on the signal's exchange); ⏪ replays from that signal. Its own sub-tab at the top of the
+  // Watchlist (My coins | 🤖 Bot coins), so a long Watchlist never pushes it out of sight.
+  const BC = { days: store.get('rd-adm-bcdays', 3), f: store.get('rd-adm-bcf', 'all'), sigs: [], unposted: [], at: 0, err: null, busy: false, px: {}, pxAt: 0,
+    sub: store.get('rd-adm-wlsub', 'bot') };
   const bcBox = $('[data-wlbot]');
-  const watchOn = () => { const p = $('[data-pane="watch"]'); return !!p && !p.hidden && (!phone() || !!(p.closest('.dk-side') || {}).classList?.contains('open')); };
+  const watchOn = () => { const p = $('[data-pane="watch"]'); return !!p && !p.hidden && BC.sub === 'bot' && (!phone() || !!(p.closest('.dk-side') || {}).classList?.contains('open')); };
+  function wlSub(v) {
+    BC.sub = v === 'mine' ? 'mine' : 'bot'; store.set('rd-adm-wlsub', BC.sub);
+    $$('[data-wlsub]').forEach(b => { const on = b.dataset.wlsub === BC.sub; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    $$('[data-wlsubpane]').forEach(p => { p.hidden = p.dataset.wlsubpane !== BC.sub; });
+    if (BC.sub === 'bot') { renderBC(); loadBC(); pricesBC(true); }
+  }
   async function loadBC(force) {
     if (!bcBox || BC.busy || (!force && Date.now() - BC.at < 120000)) return;
     BC.busy = true; if (!BC.at) renderBC();
@@ -829,6 +837,7 @@
     const rows = groups.map(g => ({ ...g, list: g.list.filter(bcKeep) })).filter(g => g.list.length);
     const seg = (attr, cur, opts) => `<div class="rx-seg" role="group">${opts.map(([v, l, c]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}${c != null ? ` <b>${c}</b>` : ''}</button>`).join('')}</div>`;
     const period = BC.days === 1 ? '24 hours' : BC.days + ' days';
+    const nb = $('[data-wb-n]'); if (nb) { nb.textContent = n.all; nb.hidden = !BC.at || !n.all; }
     let body;
     if (BC.err && !BC.at) body = `<p class="xbad">${ic('circle-x')} ${esc(BC.err)}</p>`;
     else if (!BC.at) body = '<p class="wl-note"><span class="spin-s"></span> Loading the bot\'s coins…</p>';
@@ -840,8 +849,7 @@
         ${shown.map(s => `<div class="wb-s"><div class="wb-l">${botMark(s)}<button type="button" class="wb-rp" data-wbrp="${s.t}" aria-label="Replay ${esc(base(g.sym))} from this signal" title="Replay from this signal">${ic('rewind')}</button></div><p class="wb-meta">${esc(bcMeta(s))}</p>${s.note ? `<p class="wb-n">${esc(s.note)}</p>` : ''}</div>`).join('')}
         ${more > 0 ? `<p class="wb-more">+${more} earlier signal${more === 1 ? '' : 's'} on ${esc(base(g.sym))}</p>` : ''}</div>`;
     }).join('');
-    bcBox.innerHTML = `<div class="wb-top"><div class="wb-t"><b>Bot coins</b><button type="button" class="dk-ib" data-act="bc-reload" aria-label="Reload the bot's coins" title="Reload">${ic('refresh-cw')}</button></div>
-      <p class="wb-sub">Every pump coin the bot signalled: what it traded, what it skipped and why.</p>
+    bcBox.innerHTML = `<div class="wb-top"><div class="wb-t"><p class="wb-sub">Every pump coin the bot signalled: what it traded, what it skipped and why.</p><button type="button" class="dk-ib" data-act="bc-reload" aria-label="Reload the bot's coins" title="Reload">${ic('refresh-cw')}</button></div>
       <div class="wb-seg">${seg('bcd', BC.days, [[1, '24h'], [3, '3d'], [7, '7d']])}${seg('bcf', BC.f, [['all', 'All', n.all], ['traded', 'Traded', n.traded], ['skipped', 'Skipped', n.skipped]])}</div></div>
       <div class="wb-list">${body}</div>`;
   }
@@ -853,6 +861,7 @@
     renderBC();
   }
   if (bcBox) {
+    $$('[data-wlsub]').forEach(b => b.addEventListener('click', () => wlSub(b.dataset.wlsub)));
     bcBox.addEventListener('click', e => {
       const t = e.target;
       if (t.closest('[data-act="bc-reload"]')) { loadBC(true); return; }
@@ -869,7 +878,7 @@
     RD.on('pane', p => { if (p === 'watch') { renderBC(); loadBC(); pricesBC(true); } });
     RD.on('sym', () => { if (watchOn()) renderBC(); });
     setInterval(() => { if (watchOn() && !document.hidden) { loadBC(); pricesBC(); } }, 15000);
-    renderBC(); if (watchOn()) loadBC();
+    wlSub(BC.sub); loadBC();   // loaded at start too, so the 🤖 Bot coins tab shows its count
   }
 
   // ------------------------------------------------------------------ positioning for the coin on the chart

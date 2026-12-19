@@ -237,7 +237,9 @@ function desk(who, nonce) {
   ${A ? `<section class="dk-pane" data-pane="real" hidden><div class="rx-sub" role="tablist" aria-label="Real money"><button type="button" role="tab" class="on" aria-selected="true" data-rsub="order">Order ticket</button><button type="button" role="tab" aria-selected="false" data-rsub="auto">Auto trade <b data-au-n hidden></b></button></div><div data-rsubpane="order">${realTicket()}</div><div data-rsubpane="auto" hidden><div class="au" data-au aria-live="polite"></div></div></section><section class="dk-pane dk-sigpane" data-pane="sig" hidden><div class="sg-wrap" data-sigs></div></section>` : ''}
   <section class="dk-pane dk-mkpane" data-pane="mkt" hidden><div data-mkt></div></section>
   <section class="dk-pane" data-pane="find" hidden><div data-find></div></section>
-  <section class="dk-pane" data-pane="watch" hidden><div class="wl" data-watch></div><p class="wl-note">Tap ☆ in the coin search to add coins.</p>${A ? '<div class="wb-wrap" data-wlbot></div>' : ''}</section>
+  <section class="dk-pane" data-pane="watch" hidden>${A
+    ? '<div class="rx-sub" role="tablist" aria-label="Watchlist"><button type="button" role="tab" class="on" aria-selected="true" data-wlsub="mine">My coins</button><button type="button" role="tab" aria-selected="false" data-wlsub="bot">🤖 Bot coins <b data-wb-n hidden></b></button></div>'
+    : ''}<div data-wlsubpane="mine"><div class="wl" data-watch></div><p class="wl-note">Tap ☆ in the coin search to add coins.</p></div>${A ? '<div class="wb-wrap" data-wlsubpane="bot" data-wlbot hidden></div>' : ''}</section>
 </aside>
 
 <section class="dk-bottom" data-sheet="pos">
