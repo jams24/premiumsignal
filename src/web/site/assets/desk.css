@@ -1,7 +1,7 @@
 /* ReplayDesk trading terminal (/app). Builds on site.css tokens. Desktop: top bar, drawing tools, chart, trade panel, positions.
    Phone (< 900px): chart full screen, a tab bar, and the panels as bottom sheets. */
 :root { --dk-bg: #0b0e14; --dk-panel: #0f131b; --dk-hover: #171c27; --dk-line: rgba(255,255,255,.075); --tabbar: 58px; }
-:root[data-theme="light"] { --dk-bg: #ffffff; --dk-panel: #f8f9fb; --dk-hover: #eef1f6; --dk-line: rgba(15,23,42,.1); }
+:root[data-theme="light"] { --dk-bg: #ffffff; --dk-panel: #f8f9fb; --dk-hover: #eef1f6; --dk-line: rgba(15,23,42,.1); --ba: #7c3aed; }
 .desk-body { height: 100dvh; overflow: hidden; background: var(--dk-bg); font-size: 13px; overscroll-behavior: none; }
 .dk { display: grid; height: 100dvh; grid-template-columns: 46px minmax(0, 1fr) 320px; grid-template-rows: 46px minmax(0, 1fr) var(--bh, var(--bhu, 220px));
   grid-template-areas: "top top top" "tools chart side" "tools bottom side"; background: var(--dk-bg); }
@@ -1044,6 +1044,47 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .wb-rp:hover { background: var(--dk-hover); color: var(--warn); }
 .wb-meta, .wb-more { font-size: 11px; color: var(--muted); }
 .wb-n { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.4; color: var(--text-2); }
+/* Bot coins → 🔔 alerts */
+.wb-rp + .wb-rp { margin-left: 0; }
+.wb-bl:hover, .wb-bl.on { color: var(--ba, #a78bfa); } .wb-bl.on { background: color-mix(in oklab, var(--ba, #a78bfa) 16%, transparent); }
+.wb-rp .icon, .wb-bell .icon, .wb-abtn .icon { width: 13px; height: 13px; }
+.wb-bell { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border-radius: 4px; background: color-mix(in oklab, var(--ba, #a78bfa) 16%, transparent); color: var(--ba, #a78bfa); font: 600 10px/16px var(--mono); }
+.wb-abtn { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--dk-line); border-radius: 8px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.wb-abtn:hover, .wb-abtn.on { border-color: color-mix(in oklab, var(--ba, #a78bfa) 45%, var(--dk-line)); color: var(--text); }
+.wb-abtn b { padding: 0 6px; border-radius: 99px; background: var(--dk-hover); font: 600 10.5px/17px var(--mono); }
+.wb-abtn em { font-style: normal; font-size: 11px; color: var(--ba, #a78bfa); } .wb-abtn .icon:last-child { margin-left: auto; color: var(--muted); }
+.wb-ap { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--dk-line); border-radius: 10px; background: color-mix(in oklab, var(--ba, #a78bfa) 4%, transparent); }
+.wb-auto { display: grid; gap: 4px; } .wb-auto .mk-sw b { font-size: 12.5px; font-weight: 600; color: var(--text); } .wb-auto .mk-sw span { flex: none; }
+.wb-opts { display: grid; gap: 7px; } .wb-opts.off { opacity: .6; }
+.wb-opt { display: grid; gap: 4px; } .wb-opt > span { font-size: 11px; color: var(--muted); }
+.wb-opt .rx-seg { justify-self: start; max-width: 100%; } .wb-opt .rx-seg button, .wb-al .rx-seg button { height: 24px; padding: 0 7px; font-size: 11.5px; }
+.wb-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-chip { height: 24px; padding: 0 8px; border: 1px solid var(--dk-line); border-radius: 99px; font-size: 11px; color: var(--muted); }
+.wb-chip:hover { color: var(--text); } .wb-chip.on { border-color: color-mix(in oklab, var(--ba, #a78bfa) 55%, transparent); background: color-mix(in oklab, var(--ba, #a78bfa) 14%, transparent); color: var(--text); }
+.wb-alist { display: grid; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--dk-line); }
+.wb-alt { display: flex; align-items: center; gap: 8px; font-size: 12px; } .wb-alt b { font-weight: 600; }
+.wb-lnk { margin-left: auto; font-size: 11px; color: var(--primary); } .wb-lnk:hover { text-decoration: underline; }
+.wb-als { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.wb-als li { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 0 3px 6px; border-radius: 6px; cursor: pointer; }
+.wb-als li:hover { background: var(--dk-hover); } .wb-als li.hit .wb-ai, .wb-als li.out .wb-ai { color: var(--muted); } .wb-als li.hit b { color: var(--up); }
+.wb-ai { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--text-2); overflow-wrap: anywhere; } .wb-ai b { font-weight: 600; color: var(--text); }
+.wb-ai small { display: block; font-size: 10.5px; color: var(--muted); }
+.wb-als .dk-ib { width: 24px; height: 24px; } .wb-als .dk-ib .icon { width: 12px; height: 12px; }
+.wb-foot { font-size: 10.5px; color: var(--muted); }
+.wb-al { display: grid; gap: 7px; margin-top: 4px; padding: 8px; border-radius: 8px; background: var(--dk-hover); cursor: default; }
+.wb-alh { font-size: 12px; font-weight: 600; } .wb-alh span { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.wb-pre { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-pre button { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 7px; border: 1px solid var(--dk-line); border-radius: 7px; background: var(--panel); font-size: 11px; color: var(--text); }
+.wb-pre button:hover:not(:disabled) { border-color: var(--ba, #a78bfa); } .wb-pre button:disabled { opacity: .45; cursor: default; }
+.wb-pre b { font-weight: 600; } .wb-pre .mono { font-size: 10.5px; color: var(--text-2); } .wb-pre i { font-style: normal; font: 600 10px var(--mono); } .wb-pre i.up { color: var(--up); } .wb-pre i.down { color: var(--down); }
+.wb-prow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .wb-prow > span { width: 64px; font-size: 11px; color: var(--muted); }
+.wb-prow button { min-width: 38px; height: 24px; padding: 0 4px; border: 1px solid var(--dk-line); border-radius: 7px; background: var(--panel); font: 600 11px var(--mono); color: var(--text); }
+.wb-prow button:hover:not(:disabled) { border-color: var(--ba, #a78bfa); } .wb-prow button:disabled { opacity: .45; cursor: default; }
+.wb-cust { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wb-cust input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--dk-line); border-radius: 8px; background: var(--dk-bg); color: var(--text); font-size: 12px; }
+.wb-cust.px { flex-wrap: wrap; } .wb-cust.px input { flex: 1 1 100%; }
+.wb-cust input:focus { outline: none; border-color: var(--primary); } .wb-cust .rx-seg { flex: none; } .wb-cust .mk-btn { height: 30px; }
+.wb-keep { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .wb-keep > span { font-size: 11px; color: var(--muted); }
 .sg-clr { margin: 4px 2px 0; font-size: 11.5px; color: var(--muted); }
 .sg-clr .lnk { padding: 0; background: none; color: var(--primary); font-size: 11.5px; text-decoration: underline; text-underline-offset: 2px; }
 .dk-pop label.dk-sub { padding: 4px 8px 4px 30px; font-size: 12px; color: var(--text-2); }   /* an option of the line above (A+ → pause) */

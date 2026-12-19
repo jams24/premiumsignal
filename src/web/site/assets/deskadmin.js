@@ -831,8 +831,164 @@
   const isSkip = s => s.state !== 'traded' && s.state !== 'waiting';
   const bcKeep = s => BC.f === 'all' || (BC.f === 'traded' ? s.state === 'traded' : isSkip(s));
   const bcMeta = s => (s.state === 'unposted' ? 'No-spot pump' : s.kind === 'switch' ? 'Switch ' + s.side : 'Pump short') + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : '') + ' · ' + ago(s.t);
+
+  // ---- Bot coins → 🔔 alerts (the server checks them every minute: src/collectors/botCoinAlerts.js)
+  // A Telegram DM with the desk closed, a toast + chime on an open desk, a dashed line on the coin's chart. Set by hand from a
+  // signal's 🔔 (signal price, pump top, the plan's TP1 / stop, % from the signal or from now, any price, a note, how long it
+  // waits) or by the auto rule on each new coin the bot skips (which kinds, which skip reasons, falls / rises X%, pump top).
+  const BA = { list: [], auto: null, status: null, last: 0, at: 0, err: null, busy: false, open: '', panel: store.get('rd-adm-bapanel', false),
+    keep: store.get('rd-adm-bakeep', 24), from: store.get('rd-adm-bafrom', 'now'), cust: '', note: '' };
+  const BA_STATES = [['skipped', 'Skipped by a rule'], ['noenter', 'No ENTER'], ['unposted', 'Not posted'], ['paper', 'Paper only']];
+  const BA_TAGS = ['BTC pause', 'day off', 'max open', 'daily loss stop', 'spot-led', 'no spot', 'crowd skip', 'squeeze skip', 'WEAK + funding', 'already open',
+    'margin too small', 'exchange refused', 'no sweep', 'sweep missed', 'at the sweep', 'not traded', 'error'];
+  const KEEPS = [[6, '6h'], [24, '24h'], [72, '3d'], [168, '7d'], [720, '30d']];
+  const keepTxt = h => (KEEPS.find(k => k[0] === h) || [0, h + 'h'])[1];
+  const baWaiting = () => { const t = Date.now(); return BA.list.filter(a => !a.fired && !(a.until && a.until <= t)); };
+  const baOn = sym => baWaiting().filter(a => a.sym === sym);
+  const left = t => { const m = Math.max(0, Math.round((t - Date.now()) / MIN)); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd ' + (Math.floor(m / 60) % 24) + 'h'; };
+  const nowPx = sym => { const d = BC.px[sym]; return d && d.px > 0 ? d.px : null; };
+  function baTake(j) {
+    if (!j) return;
+    BA.list = j.alerts || []; BA.auto = j.auto || BA.auto; BA.status = j.status || null; BA.at = Date.now(); BA.err = null;
+    if (BA.last) for (const e of j.events || []) baRing(e);   // the first load only learns where the alerts are up to
+    if (j.last) BA.last = Math.max(BA.last, j.last);
+    RD.syncLines();
+  }
+  async function loadBA() {
+    if (BA.busy) return;
+    BA.busy = true;
+    try { baTake(await call('/api/botalerts' + (BA.last ? '?since=' + BA.last : ''))); } catch (e) { BA.err = e.message; } finally { BA.busy = false; }
+    renderBC();
+  }
+  async function baPost(body, okMsg) {
+    let j = null;
+    try { j = await call('/api/botalerts' + (BA.last ? '?since=' + BA.last : ''), body); baTake(j); if (okMsg) RD.toast(okMsg, 'up'); } catch (e) { RD.toast(e.message, 'down'); loadBA(); }
+    renderBC();
+    return j;
+  }
+  async function baAdd(o) {
+    const j = await baPost({ add: { ...o, until: Date.now() + BA.keep * 3600e3 } }), a = j && j.added;
+    if (a) RD.toast(`🔔 Alert set: ${base(a.sym)} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fmtP(a.p)} (now ${fmtP(a.ref)}, ${pct((a.p / a.ref - 1) * 100)}). Telegram + this desk, for ${keepTxt(BA.keep)}.`, 'up');
+    return !!a;
+  }
+  const baAuto = patch => { BA.auto = { ...BA.auto, ...patch }; renderBC();
+    return baPost({ auto: patch }, patch.on === true ? '🔔 Auto alerts on: each new coin the bot skips gets its alerts in Telegram and here.' : patch.on === false ? 'Auto alerts off. Alerts already set keep waiting.' : ''); };
+  let baCtx = null;
+  function baChime() {
+    if (RD.sound && RD.sound.muted && RD.sound.muted()) return;
+    try {
+      baCtx = baCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (baCtx.state !== 'running') baCtx.resume().catch(() => {});
+      const t = baCtx.currentTime;
+      [988, 1319, 988].forEach((f, i) => { const o = baCtx.createOscillator(), g = baCtx.createGain(), at = t + i * 0.15; o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.2, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
+        o.connect(g); g.connect(baCtx.destination); o.start(at); o.stop(at + 0.14); });
+    } catch (e) { /* no audio */ }
+  }
+  function baRing(e) {
+    if (RD.sound && !RD.sound.claim('ba' + e.id)) return;   // another desk tab has it
+    RD.toast(e.title + ' · ' + e.body, e.tone);
+    baChime();
+    if (RD.sound) RD.sound.played(e.title);
+    if ((document.hidden || !document.hasFocus()) && 'Notification' in window && Notification.permission === 'granted') {
+      try { const n = new Notification(e.title, { body: e.body, tag: 'rd-ba' + e.id, icon: '/icon.svg' }); n.onclick = () => { window.focus(); n.close(); RD.setSymbol(e.sym, e.ex); }; } catch (x) { /* not allowed here */ }
+    }
+  }
+  // the one-tap levels for a signal: its own price, the pump top, the plan's TP1 / stop, % from the signal, % from now
+  function baPresets(s, sym) {
+    const now = nowPx(sym), sp = +s.price, out = [];
+    const add = (p, label, what, grp = 'lvl') => { if (p > 0 && isFinite(p)) out.push({ p, label, what, grp, d: now ? (p / now - 1) * 100 : null }); };
+    if (sp > 0) add(sp, 'Signal price', 'back to the signal price');
+    if (s.high24 > 0) add(s.high24 * 1.001, 'Pump top', 'breaks the pump top');
+    const side = s.kind === 'switch' && s.side === 'long' ? 'long' : 'short', W = side === 'long' ? 'Long' : 'Short';
+    if (s.tp1 > 0) add(+s.tp1, W + ' TP1', side + ' plan TP1');
+    if (s.stop > 0) add(+s.stop, W + ' stop', side + ' plan stop');
+    if (sp > 0) for (const v of [-20, -10, 10, 20]) add(sp * (1 + v / 100), (v > 0 ? '+' : '−') + Math.abs(v) + '%', `${v > 0 ? 'rises' : 'falls'} ${Math.abs(v)}% from the signal`, 'sig');
+    if (now) for (const v of [-10, -5, 5, 10]) add(now * (1 + v / 100), (v > 0 ? '+' : '−') + Math.abs(v) + '%', `${Math.abs(v)}% ${v > 0 ? 'above' : 'below'} the price when set`, 'now');
+    return out;
+  }
+  // the typed level: a price (0.185) or a % (−8%, +12%) from now or from the signal price
+  function baCustom(s, sym) {
+    const raw = String(BA.cust || '').trim().replace(/[−–]/g, '-').replace(/,/g, '').replace(/\s+/g, '');
+    const m = raw.match(/^([+-]?\d*\.?\d+)%$/);
+    if (m) {
+      const v = +m[1], sig = BA.from === 'signal', ref = sig ? +s.price : nowPx(sym);
+      if (!v) return { err: 'Type a % other than 0, like −8% or +12%.' };
+      if (!(ref > 0)) return { err: sig ? 'This signal has no price on record. Use “from now”.' : `No live ${base(sym)} price yet. Try again in a moment.` };
+      return { p: ref * (1 + v / 100), what: `${Math.abs(v)}% ${v > 0 ? 'above' : 'below'} ${sig ? 'the signal price' : 'the price when set'}` };
+    }
+    const p = parseFloat(raw);
+    return /^\d*\.?\d+$/.test(raw) && p > 0 ? { p, what: '' } : { err: 'Type a price (like 0.185) or a % (like −8% or +12%).' };
+  }
+  const baItem = a => {
+    const t = Date.now(), out = !a.fired && a.until && a.until <= t;
+    return `<li class="${a.fired ? 'hit' : out ? 'out' : ''}" data-bago="${esc(a.sym)}|${a.ex}"><span class="wb-ai">${a.fired ? '✓' : out ? '⌛' : '🔔'} <b>${esc(base(a.sym))}</b> ${a.dir === 1 ? 'rises to' : 'falls to'} <span class="mono">${fmtP(a.p)}</span>${a.what ? ' · ' + esc(a.what) : ''}${a.by === 'auto' ? ' · auto' : ''}${a.note ? ' · “' + esc(a.note) + '”' : ''}
+      <small>${a.fired ? 'hit ' + ago(a.fired) + (a.hit ? ' · price then ' + fmtP(a.hit) : '') : out ? 'ran out ' + ago(a.until) : (a.until ? left(a.until) + ' left' : 'no end') + (a.ref ? ' · set at ' + fmtP(a.ref) : '')}</small></span>
+      <button type="button" class="dk-ib" data-badel="${esc(a.id)}" aria-label="Delete this alert" title="Delete">${ic('x')}</button></li>`;
+  };
+  function baPreRows(s, sym, have) {
+    const P = baPresets(s, sym), off = x => have(x.p) || (x.d != null && Math.abs(x.d) < 0.05);
+    const away = x => (x.d != null ? `<i class="${x.d < 0 ? 'down' : 'up'}">${pct(x.d)}</i>` : '');
+    const big = P.filter(x => x.grp === 'lvl').map(x => `<button type="button" data-bap="${x.p}" data-baw="${esc(x.what)}"${off(x) ? ' disabled' : ''}><b>${esc(x.label)}</b><span class="mono">${fmtP(x.p)}</span>${away(x)}</button>`).join('');
+    const row = (grp, name) => { const L = P.filter(x => x.grp === grp); return L.length ? `<div class="wb-prow"><span>${name}</span>${L.map(x => `<button type="button" data-bap="${x.p}" data-baw="${esc(x.what)}" title="${esc(fmtP(x.p))}${x.d != null ? ' · ' + esc(pct(x.d)) + ' from now' : ''}"${off(x) ? ' disabled' : ''}><b>${esc(x.label)}</b></button>`).join('')}</div>` : ''; };
+    return `<div class="wb-pre">${big}</div>${row('sig', 'From signal')}${row('now', 'From now')}`;
+  }
+  function baBox(s, g) {
+    const sym = g.sym, mine = baOn(sym), have = p => mine.some(a => Math.abs(a.p / p - 1) < 1e-6);
+    return `<div class="wb-al" data-wbalp>
+      <p class="wb-alh">Alert me when ${esc(base(sym))} reaches… <span>Telegram + this desk, checked every minute</span></p>
+      ${baPreRows(s, sym, have)}
+      <div class="wb-cust px"><input type="text" class="mono" inputmode="text" autocomplete="off" data-bacp placeholder="Price, or % like −8%" value="${esc(BA.cust)}" aria-label="Alert price, or a percent">
+        <div class="rx-seg" role="group" aria-label="A percent is counted from">${['now', 'signal'].map(v => `<button type="button" data-bafrom="${v}" class="${BA.from === v ? 'on' : ''}">% from ${v}</button>`).join('')}</div></div>
+      <div class="wb-cust"><input type="text" autocomplete="off" maxlength="60" data-bacn placeholder="Note (optional)" value="${esc(BA.note)}" aria-label="Note for the alert"><button type="button" class="mk-btn" data-bacadd>${ic('bell')} Add</button></div>
+      <div class="wb-keep"><span>Waits for</span><div class="rx-seg" role="group" aria-label="How long the alert waits">${KEEPS.map(([h, l]) => `<button type="button" data-bakeep="${h}" class="${BA.keep === h ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      ${mine.length ? `<ul class="wb-als">${mine.map(baItem).join('')}</ul>` : ''}
+    </div>`;
+  }
+  function baPanel() {
+    const A = BA.auto || {}, w = baWaiting(), wi = new Set(w.map(a => a.id)), st = BA.status;
+    const done = BA.list.filter(a => !wi.has(a.id)).sort((x, y) => (y.fired || y.until || 0) - (x.fired || x.until || 0));
+    const seg = (attr, cur, opts) => `<div class="rx-seg" role="group">${opts.map(([v, l]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const chip = (attr, v, on, l) => `<button type="button" class="wb-chip${on ? ' on' : ''}" data-${attr}="${esc(v)}" aria-pressed="${on}">${esc(l)}</button>`;
+    const states = A.states || [], tags = A.tags || [];
+    if (!BA.at) return `<div class="wb-ap"><p class="wl-note">${BA.err ? esc(BA.err) : '<span class="spin-s"></span> Loading the alerts…'}</p></div>`;
+    return `<div class="wb-ap">
+      <div class="wb-auto"><label class="mk-sw"><input type="checkbox" data-baauto${A.on ? ' checked' : ''}><span></span><b>Auto alerts on new skipped coins</b></label>
+        <p class="wb-sub">Each new coin the bot skips gets its alerts by itself, here and in Telegram (desk closed too). Coins already skipped: use 🔔 on the coin.</p></div>
+      <div class="wb-opts${A.on ? '' : ' off'}">
+        <div class="wb-opt"><span>Coins</span><div class="wb-chips">${BA_STATES.map(([v, l]) => chip('bast', v, states.includes(v), l)).join('')}</div></div>
+        ${states.includes('skipped') ? `<div class="wb-opt"><span>Skip reasons</span><div class="wb-chips">${chip('batag', '*', !tags.length, 'Any')}${BA_TAGS.map(v => chip('batag', v, tags.includes(v), v)).join('')}</div></div>` : ''}
+        <div class="wb-opt"><span>Falls from signal</span>${seg('bafall', A.fall, [0, 5, 10, 15, 20, 30].map(v => [v, v ? v + '%' : 'Off']))}</div>
+        <div class="wb-opt"><span>Rises from signal</span>${seg('barise', A.rise, [0, 5, 10, 20, 30].map(v => [v, v ? v + '%' : 'Off']))}</div>
+        <div class="wb-opt"><span>Breaks the pump top</span>${seg('batop', A.top ? 1 : 0, [[0, 'Off'], [1, 'On']])}</div>
+        <div class="wb-opt"><span>Each waits for</span>${seg('bahours', A.hours, [[6, '6h'], [24, '24h'], [72, '3d'], [168, '7d']])}</div>
+      </div>
+      <div class="wb-alist"><p class="wb-alt"><b>Waiting ${w.length}</b>${done.length ? `<button type="button" class="wb-lnk" data-act="ba-clear">Clear ${done.length} hit / ran out</button>` : ''}</p>
+        ${w.length || done.length ? `<ul class="wb-als">${w.concat(done.slice(0, 12)).map(baItem).join('')}</ul>` : '<p class="wl-note">No alerts yet. Tap 🔔 on a coin below, or turn on the auto alerts.</p>'}</div>
+      <p class="wb-foot">${st && st.sendErr ? `<span class="down">${esc(st.sendErr)}</span> · ` : ''}${st && st.at ? 'Server checked ' + ago(st.at) : 'The server checks every minute'}${st && st.paused ? ' · paused 5 min (exchange rate limit)' : ''} · up to ${st ? st.max : 60} waiting</p>
+    </div>`;
+  }
+  function bcFind(key) {   // 'SYM|t' → { s, g }
+    const i = key.lastIndexOf('|'), sym = key.slice(0, i), t = +key.slice(i + 1);
+    for (const g of bcGroups()) if (g.sym === sym) { const s = g.list.find(x => x.t === t); if (s) return { s, g }; }
+    return null;
+  }
+  const baSig = s => ({ t: s.t, price: s.price, pumpPct: s.pumpPct, state: s.state, tag: s.tag, kind: s.kind, side: s.side });
+  async function baAddCustom() {
+    const f = BA.open && bcFind(BA.open); if (!f) return;
+    const c = baCustom(f.s, f.g.sym);
+    if (c.err) { RD.toast(c.err, 'down'); const i = bcBox.querySelector('[data-bacp]'); if (i) i.focus(); return; }
+    if (await baAdd({ sym: f.g.sym, ex: f.g.ex, p: c.p, what: c.what, note: BA.note, sig: baSig(f.s) })) { BA.cust = ''; BA.note = ''; renderBC(); }
+  }
+  if (RD.ext.lines) RD.ext.lines.push(() => baWaiting().filter(a => a.sym === RD.U.sym).map(a => ({
+    key: 'ba' + a.id, price: a.p, color: '#a78bfa', style: RD.LS.Dashed, w: 1, title: '🤖🔔 ' + fp(a.p),
+    tip: () => `<b>🔔 Bot coin alert</b> when ${esc(base(a.sym))} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fp(a.p)}${a.what ? '<br>' + esc(a.what) : ''}${a.note ? '<br>' + esc(a.note) : ''}<br><small>Telegram + desk · delete it in Watchlist → 🤖 Bot coins → Alerts</small>`,
+  })));
+
   function renderBC() {
     if (!bcBox) return;
+    const ae = document.activeElement, fk = ae && bcBox.contains(ae) && ae.matches('[data-bacp], [data-bacn]') ? (ae.matches('[data-bacp]') ? '[data-bacp]' : '[data-bacn]') : null;
+    const sel = fk ? [ae.selectionStart, ae.selectionEnd] : null;
     const groups = bcGroups(), n = { all: groups.length, traded: groups.filter(g => g.list.some(s => s.state === 'traded')).length, skipped: groups.filter(g => g.list.some(isSkip)).length };
     const rows = groups.map(g => ({ ...g, list: g.list.filter(bcKeep) })).filter(g => g.list.length);
     const seg = (attr, cur, opts) => `<div class="rx-seg" role="group">${opts.map(([v, l, c]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}${c != null ? ` <b>${c}</b>` : ''}</button>`).join('')}</div>`;
@@ -843,15 +999,20 @@
     else if (!BC.at) body = '<p class="wl-note"><span class="spin-s"></span> Loading the bot\'s coins…</p>';
     else if (!rows.length) body = `<p class="wl-note">No ${BC.f === 'all' ? '' : BC.f + ' '}pump coins in the last ${period}.</p>`;
     else body = rows.map(g => {
-      const d = BC.px[g.sym], shown = g.list.slice(0, 3), more = g.list.length - shown.length;
+      const d = BC.px[g.sym], shown = g.list.slice(0, 3), more = g.list.length - shown.length, nb = baOn(g.sym).length;
       return `<div class="wb${g.sym === RD.U.sym ? ' on' : ''}" data-wbgo="${esc(g.sym)}|${g.ex}">
-        <div class="wb-h"><b>${esc(base(g.sym))}</b>${g.ex === 'bybit' ? '<span class="wb-ex">Bybit</span>' : ''}${d ? `<span class="mono">${fmtP(d.px)}</span><span class="chg ${d.chg < 0 ? 'down' : 'up'}">${pct(d.chg)}</span>` : ''}</div>
-        ${shown.map(s => `<div class="wb-s"><div class="wb-l">${botMark(s)}<button type="button" class="wb-rp" data-wbrp="${s.t}" aria-label="Replay ${esc(base(g.sym))} from this signal" title="Replay from this signal">${ic('rewind')}</button></div><p class="wb-meta">${esc(bcMeta(s))}</p>${s.note ? `<p class="wb-n">${esc(s.note)}</p>` : ''}</div>`).join('')}
+        <div class="wb-h"><b>${esc(base(g.sym))}</b>${g.ex === 'bybit' ? '<span class="wb-ex">Bybit</span>' : ''}${nb ? `<span class="wb-bell" title="${nb} alert${nb === 1 ? '' : 's'} waiting">${ic('bell')}${nb}</span>` : ''}${d ? `<span class="mono">${fmtP(d.px)}</span><span class="chg ${d.chg < 0 ? 'down' : 'up'}">${pct(d.chg)}</span>` : ''}</div>
+        ${shown.map(s => { const k = g.sym + '|' + s.t, open = BA.open === k;
+          return `<div class="wb-s"><div class="wb-l">${botMark(s)}<button type="button" class="wb-rp wb-bl${open ? ' on' : ''}" data-wbal="${s.t}" aria-expanded="${open}" aria-label="Set an alert on ${esc(base(g.sym))}" title="Set an alert (Telegram + desk)">${ic('bell')}</button><button type="button" class="wb-rp" data-wbrp="${s.t}" aria-label="Replay ${esc(base(g.sym))} from this signal" title="Replay from this signal">${ic('rewind')}</button></div><p class="wb-meta">${esc(bcMeta(s))}</p>${s.note ? `<p class="wb-n">${esc(s.note)}</p>` : ''}${open ? baBox(s, g) : ''}</div>`; }).join('')}
         ${more > 0 ? `<p class="wb-more">+${more} earlier signal${more === 1 ? '' : 's'} on ${esc(base(g.sym))}</p>` : ''}</div>`;
     }).join('');
+    const nw = baWaiting().length, au = BA.auto && BA.auto.on;
     bcBox.innerHTML = `<div class="wb-top"><div class="wb-t"><p class="wb-sub">Every pump coin the bot signalled: what it traded, what it skipped and why.</p><button type="button" class="dk-ib" data-act="bc-reload" aria-label="Reload the bot's coins" title="Reload">${ic('refresh-cw')}</button></div>
-      <div class="wb-seg">${seg('bcd', BC.days, [[1, '24h'], [3, '3d'], [7, '7d']])}${seg('bcf', BC.f, [['all', 'All', n.all], ['traded', 'Traded', n.traded], ['skipped', 'Skipped', n.skipped]])}</div></div>
+      <div class="wb-seg">${seg('bcd', BC.days, [[1, '24h'], [3, '3d'], [7, '7d']])}${seg('bcf', BC.f, [['all', 'All', n.all], ['traded', 'Traded', n.traded], ['skipped', 'Skipped', n.skipped]])}</div>
+      <button type="button" class="wb-abtn${BA.panel ? ' on' : ''}" data-act="ba-panel" aria-expanded="${BA.panel}">${ic('bell')}<span>Alerts</span><b>${nw}</b>${au ? '<em>auto on</em>' : ''}${ic(BA.panel ? 'chevron-up' : 'chevron-down')}</button>
+      ${BA.panel ? baPanel() : ''}</div>
       <div class="wb-list">${body}</div>`;
+    if (fk) { const i = bcBox.querySelector(fk); if (i) { i.focus({ preventScroll: true }); try { i.setSelectionRange(sel[0], sel[1]); } catch (e) { /* */ } } }
   }
   async function pricesBC(force) {   // the 24h price and change, as in the Watchlist rows (browser → exchange)
     if (!bcBox || !BC.at || document.hidden || !watchOn() || (!force && Date.now() - BC.pxAt < 15000)) return;
@@ -864,10 +1025,30 @@
     $$('[data-wlsub]').forEach(b => b.addEventListener('click', () => wlSub(b.dataset.wlsub)));
     bcBox.addEventListener('click', e => {
       const t = e.target;
-      if (t.closest('[data-act="bc-reload"]')) { loadBC(true); return; }
+      if (t.closest('[data-act="bc-reload"]')) { loadBC(true); loadBA(); return; }
       const d = t.closest('[data-bcd]'); if (d) { BC.days = +d.dataset.bcd; store.set('rd-adm-bcdays', BC.days); renderBC(); pricesBC(true); return; }
       const f = t.closest('[data-bcf]'); if (f) { BC.f = f.dataset.bcf; store.set('rd-adm-bcf', BC.f); renderBC(); return; }
+      // alerts: the panel, the auto rule, a signal's 🔔 box
+      if (t.closest('[data-act="ba-panel"]')) { BA.panel = !BA.panel; store.set('rd-adm-bapanel', BA.panel); renderBC(); if (BA.panel) loadBA(); return; }
+      if (t.closest('[data-act="ba-clear"]')) { baPost({ clearDone: true }); return; }
+      const del = t.closest('[data-badel]'); if (del) { baPost({ del: del.dataset.badel }); return; }
+      if (BA.auto) {
+        const sv = t.closest('[data-bast]'); if (sv) { const c = new Set(BA.auto.states || []), v = sv.dataset.bast; if (c.has(v)) c.delete(v); else c.add(v); baAuto({ states: BA_STATES.map(x => x[0]).filter(x => c.has(x)) }); return; }
+        const tg = t.closest('[data-batag]'); if (tg) { const v = tg.dataset.batag, c = new Set(BA.auto.tags || []); if (v === '*') c.clear(); else if (c.has(v)) c.delete(v); else c.add(v); baAuto({ tags: [...c] }); return; }
+        for (const [a, k] of [['bafall', 'fall'], ['barise', 'rise'], ['bahours', 'hours']]) { const b = t.closest(`[data-${a}]`); if (b) { baAuto({ [k]: +b.dataset[a] }); return; } }
+        const tp = t.closest('[data-batop]'); if (tp) { baAuto({ top: tp.dataset.batop === '1' }); return; }
+      }
+      const fr = t.closest('[data-bafrom]'); if (fr) { BA.from = fr.dataset.bafrom; store.set('rd-adm-bafrom', BA.from); renderBC(); return; }
+      const kp = t.closest('[data-bakeep]'); if (kp) { BA.keep = +kp.dataset.bakeep; store.set('rd-adm-bakeep', BA.keep); renderBC(); return; }
+      const pr = t.closest('[data-bap]');
+      if (pr) { const fd = BA.open && bcFind(BA.open); if (fd) baAdd({ sym: fd.g.sym, ex: fd.g.ex, p: +pr.dataset.bap, what: pr.dataset.baw, note: BA.note, sig: baSig(fd.s) }).then(ok => { if (ok) { BA.note = ''; renderBC(); } }); return; }
+      if (t.closest('[data-bacadd]')) { baAddCustom(); return; }
+      const go = t.closest('[data-bago]');
+      if (go && !t.closest('[data-wbgo]')) { const [sym, ex] = go.dataset.bago.split('|'); if (RD.R.on) RD.exitReplay(); RD.setSymbol(sym, ex); if (phone()) RD.closeSheets(); setTimeout(renderBC, 50); return; }
+      if (t.closest('.wb-ap, [data-wbalp]')) return;   // typing, or a gap between the buttons
       const row = t.closest('[data-wbgo]'); if (!row) return;
+      const al = t.closest('[data-wbal]');
+      if (al) { const k = row.dataset.wbgo.split('|')[0] + '|' + al.dataset.wbal; BA.open = BA.open === k ? '' : k; BA.cust = ''; BA.note = ''; renderBC(); if (BA.open) { pricesBC(true); loadBA(); } return; }
       const [sym, ex] = row.dataset.wbgo.split('|'), rp = t.closest('[data-wbrp]');
       if (RD.ext.tmUnclear) RD.ext.tmUnclear(sym);   // opened to review: its chart tags come back
       if (rp) { RD.openAt(sym, ex, +rp.dataset.wbrp); }
@@ -875,10 +1056,15 @@
       if (phone()) RD.closeSheets();
       setTimeout(renderBC, 50);
     });
+    bcBox.addEventListener('input', e => { if (e.target.matches('[data-bacp]')) BA.cust = e.target.value; else if (e.target.matches('[data-bacn]')) BA.note = e.target.value; });
+    bcBox.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-bacp], [data-bacn]')) { e.preventDefault(); baAddCustom(); } });
+    bcBox.addEventListener('change', e => { if (e.target.matches('[data-baauto]')) baAuto({ on: e.target.checked }); });
     RD.on('pane', p => { if (p === 'watch') { renderBC(); loadBC(); pricesBC(true); } });
-    RD.on('sym', () => { if (watchOn()) renderBC(); });
+    RD.on('sym', () => { if (watchOn()) renderBC(); RD.syncLines(); });
     setInterval(() => { if (watchOn() && !document.hidden) { loadBC(); pricesBC(); } }, 15000);
-    wlSub(BC.sub); loadBC();   // loaded at start too, so the 🤖 Bot coins tab shows its count
+    // new hits reach an open desk within ~30 s (Telegram has them at once)
+    setInterval(() => { if (baWaiting().length || (BA.auto && BA.auto.on) || (BA.panel && watchOn())) loadBA(); }, 30000);
+    wlSub(BC.sub); loadBC(); loadBA();   // loaded at start too, so the 🤖 Bot coins tab shows its count
   }
 
   // ------------------------------------------------------------------ positioning for the coin on the chart

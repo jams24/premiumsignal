@@ -81,6 +81,7 @@ async function main() {
   try { site = require('./web/site'); site.init(); } catch (e) { logger.error(`[web] site not loaded: ${e.message}`); site = null; }
   const { SmcAlerts } = require('./collectors/smcAlerts');
   let aplusWatch = null;   // the desk's A+ Watchlist alerts (src/collectors/aplusWatch.js), set once the bot is up
+  let botAlerts = null;    // the desk's Bot coins price alerts (src/collectors/botCoinAlerts.js), set once the bot is up
   let deskAuto = null;     // the desk's auto-trade (src/engine/deskAuto.js), set once the bot is up
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
@@ -481,6 +482,13 @@ async function main() {
       return res.end(JSON.stringify({ error: 'Starting up, try again in a minute' }));
     }
 
+    // ReplayDesk Watchlist → 🤖 Bot coins → 🔔: price alerts on the pump bot's coins, also by Telegram with the desk closed
+    if (url.pathname === '/api/botalerts' && authed) {
+      if (botAlerts) return botAlerts.handle(req, url, res);
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Starting up, try again in a minute' }));
+    }
+
     // ReplayDesk Real → Auto trade: the charts it trades, its limits and what it did (admin only)
     if (url.pathname === '/api/autotrade' && authed) {
       if (deskAuto) return deskAuto.handle(req, url, res);
@@ -707,6 +715,15 @@ async function main() {
     aplusWatch = watch;
     watch.load().catch(e => logger.warn(`[A+ WATCH] settings load failed: ${e.message}`)).finally(() => watch.start());
   } catch (e) { logger.error(`[A+ WATCH] not loaded: ${e.message}`); }
+  // Price alerts on the bot's coins (skipped ones by hand or by the auto rule), in the owner's DM. Never trades.
+  try {
+    const { BotCoinAlerts } = require('./collectors/botCoinAlerts');
+    const ba = new BotCoinAlerts({
+      send: (html) => bot.bot.telegram.sendMessage(Number(pumpAutoTrader.config?.ownerId) || config.telegram.adminIds[0], html, { parse_mode: 'HTML', disable_web_page_preview: true }),
+    });
+    botAlerts = ba;
+    ba.load().catch(e => logger.warn(`[BOT ALERTS] settings load failed: ${e.message}`)).finally(() => ba.start());
+  } catch (e) { logger.error(`[BOT ALERTS] not loaded: ${e.message}`); }
   // The desk's auto-trade: A+ / RD on the charts switched on, placed through the bot's own order path (bot.webTrade, the
   // Real ticket's code), paper unless a chart is set to live. Loaded defensively: a failure here never stops the bot.
   try {

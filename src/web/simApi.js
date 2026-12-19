@@ -295,6 +295,40 @@ function botDecision(s) {
   return out('noenter', 'not watched', 'This signal was not watched for ✅ ENTER.');
 }
 
+// Pump signals of the last `days` with what the bot did with each: its auto trade (pumpSignalId), the day-off / switch paper
+// labs, the ✅ ENTER watch and 🎯 sweep wait, and the auto-trader's own result (auto_state, saved from 19 Dec 2026); plus the
+// no-spot pumps the switch left out (pump_unposted). The plan levels (tp1, stop, the 24h top at the signal) feed the desk's
+// alert presets. Used by /api/sim/signals and the bot-coin alerts (src/collectors/botCoinAlerts.js).
+async function botSignals(days) {
+  const r = await db.query(
+    `SELECT s.id, s.symbol, s.direction, s.score, s.pump_pct, s.funding_rate, s.price, s.tp1, s.stop_loss, s.created_at,
+            s.confluence->>'exchange' AS exchange, s.confluence->'switch' AS sw, s.confluence->>'high24' AS high24,
+            s.watch_state->>'status' AS w_status, s.watch_state->>'outcome' AS w_outcome,
+            s.sweep_state->>'status' AS sp_status, s.sweep_state->>'outcome' AS sp_outcome, s.auto_state,
+            t.id AS t_id, t.mode AS t_mode, t.status AS t_status, t.direction AS t_dir, t.entry_price AS t_entry,
+            t.exit_price AS t_exit, t.pnl AS t_pnl, t.close_reason AS t_reason, t.created_at AS t_at, t.closed_at AS t_closed,
+            d.status AS d_status, d.pnl_usd AS d_pnl, d.day AS d_day, l.status AS l_status, l.pnl_usd AS l_pnl
+       FROM pump_signals s
+       LEFT JOIN (SELECT DISTINCT ON (onchain_context->>'pumpSignalId') onchain_context->>'pumpSignalId' AS sid, id, mode, status,
+                         direction, entry_price, exit_price, COALESCE(pnl_usd, 0) + COALESCE(realized_pnl, 0) AS pnl, close_reason, created_at, closed_at
+                    FROM trades WHERE onchain_context ? 'pumpSignalId' AND created_at > NOW() - INTERVAL '1 day' * ($1 + 1)
+                   ORDER BY onchain_context->>'pumpSignalId', (mode = 'live') DESC, id DESC) t ON t.sid = s.id::text
+       LEFT JOIN pump_dayoff_paper d ON d.signal_id = s.id
+       LEFT JOIN pump_switch_paper l ON l.signal_id = s.id
+      WHERE s.created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY s.created_at DESC LIMIT 300`, [days]);
+  const u = await db.query(
+    `SELECT symbol, exchange, price, pump_pct, run7d, reason, created_at FROM pump_unposted
+      WHERE created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY created_at DESC LIMIT 200`, [days]).catch(() => ({ rows: [] }));
+  const n = v => (v != null && isFinite(+v) && +v > 0 ? +v : null);
+  return {
+    signals: r.rows.map(s => ({ id: s.id, symbol: s.symbol, direction: s.direction, score: s.score, pumpPct: s.pump_pct,
+      funding: s.funding_rate, price: s.price, tp1: n(s.tp1), stop: n(s.stop_loss), high24: n(s.high24), t: iso(s.created_at), ex: s.exchange || null, ...botDecision(s) })),
+    unposted: u.rows.map(x => ({ symbol: x.symbol, ex: x.exchange || null, price: x.price, pumpPct: x.pump_pct, run7d: x.run7d,
+      t: iso(x.created_at), kind: 'switch', state: 'unposted', tag: 'not posted',
+      note: `No spot market · 7-day run ${x.run7d >= 0 ? '+' : ''}${Math.round(x.run7d)}% is ${x.reason || 'outside the switch zones'} — not posted, not traded` })),
+  };
+}
+
 // Answers every /api/sim/* request (the caller has already checked the dashboard key).
 async function handle(url, res) {
   const send = (code, obj) => {
@@ -347,34 +381,7 @@ async function handle(url, res) {
 
     if (url.pathname === '/api/sim/signals') {
       const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14));
-      // each signal with what the bot did with it: its auto trade (pumpSignalId), the day-off / switch paper labs, the
-      // ✅ ENTER watch and 🎯 sweep wait, and the auto-trader's own result (auto_state, saved from 19 Dec 2026)
-      const r = await db.query(
-        `SELECT s.id, s.symbol, s.direction, s.score, s.pump_pct, s.funding_rate, s.price, s.created_at,
-                s.confluence->>'exchange' AS exchange, s.confluence->'switch' AS sw,
-                s.watch_state->>'status' AS w_status, s.watch_state->>'outcome' AS w_outcome,
-                s.sweep_state->>'status' AS sp_status, s.sweep_state->>'outcome' AS sp_outcome, s.auto_state,
-                t.id AS t_id, t.mode AS t_mode, t.status AS t_status, t.direction AS t_dir, t.entry_price AS t_entry,
-                t.exit_price AS t_exit, t.pnl AS t_pnl, t.close_reason AS t_reason, t.created_at AS t_at, t.closed_at AS t_closed,
-                d.status AS d_status, d.pnl_usd AS d_pnl, d.day AS d_day, l.status AS l_status, l.pnl_usd AS l_pnl
-           FROM pump_signals s
-           LEFT JOIN (SELECT DISTINCT ON (onchain_context->>'pumpSignalId') onchain_context->>'pumpSignalId' AS sid, id, mode, status,
-                             direction, entry_price, exit_price, COALESCE(pnl_usd, 0) + COALESCE(realized_pnl, 0) AS pnl, close_reason, created_at, closed_at
-                        FROM trades WHERE onchain_context ? 'pumpSignalId' AND created_at > NOW() - INTERVAL '1 day' * ($1 + 1)
-                       ORDER BY onchain_context->>'pumpSignalId', (mode = 'live') DESC, id DESC) t ON t.sid = s.id::text
-           LEFT JOIN pump_dayoff_paper d ON d.signal_id = s.id
-           LEFT JOIN pump_switch_paper l ON l.signal_id = s.id
-          WHERE s.created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY s.created_at DESC LIMIT 300`, [days]);
-      const u = await db.query(
-        `SELECT symbol, exchange, price, pump_pct, run7d, reason, created_at FROM pump_unposted
-          WHERE created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY created_at DESC LIMIT 200`, [days]).catch(() => ({ rows: [] }));
-      return send(200, {
-        signals: r.rows.map(s => ({ id: s.id, symbol: s.symbol, direction: s.direction, score: s.score, pumpPct: s.pump_pct,
-          funding: s.funding_rate, price: s.price, t: iso(s.created_at), ex: s.exchange || null, ...botDecision(s) })),
-        unposted: u.rows.map(x => ({ symbol: x.symbol, ex: x.exchange || null, price: x.price, pumpPct: x.pump_pct, run7d: x.run7d,
-          t: iso(x.created_at), kind: 'switch', state: 'unposted', tag: 'not posted',
-          note: `No spot market · 7-day run ${x.run7d >= 0 ? '+' : ''}${Math.round(x.run7d)}% is ${x.reason || 'outside the switch zones'} — not posted, not traded` })),
-      });
+      return send(200, await botSignals(days));
     }
 
     if (url.pathname === '/api/sim/coins') {   // every coin we have traded live, newest first (for the setup scan)
@@ -484,4 +491,4 @@ async function flowDay(sym, day) {
 }
 
 // topCoins and the kline fetchers are also used by the Telegram SMC alerts (src/collectors/smcAlerts.js)
-module.exports = { handle, cleanSymbol, topCoins, bybitKlines, binanceKlines, newsEvents };
+module.exports = { handle, cleanSymbol, topCoins, bybitKlines, binanceKlines, newsEvents, botSignals };
