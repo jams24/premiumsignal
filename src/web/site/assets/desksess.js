@@ -157,7 +157,7 @@
           g.beginPath(); g.moveTo(clamp(a), y); g.lineTo(clamp(b), y); g.stroke(); dbg.hl++;
           if (ext && b < W) { g.strokeStyle = A(x.s.color, 0.45); g.beginPath(); g.moveTo(clamp(b), y); g.lineTo(W, y); g.stroke(); }
           g.setLineDash([]);
-          if (ext && mid) RD.label(g, `${x.s.short} ${nm} ${fp(p)}`, W - 4, y + (nm === 'H' ? -9 : 9), x.s.color, 'right');
+          if (ext && mid) (RD.edgeLabel || RD.label)(g, `${x.s.short} ${nm} ${fp(p)}`, W - 4, y + (nm === 'H' ? -9 : 9), x.s.color, RD.edgeLabel ? (nm === 'H' ? -1 : 1) : 'right');   // steps off a PDH / PDL tag at the same price
           else if (big && b - a > 60) RD.label(g, `${x.s.short} ${nm}`, clamp(b) - 2, y + (nm === 'H' ? -9 : 9), x.s.color, 'right');
         }
       }

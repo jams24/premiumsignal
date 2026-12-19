@@ -2205,6 +2205,20 @@
     g.fillStyle = bg || hexA(COL.bg.length === 7 ? COL.bg : '#0b0e14', 0.85); g.fillRect(lx, y - h / 2, w, h);
     g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, lx + 4, y + 0.5);
   }
+  // right-aligned price tags at the chart's right edge (PDH / PDL, the newest session's highs / lows): each one drawn this
+  // frame is remembered per canvas, and a later one that would sit on it steps a row further out (up for a high, down for a
+  // low). 19 Dec: yesterday's NY session made the day's high AND low, so "NY H 46,205.3" covered "PDH 46,205.3" exactly.
+  // The list empties itself once the frame's synchronous paint is over.
+  const EDGE = new WeakMap();
+  function edgeList(g) { const k = g.canvas || g; let L = EDGE.get(k); if (!L) { EDGE.set(k, L = []); queueMicrotask(() => EDGE.delete(k)); } return L; }
+  function edgeLabel(g, text, x, y, color, dir, bg) {
+    const L = edgeList(g);
+    g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
+    const w = g.measureText(text).width + 8, hit = yy => L.some(r => Math.abs(r.y - yy) < 16 && r.x0 < x && x - w < r.x1);
+    let yy = y; for (let n = 0; n < 6 && hit(yy); n++) yy += (dir < 0 ? -1 : 1) * 16;
+    label(g, text, x, yy, color, 'right', bg); L.push({ y: yy, x0: x - w, x1: x, text });
+    return yy;
+  }
   function lockBadge(g, x, y) {   // a small padlock beside a locked drawing that's selected
     g.save(); g.fillStyle = COL.panel; g.strokeStyle = COL.pri; g.lineWidth = 1.2;
     g.beginPath(); if (g.roundRect) g.roundRect(x - 8, y - 8, 16, 16, 4); else g.rect(x - 8, y - 8, 16, 16); g.fill(); g.stroke();
@@ -2664,7 +2678,10 @@
           const y = p2y(p); if (y == null) continue;
           g.strokeStyle = hexA(COL.pri, 0.5); g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
           const txt = w >= 130 ? name + ' ' + fp(p) : w >= 44 ? name : '';
-          if (txt) { g.fillStyle = hexA(COL.pri, 0.8); g.fillText(txt, x1 - 4, y + (name === 'PDH' ? -7 : 7)); }
+          if (txt) {   // remembered, so today's edge tags step around it just after midnight (the day ends near the edge)
+            const ty = y + (name === 'PDH' ? -7 : 7); g.fillStyle = hexA(COL.pri, 0.8); g.fillText(txt, x1 - 4, ty);
+            edgeList(g).push({ y: ty, x0: x1 - 4 - g.measureText(txt).width, x1: x1 - 4, text: txt });
+          }
         }
       }
       g.textAlign = 'left';
@@ -2678,7 +2695,7 @@
       // sight; one row in from the edge, clear of the structure lines' Strong / Weak tag there
       if (y < 0 || y > PH) { const top = y < 0; label(g, (top ? '▲ ' : '▼ ') + name + ' ' + fp(p), W - 4, top ? 30 : PH - 28, COL.pri, 'right', COL.bg); continue; }
       g.strokeStyle = hexA(COL.pri, 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
-      label(g, name + ' ' + fp(p), W - 4, y + (name === 'PDH' ? -9 : 9), COL.pri, 'right', COL.bg);   // solid: readable over the newest candles
+      edgeLabel(g, name + ' ' + fp(p), W - 4, y + (name === 'PDH' ? -9 : 9), COL.pri, name === 'PDH' ? -1 : 1, COL.bg);   // solid: readable over the newest candles
     }
   }
   // the highest high and lowest low of the candles on screen, like TradingView's high / low labels: a faint line from
@@ -4241,7 +4258,7 @@
     startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get WICKDRAWN() { return WICKDRAWN; }, wickEnd, get POSDRAWN() { return POSDRAWN; }, get VRPDRAWN() { return VRPDRAWN; }, VRPC, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
     setBTab: t => { BTAB = t; if (U.bmin) { U.bmin = false; saveUI(); root.classList.remove('b-min'); } renderBottom(false); }, renderBottom: () => renderBottom(false),
     menuOpen: (x, y, p) => menuOpen(x, y, p != null ? { p: rt(p), what: 'chart price', t: null } : snapAt(x, y)), menuClose, qStart, qPlan, qEnd, Q, paperSubmit, readT, store, chartEl, box,
-    t2x, dt2x, p2y, label, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
+    t2x, dt2x, p2y, label, edgeLabel, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
     pause: () => { if (R.playing) pausePlay(); },
     get lastPx() { return S.lastPx; },
     util: { volOK, fxVolTip, fxVolTag, exLabel, FXFUT, FXIDX, IDXTIP, GOLD, FXSTK, stkTip, fp, money, pct, fq, fr, fv, esc, rt, coin, tshort, tnice, dur, num, ic, phone, hexA, nowT, fetchRange, fetchSpan, api, TF, RES, resOf, mktName, bucket, nextB, smcOpt, MIN, HOUR, DAY, WEEK, WEEK_OFF, liqOf, fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } };
