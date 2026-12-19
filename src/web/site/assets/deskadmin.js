@@ -708,10 +708,31 @@
     return ctx.sec('<i class="rdot"></i>Real money', items, 'tm-real');
   });
 
+  // ------------------------------------------------------------------ what the bot did with a pump signal
+  // The server sends state (traded | skipped | paper | noenter | waiting | unposted), a short tag and the full note
+  // (simApi botDecision). The mark is the same in the Watchlist → Bot coins, the Signals tab and the chart's Signal tag.
+  const cap = t => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
+  function markText(s) {
+    if (s.state === 'traded') {
+      const tr = s.trade || {};
+      return `${s.kind === 'switch' ? '🔀 Switch' : '🤖 Auto'} ${s.side || 'short'}${tr.mode === 'paper' ? ' (paper)' : ''} · ${tr.status === 'open' ? 'open' : s.tag}`;
+    }
+    if (s.state === 'skipped') return '⏭ Skipped · ' + s.tag;   // a day-off / lab paper result is in the note
+    if (s.state === 'paper') return '📝 Paper only' + (s.paper && s.paper.status === 'closed' && s.paper.pnl != null ? ' · ' + sgn(+s.paper.pnl) : '');
+    if (s.state === 'noenter') return '⌛ ' + (s.tag === 'no ENTER' ? 'No ENTER' : cap(s.tag));
+    if (s.state === 'waiting') return s.tag === 'sweep wait' ? '🎯 Waiting for the sweep' : '👀 Watching for ENTER';
+    if (s.state === 'unposted') return '⏸ Not posted';
+    return cap(s.tag || '');
+  }
+  const markTone = s => (s.state === 'traded' ? (s.trade && s.trade.status === 'open' ? 'warn' : s.trade && +s.trade.pnl < 0 ? 'down' : 'up') : s.state);
+  const botMark = s => (s.state ? `<span class="bm ${markTone(s)}" title="${esc(s.note || '')}">${esc(markText(s))}</span>` : '');
+  // the chart tag: the signal and what came of it, in a few words (the Bot short / Exit tags show the trade itself)
+  const tagWord = s => (s.state === 'traded' ? '' : s.state === 'skipped' ? ' · skipped: ' + s.tag : s.state === 'paper' ? ' · paper only' : s.state === 'noenter' ? ' · ' + s.tag : s.state === 'waiting' ? ' · ' + s.tag : '');
+
   // ------------------------------------------------------------------ signals: recent pump signals and the bot's trades
   // the bot sends signal / trade times as epoch ms (simApi iso()); older rows or other callers may send ISO text: read both
   const tms = v => (v == null || v === "" ? NaN : typeof v === "number" ? v : /^\d{9,}$/.test(String(v)) ? +v : Date.parse(v));
-  const G = { tab: store.get('rd-adm-sigtab', 'sig'), days: store.get('rd-adm-sigdays', 14), q: '', sigs: [], trades: [], at: 0, err: null, busy: false, show: store.get('rd-adm-sigmarks', true),
+  const G = { tab: store.get('rd-adm-sigtab', 'sig'), days: store.get('rd-adm-sigdays', 14), q: '', sigs: [], unposted: [], trades: [], at: 0, err: null, busy: false, show: store.get('rd-adm-sigmarks', true),
     cleared: store.get('rd-adm-sigclr', null) || {} };   // { SUIUSDT: t } from the old 🤖 Clear: moved into the desk's trade-marks clear on load
   const saveClr = () => store.set('rd-adm-sigclr', G.cleared);
   const sigBox = $('[data-sigs]');
@@ -720,7 +741,7 @@
     G.busy = true; if (!G.at) renderSigs();
     try {
       const [s, t] = await Promise.all([call(`/api/sim/signals?days=${G.days}`), call(`/api/sim/trades?days=${G.days}`)]);
-      G.sigs = s.signals || []; G.trades = t.trades || []; G.err = null; G.at = Date.now();
+      G.sigs = s.signals || []; G.unposted = s.unposted || []; G.trades = t.trades || []; G.err = null; G.at = Date.now();
     } catch (e) { G.err = e.message; } finally { G.busy = false; renderSigs(); markKey = ''; marksTick(); }
   }
   const sigVisible = () => !$('[data-pane="sig"]').hidden;
@@ -739,7 +760,7 @@
       list = rows.length ? rows.map(s => {
         const t = tms(s.t), weak = s.pumpPct != null && s.pumpPct < 40, here = onChart(s.symbol);
         return `<div class="sg${here ? ' here' : ''}" data-sgo="${esc(s.symbol)}|${t}"><div class="sg-h"><b>${esc(base(s.symbol))}</b>${s.direction ? `<span class="sd ${s.direction === 'long' ? 'up' : 'down'}">${esc(String(s.direction).toUpperCase())}</span>` : ''}${weak ? '<span class="sg-weak">WEAK</span>' : ''}<time title="${esc(new Date(t).toUTCString())}">${ago(t)}</time></div>
-          <div class="sg-m"><span>Pump <b>${s.pumpPct != null ? '+' + Math.round(s.pumpPct) + '%' : '—'}</b></span>${s.score != null ? `<span>Score <b>${esc(s.score)}</b></span>` : ''}${s.funding != null ? `<span>Funding <b>${(+s.funding).toFixed(4)}%</b></span>` : ''}${s.price ? `<span>@ <b>${fmtP(+s.price)}</b></span>` : ''}</div>
+          ${s.state ? `<div class="sg-bm">${botMark(s)}</div>` : ''}<div class="sg-m"><span>Pump <b>${s.pumpPct != null ? '+' + Math.round(s.pumpPct) + '%' : '—'}</b></span>${s.score != null ? `<span>Score <b>${esc(s.score)}</b></span>` : ''}${s.funding != null ? `<span>Funding <b>${(+s.funding).toFixed(4)}%</b></span>` : ''}${s.price ? `<span>@ <b>${fmtP(+s.price)}</b></span>` : ''}</div>
           <div class="sg-a"><button type="button" data-sgact="chart">${ic('chart-candlestick')} Chart</button><button type="button" data-sgact="replay">${ic('rewind')} Replay from the signal</button></div></div>`;
       }).join('') : `<div class="pt-empty">No pump signals${q ? ' for ' + esc(q) : ''} in the last ${G.days} days.</div>`;
     } else {
@@ -757,7 +778,11 @@
   }
   function tagList(all, sym = RD.U.sym) {   // all: ignore Clear (to count what it hides) · sym: the chart's coin (the Compare chart's too)
     const C = RD.COL, M = [], here = s => pair(s) === sym, kept = t => !(G.cleared[sym] >= t);
-    for (const s of G.sigs) if (here(s.symbol) && (all || kept(tms(s.t)))) M.push({ t: tms(s.t), position: 'aboveBar', color: C.warn, shape: 'arrowDown', text: 'Signal' + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : ''), tm: true });
+    for (const s of G.sigs) if (here(s.symbol) && (all || kept(tms(s.t)))) {
+      const sw = s.kind === 'switch', long = sw && s.side === 'long';
+      M.push({ t: tms(s.t), position: long ? 'belowBar' : 'aboveBar', color: C.warn, shape: long ? 'arrowUp' : 'arrowDown', text: (sw ? 'Switch ' + s.side : 'Signal') + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : '') + tagWord(s), tm: true });
+    }
+    for (const u of G.unposted) if (here(u.symbol) && (all || kept(tms(u.t)))) M.push({ t: tms(u.t), position: 'aboveBar', color: C.muted, shape: 'circle', text: 'Not posted' + (u.pumpPct != null ? ' +' + Math.round(u.pumpPct) + '%' : '') + (u.run7d != null ? ' · 7d ' + (u.run7d >= 0 ? '+' : '') + Math.round(u.run7d) + '%' : ''), tm: true });
     for (const t of G.trades) if (here(t.symbol) && (all || kept(tms(t.t)))) {
       const sh = t.direction === 'short';
       M.push({ t: tms(t.t), position: sh ? 'aboveBar' : 'belowBar', color: C.pri, shape: sh ? 'arrowDown' : 'arrowUp', text: `Bot ${t.direction}`, tm: true });
@@ -774,6 +799,77 @@
   function marksTick() {   // markers follow new candles and the replay clock (they never show what is still in the future)
     const b = RD.S.bars, k = `${RD.U.sym}|${RD.U.tf}|${b.length}|${b.length ? b[0][0] : 0}|${Math.floor(RD.util.nowT() / MIN)}|${G.at}|${G.show}|${G.cleared[RD.U.sym] || 0}`;
     if (k !== markKey) { markKey = k; RD.setMarkers(); }
+  }
+
+  // ------------------------------------------------------------------ Watchlist → Bot coins
+  // Every coin the pump bot signalled in the last 24 h / 3 / 7 days, newest first: what it traded (auto shorts, switch longs /
+  // shorts, with the result), what it skipped and why, signals that never said ✅ ENTER, and no-spot pumps it left out.
+  // A coin's row opens its chart (on the signal's exchange); ⏪ replays from that signal.
+  const BC = { days: store.get('rd-adm-bcdays', 3), f: store.get('rd-adm-bcf', 'all'), sigs: [], unposted: [], at: 0, err: null, busy: false, px: {}, pxAt: 0 };
+  const bcBox = $('[data-wlbot]');
+  const watchOn = () => { const p = $('[data-pane="watch"]'); return !!p && !p.hidden && (!phone() || !!(p.closest('.dk-side') || {}).classList?.contains('open')); };
+  async function loadBC(force) {
+    if (!bcBox || BC.busy || (!force && Date.now() - BC.at < 120000)) return;
+    BC.busy = true; if (!BC.at) renderBC();
+    try { const j = await call('/api/sim/signals?days=7'); BC.sigs = j.signals || []; BC.unposted = j.unposted || []; BC.err = null; BC.at = Date.now(); }
+    catch (e) { BC.err = e.message; } finally { BC.busy = false; renderBC(); pricesBC(true); }
+  }
+  function bcGroups() {   // → [{ sym, ex, list }] per coin, newest signal first; list unfiltered
+    const cut = Date.now() - BC.days * DAY, by = new Map();
+    const all = BC.sigs.concat(BC.unposted).map(s => ({ ...s, t: tms(s.t) })).filter(s => s.t >= cut).sort((a, b) => b.t - a.t);
+    for (const s of all) { const k = pair(s.symbol); if (!by.has(k)) by.set(k, { sym: k, ex: exOf(s.ex), list: [] }); by.get(k).list.push(s); }
+    return [...by.values()];
+  }
+  const isSkip = s => s.state !== 'traded' && s.state !== 'waiting';
+  const bcKeep = s => BC.f === 'all' || (BC.f === 'traded' ? s.state === 'traded' : isSkip(s));
+  const bcMeta = s => (s.state === 'unposted' ? 'No-spot pump' : s.kind === 'switch' ? 'Switch ' + s.side : 'Pump short') + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : '') + ' · ' + ago(s.t);
+  function renderBC() {
+    if (!bcBox) return;
+    const groups = bcGroups(), n = { all: groups.length, traded: groups.filter(g => g.list.some(s => s.state === 'traded')).length, skipped: groups.filter(g => g.list.some(isSkip)).length };
+    const rows = groups.map(g => ({ ...g, list: g.list.filter(bcKeep) })).filter(g => g.list.length);
+    const seg = (attr, cur, opts) => `<div class="rx-seg" role="group">${opts.map(([v, l, c]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}${c != null ? ` <b>${c}</b>` : ''}</button>`).join('')}</div>`;
+    const period = BC.days === 1 ? '24 hours' : BC.days + ' days';
+    let body;
+    if (BC.err && !BC.at) body = `<p class="xbad">${ic('circle-x')} ${esc(BC.err)}</p>`;
+    else if (!BC.at) body = '<p class="wl-note"><span class="spin-s"></span> Loading the bot\'s coins…</p>';
+    else if (!rows.length) body = `<p class="wl-note">No ${BC.f === 'all' ? '' : BC.f + ' '}pump coins in the last ${period}.</p>`;
+    else body = rows.map(g => {
+      const d = BC.px[g.sym], shown = g.list.slice(0, 3), more = g.list.length - shown.length;
+      return `<div class="wb${g.sym === RD.U.sym ? ' on' : ''}" data-wbgo="${esc(g.sym)}|${g.ex}">
+        <div class="wb-h"><b>${esc(base(g.sym))}</b>${g.ex === 'bybit' ? '<span class="wb-ex">Bybit</span>' : ''}${d ? `<span class="mono">${fmtP(d.px)}</span><span class="chg ${d.chg < 0 ? 'down' : 'up'}">${pct(d.chg)}</span>` : ''}</div>
+        ${shown.map(s => `<div class="wb-s"><div class="wb-l">${botMark(s)}<button type="button" class="wb-rp" data-wbrp="${s.t}" aria-label="Replay ${esc(base(g.sym))} from this signal" title="Replay from this signal">${ic('rewind')}</button></div><p class="wb-meta">${esc(bcMeta(s))}</p>${s.note ? `<p class="wb-n">${esc(s.note)}</p>` : ''}</div>`).join('')}
+        ${more > 0 ? `<p class="wb-more">+${more} earlier signal${more === 1 ? '' : 's'} on ${esc(base(g.sym))}</p>` : ''}</div>`;
+    }).join('');
+    bcBox.innerHTML = `<div class="wb-top"><div class="wb-t"><b>Bot coins</b><button type="button" class="dk-ib" data-act="bc-reload" aria-label="Reload the bot's coins" title="Reload">${ic('refresh-cw')}</button></div>
+      <p class="wb-sub">Every pump coin the bot signalled: what it traded, what it skipped and why.</p>
+      <div class="wb-seg">${seg('bcd', BC.days, [[1, '24h'], [3, '3d'], [7, '7d']])}${seg('bcf', BC.f, [['all', 'All', n.all], ['traded', 'Traded', n.traded], ['skipped', 'Skipped', n.skipped]])}</div></div>
+      <div class="wb-list">${body}</div>`;
+  }
+  async function pricesBC(force) {   // the 24h price and change, as in the Watchlist rows (browser → exchange)
+    if (!bcBox || !BC.at || document.hidden || !watchOn() || (!force && Date.now() - BC.pxAt < 15000)) return;
+    BC.pxAt = Date.now();
+    const want = bcGroups().slice(0, 30);
+    await Promise.allSettled(want.map(g => RD.util.api(g.ex).ticker(g.sym).then(d => { BC.px[g.sym] = d; })));
+    renderBC();
+  }
+  if (bcBox) {
+    bcBox.addEventListener('click', e => {
+      const t = e.target;
+      if (t.closest('[data-act="bc-reload"]')) { loadBC(true); return; }
+      const d = t.closest('[data-bcd]'); if (d) { BC.days = +d.dataset.bcd; store.set('rd-adm-bcdays', BC.days); renderBC(); pricesBC(true); return; }
+      const f = t.closest('[data-bcf]'); if (f) { BC.f = f.dataset.bcf; store.set('rd-adm-bcf', BC.f); renderBC(); return; }
+      const row = t.closest('[data-wbgo]'); if (!row) return;
+      const [sym, ex] = row.dataset.wbgo.split('|'), rp = t.closest('[data-wbrp]');
+      if (RD.ext.tmUnclear) RD.ext.tmUnclear(sym);   // opened to review: its chart tags come back
+      if (rp) { RD.openAt(sym, ex, +rp.dataset.wbrp); }
+      else { if (RD.R.on) RD.exitReplay(); RD.setSymbol(sym, ex); }
+      if (phone()) RD.closeSheets();
+      setTimeout(renderBC, 50);
+    });
+    RD.on('pane', p => { if (p === 'watch') { renderBC(); loadBC(); pricesBC(true); } });
+    RD.on('sym', () => { if (watchOn()) renderBC(); });
+    setInterval(() => { if (watchOn() && !document.hidden) { loadBC(); pricesBC(); } }, 15000);
+    renderBC(); if (watchOn()) loadBC();
   }
 
   // ------------------------------------------------------------------ positioning for the coin on the chart

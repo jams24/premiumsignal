@@ -719,6 +719,19 @@ async function main() {
     da.load().catch(e => logger.warn(`[AUTO DESK] settings load failed: ${e.message}`)).finally(() => da.start());
   } catch (e) { logger.error(`[AUTO DESK] not loaded: ${e.message}`); }
   const autoTradeEnter = (info) => pumpAutoTrader.onEnter(info).catch(e => logger.error(`Pump auto-trade error: ${e.message}`));
+  // What the auto-trader did with a pump signal → pump_signals.auto_state, shown on the desk (Watchlist → Bot coins, the
+  // chart's Signal tag). kind 'exhaust' | 'switch'; r = the trader's own result ({ opened } | { skipped } | { waiting } |
+  // { error }, undefined when it threw). Not awaited: the trade path never waits on this write.
+  const saveAuto = (signalId, kind, via, r) => {
+    if (signalId == null) return;
+    const st = {
+      kind, via, at: Date.now(),
+      result: r?.opened ? 'opened' : r?.waiting ? 'waiting' : r?.skipped ? 'skipped' : 'error',
+      reason: r?.skipped ? String(r.skipped) : r?.waiting ? String(r.waiting) : r?.opened ? null : String(r?.error || 'auto-trade error'),
+      tradeId: r?.opened?.id ?? null, dayOffLab: r?.dayOffLab ? true : null,
+    };
+    db.savePumpAuto(signalId, st).catch(e => logger.warn(`Saving the auto-trade result of signal ${signalId} failed: ${e.message}`));
+  };
   // Channel trade updates: TP / stop / back-to-entry / 48h replies under every posted entry (exhaust short ✅ ENTER
   // replies, and switch longs / shorts when their 📣 channel posts are on), from the levels the channel showed
   const pumpChannelTracker = new PumpChannelTracker({
@@ -790,7 +803,8 @@ async function main() {
             // Long watches are only old runner-long signals from before the switch (no new ones are created):
             // the reply still goes out, but the retired runner long opens nothing
             if (r.kind === 'enter' && !long) {
-              await autoTradeEnter({ signalId: w.signalId, symbol: w.symbol, exchangeId: w.exchangeId, price: r.price, run7d: w.run7d ?? null, via: 'follow-up', spot: r.spot, korea: r.korea, buyers: r.buyers });
+              const ar = await autoTradeEnter({ signalId: w.signalId, symbol: w.symbol, exchangeId: w.exchangeId, price: r.price, run7d: w.run7d ?? null, via: 'follow-up', spot: r.spot, korea: r.korea, buyers: r.buyers });
+              saveAuto(w.signalId, 'exhaust', 'follow-up', ar);
             }
           } else if (r.kind === 'new_high') {
             w.high = r.top.high24;
@@ -1232,7 +1246,11 @@ async function main() {
               const run7dClosed = await measureRun7dClosed(ex, token.symbol).catch(() => null);
               const side = pumpAutoTrader.switchSide(run7dClosed);
               if (!side) {
-                if (run7dClosed != null) switchSkipped.add(`${token.symbol}:${today}`);
+                if (run7dClosed != null) {
+                  switchSkipped.add(`${token.symbol}:${today}`);
+                  db.logPumpUnposted(token.symbol, { exchange: token.exchange, price: token.price, pumpPct: ctx.priceChange || token.priceChange, run7d: run7dClosed, reason: `outside the switch zones (12–50% long, 50–${pumpAutoTrader.switchShortTo()}% short)` })
+                    .catch(e => logger.warn(`Logging unposted pump ${token.symbol} failed: ${e.message}`));
+                }
                 logger.info(`No-spot pump ${token.symbol}: 7d ${run7dClosed == null ? 'unknown' : run7dClosed.toFixed(0) + '%'} (closed candles) outside the switch zones — not posted`);
                 continue;
               }
@@ -1291,7 +1309,8 @@ async function main() {
               }
               const info = { signalId, symbol: token.symbol, exchangeId: token.exchange, price: token.price, run7d, run7dClosed: sw.run7dClosed, side: sw.side, spot, korea, crowd, bybitRetail: retailBy, via: 'signal' };
               if (signalId != null) pumpAutoTrader.switchAtSignal(info).catch(e => logger.warn(`Switch lab failed: ${e.message}`));
-              await pumpAutoTrader.switchTrade(info).catch(e => logger.error(`Switch trade at signal failed: ${e.message}`));
+              const ar = await pumpAutoTrader.switchTrade(info).catch(e => { logger.error(`Switch trade at signal failed: ${e.message}`); return { error: e.message }; });
+              saveAuto(signalId, 'switch', 'signal', ar);
               continue;
             }
 

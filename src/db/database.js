@@ -318,6 +318,20 @@ async function init(retries = 3) {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    -- No-spot pumps the switch left out (closed-candle 7-day run outside its long / short zones): not posted, not traded
+    -- and not in pump_signals. One row per coin per UTC day, for the desk's Watchlist → Bot coins.
+    CREATE TABLE IF NOT EXISTS pump_unposted (
+      id SERIAL PRIMARY KEY,
+      symbol TEXT NOT NULL,
+      exchange TEXT,
+      price DOUBLE PRECISION,
+      pump_pct DOUBLE PRECISION,
+      run7d DOUBLE PRECISION,
+      reason TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_pump_unposted_time ON pump_unposted(created_at);
+
     CREATE TABLE IF NOT EXISTS manual_prefs (
       telegram_id BIGINT PRIMARY KEY,
       prefs JSONB NOT NULL,
@@ -484,6 +498,8 @@ async function init(retries = 3) {
   await p.query('ALTER TABLE pump_signals ADD COLUMN IF NOT EXISTS channel_track JSONB');
   // 🎯 WEAK sweep-entry wait (auto-trader), so a wait survives redeploys/restarts
   await p.query('ALTER TABLE pump_signals ADD COLUMN IF NOT EXISTS sweep_state JSONB');
+  // What the auto-trader did with the signal (opened / skipped and the rule's reason), for the desk's Watchlist → Bot coins
+  await p.query('ALTER TABLE pump_signals ADD COLUMN IF NOT EXISTS auto_state JSONB');
   // TP1 each paper runner long opened with (the long's TP1 choice in /autopump); null = the plan's +6%
   for (const table of ['pump_runner_paper', 'pump_runner_signal']) {
     await p.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS tp1_pct DOUBLE PRECISION`);
@@ -764,6 +780,20 @@ async function getActiveSweepWaits(maxAgeMinutes) {
     [String(maxAgeMinutes)]
   );
   return rows;
+}
+
+async function savePumpAuto(id, state) {
+  await query('UPDATE pump_signals SET auto_state = $1 WHERE id = $2', [JSON.stringify(state), id]);
+}
+
+// A no-spot pump the switch left out; once per coin per UTC day (the scanner's in-memory guard is lost on a restart)
+async function logPumpUnposted(symbol, d) {
+  await query(
+    `INSERT INTO pump_unposted (symbol, exchange, price, pump_pct, run7d, reason)
+     SELECT $1, $2, $3, $4, $5, $6
+      WHERE NOT EXISTS (SELECT 1 FROM pump_unposted WHERE symbol = $1 AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
+    [symbol, d.exchange || null, d.price ?? null, d.pumpPct ?? null, d.run7d ?? null, d.reason || null]
+  );
 }
 
 async function saveChannelTrack(id, state) {
@@ -1410,4 +1440,4 @@ async function getDemandZoneOpenTrades() {
   return rows;
 }
 
-module.exports = { init, query, pool: { end: () => pool?.end() }, isKnownListing, addListing, saveSignal, getActiveSignals, updateSignalHit, closeSignal, getClosedSignals, getAllSignals, saveWhaleTx, saveSnapshot, getRecentSnapshots, getSignalStats, saveOISnapshot, saveDexAlert, saveIntelBrief, logAlert, logSkip, getUncheckedSkips, updateSkipOutcome, getAnalysisData, saveTrade, getOpenTrades, updateTradeHit, closeTrade, getTradeStats, updateTradeStopLoss, updateTradePeakPrice, updateTradePartialClose, updateTradeDCA, saveSettings, loadSettings, getTodayPnL, getAllTimePnL, getUser, createUser, grantUser, revokeUser, listUsers, getActiveUsers, setPaperFollow, getFollowers, getOnchainFollowers, saveUserPaperTrade, getOpenUserTrades, updateUserPaperTrade, closeUserPaperTrade, getUserTradeStats, getUserTradeStatsBySource, getUserDailyPnL, setUserPaperConfig, getUserClosedTrades, getUncheckedAlerts, getActiveAlerts, updateAlertPerformance, getAlertPerformance, getAlertPerformanceBySymbol, getSwingFollowers, getTradeStatsBySource, getSwingTradePerformance, getSwingOpenTrades, getDemandZonePerformance, getDemandZoneOpenTrades, logSpotSignal, logPumpSignal, savePumpWatch, getActivePumpWatches, saveSweepWait, getActiveSweepWaits, saveChannelTrack, getOpenChannelTracks, getPumpAutoConfig, savePumpAutoConfig, mergePumpAutoConfig, getSignalsToTrack, saveSignalTracking, saveManualOrder, getPendingManualOrders, setManualOrderStatus, updateManualOrderConfig, getManualPrefs, saveManualPrefs, getAlertMutes, saveAlertMutes, getWebTrading, saveWebTrading, getSmcAlerts, saveSmcAlerts };
+module.exports = { init, query, pool: { end: () => pool?.end() }, isKnownListing, addListing, saveSignal, getActiveSignals, updateSignalHit, closeSignal, getClosedSignals, getAllSignals, saveWhaleTx, saveSnapshot, getRecentSnapshots, getSignalStats, saveOISnapshot, saveDexAlert, saveIntelBrief, logAlert, logSkip, getUncheckedSkips, updateSkipOutcome, getAnalysisData, saveTrade, getOpenTrades, updateTradeHit, closeTrade, getTradeStats, updateTradeStopLoss, updateTradePeakPrice, updateTradePartialClose, updateTradeDCA, saveSettings, loadSettings, getTodayPnL, getAllTimePnL, getUser, createUser, grantUser, revokeUser, listUsers, getActiveUsers, setPaperFollow, getFollowers, getOnchainFollowers, saveUserPaperTrade, getOpenUserTrades, updateUserPaperTrade, closeUserPaperTrade, getUserTradeStats, getUserTradeStatsBySource, getUserDailyPnL, setUserPaperConfig, getUserClosedTrades, getUncheckedAlerts, getActiveAlerts, updateAlertPerformance, getAlertPerformance, getAlertPerformanceBySymbol, getSwingFollowers, getTradeStatsBySource, getSwingTradePerformance, getSwingOpenTrades, getDemandZonePerformance, getDemandZoneOpenTrades, logSpotSignal, logPumpSignal, savePumpWatch, getActivePumpWatches, saveSweepWait, getActiveSweepWaits, savePumpAuto, logPumpUnposted, saveChannelTrack, getOpenChannelTracks, getPumpAutoConfig, savePumpAutoConfig, mergePumpAutoConfig, getSignalsToTrack, saveSignalTracking, saveManualOrder, getPendingManualOrders, setManualOrderStatus, updateManualOrderConfig, getManualPrefs, saveManualPrefs, getAlertMutes, saveAlertMutes, getWebTrading, saveWebTrading, getSmcAlerts, saveSmcAlerts };

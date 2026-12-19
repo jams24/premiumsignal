@@ -244,6 +244,57 @@ async function mmrTiers(sym) {
   return tiers;
 }
 
+// ---------- what the bot did with a pump signal (the desk's Watchlist → Bot coins and the chart's Signal tag) ----------
+// The auto-trader's skip reasons in a word or two (the full sentence goes in `note`)
+const SKIP_WORDS = [
+  [/^BTC pause/, 'BTC pause'], [/BTC 7-day change could not/, 'BTC unknown'], [/^Spot-led/, 'spot-led'], [/Spot share could not/, 'spot unknown'],
+  [/no-spot coins are set to skip|Spot market could not/, 'no spot'], [/^Crowd skip/, 'crowd skip'], [/^Squeeze skip/, 'squeeze skip'],
+  [/^WEAK \+ funding/, 'WEAK + funding'], [/^Day off/, 'day off'], [/^Max open/, 'max open'], [/Daily loss stop/, 'daily loss stop'],
+  [/^Already have an open/, 'already open'], [/already auto-traded/, 'already traded'], [/perpetual\.$/, 'no perp'], [/not a coin/, 'not a coin'],
+  [/no API keys/, 'no API keys'], [/^No owner/, 'no owner'], [/below the \$1 minimum/, 'margin too small'], [/^switch real trades off$/, 'real switch off'],
+  [/^switch real (long|short)s off$/, 'real switch $1s off'], [/^(auto-trade off|disabled)$/, 'auto-trade off'], [/^executor declined$/, 'exchange refused'],
+  [/^in progress$/, 'busy'],
+];
+const SKIP_NOTES = {
+  'disabled': 'Auto-trade was OFF (/autopump → ✅ Turn ON).', 'auto-trade off': 'Auto-trade was OFF (/autopump → ✅ Turn ON).',
+  'switch real trades off': 'Real switch trades are off in /autopump — the paper lab tracks it.',
+  'switch real longs off': 'Real switch longs are off in /autopump — the paper lab tracks it.',
+  'switch real shorts off': 'Real switch shorts are off in /autopump — the paper lab tracks it.',
+  'executor declined': 'The executor refused it: an existing exchange position, minimum size, liquidity or price drift.',
+  'in progress': 'Another try at the same signal was running.',
+};
+const skipWord = reason => { const t = String(reason || ''); for (const [re, w] of SKIP_WORDS) { const m = t.match(re); if (m) return w.replace('$1', m[1] || ''); } return 'skipped'; };
+const money2 = v => (v == null || !isFinite(+v) ? '' : (+v >= 0 ? '+$' : '−$') + Math.abs(+v).toFixed(2));
+// → { kind 'short' | 'switch', side, state 'traded' | 'skipped' | 'noenter' | 'waiting' | 'paper', tag, note, trade, paper }
+function botDecision(s) {
+  const sw = s.sw && typeof s.sw === 'object' ? s.sw : null, kind = sw ? 'switch' : 'short', side = (sw && sw.side) || s.direction || 'short';
+  const a = s.auto_state && typeof s.auto_state === 'object' ? s.auto_state : null;
+  const trade = s.t_id ? { id: s.t_id, mode: s.t_mode, status: s.t_status, direction: s.t_dir, entry: s.t_entry, exit: s.t_exit,
+    pnl: s.t_status === 'closed' ? s.t_pnl : null, reason: s.t_reason, t: iso(s.t_at), t1: iso(s.t_closed) } : null;
+  const lab = s.d_status ? { lab: 'day off', status: s.d_status, pnl: s.d_pnl } : s.l_status ? { lab: 'switch', status: s.l_status, pnl: s.l_pnl } : null;
+  const paperTail = lab ? (lab.status === 'closed' ? ` Paper result ${money2(lab.pnl)}.` : ' Paper trade still open.') : '';
+  const out = (state, tag, note) => ({ kind, side, state, tag, note, trade, paper: lab });
+  const ended = { sl: +trade?.pnl > 0 ? 'stop (after a TP)' : 'stop', manual_close: 'closed by hand', tp4: 'TP4' }[trade?.reason] || String(trade?.reason || '').replace(/_/g, ' ');
+  if (trade) return out('traded', trade.status === 'open' ? 'open' : money2(trade.pnl) || 'closed',
+    `${trade.mode === 'live' ? 'Live' : 'Paper'} ${kind === 'switch' ? 'switch ' : 'auto '}${side} #${trade.id}${trade.status === 'open' ? ' — still open' : ended ? ' — ended: ' + ended : ''}.`);
+  // real switch trades of this side switched off in /autopump: a setting, not a rule — the paper lab trades it
+  if (a && a.result === 'skipped' && /^switch real/.test(a.reason || '')) return out('paper', skipWord(a.reason), (SKIP_NOTES[a.reason] || String(a.reason)) + paperTail);
+  if (a && a.result === 'skipped') return out('skipped', skipWord(a.reason), (SKIP_NOTES[a.reason] || String(a.reason || 'Skipped.')) + paperTail);
+  if (a && a.result === 'error') return out('skipped', 'error', `The auto-trade failed: ${a.reason || 'unknown error'}.`);
+  if (lab && lab.lab === 'day off') return out('skipped', 'day off', `A 📅 day off (${s.d_day || 'UTC'}) — the paper lab tracks the trade it skipped.` + paperTail);
+  if (kind === 'switch') return lab ? out('paper', 'paper only', 'No real switch trade (the reason is saved from 19 Dec 2026 on) — the paper lab took it.' + paperTail)
+    : out('skipped', 'not traded', 'No real switch trade (the reason is saved from 19 Dec 2026 on).');
+  if (s.sp_status === 'waiting') return out('waiting', 'sweep wait', 'WEAK signal said ✅ ENTER: waiting for price to sweep the top and close back under it.');
+  if (s.sp_outcome === 'expired') return out('skipped', 'no sweep', 'WEAK signal: price never swept the top within the wait — no trade.');
+  if (s.sp_outcome === 'missed') return out('skipped', 'sweep missed', 'The sweep came while the bot was down — not traded that late.');
+  if (s.sp_outcome === 'swept') return out('skipped', 'at the sweep', 'Swept the top, but the short was not placed at the sweep (a rule or the exchange refused it).');
+  if (s.w_status === 'watching') return out('waiting', 'watching', 'Waiting for ✅ ENTER (each signal is watched for 2 hours).');
+  if (s.w_outcome === 'expired') return out('noenter', 'no ENTER', 'Never said ✅ ENTER within 2 hours — nothing to trade.');
+  if (s.w_outcome === 'missed') return out('noenter', 'ENTER missed', 'Price gave back half the pump before ✅ ENTER — too late to short.');
+  if (s.w_outcome === 'enter') return out('skipped', 'not traded', 'Said ✅ ENTER but no trade opened (the skip reason is saved from 19 Dec 2026 on).');
+  return out('noenter', 'not watched', 'This signal was not watched for ✅ ENTER.');
+}
+
 // Answers every /api/sim/* request (the caller has already checked the dashboard key).
 async function handle(url, res) {
   const send = (code, obj) => {
@@ -296,12 +347,33 @@ async function handle(url, res) {
 
     if (url.pathname === '/api/sim/signals') {
       const days = Math.min(60, Math.max(1, parseInt(url.searchParams.get('days'), 10) || 14));
+      // each signal with what the bot did with it: its auto trade (pumpSignalId), the day-off / switch paper labs, the
+      // ✅ ENTER watch and 🎯 sweep wait, and the auto-trader's own result (auto_state, saved from 19 Dec 2026)
       const r = await db.query(
-        `SELECT id, symbol, direction, score, pump_pct, funding_rate, price, created_at
-           FROM pump_signals WHERE created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY created_at DESC LIMIT 300`, [days]);
+        `SELECT s.id, s.symbol, s.direction, s.score, s.pump_pct, s.funding_rate, s.price, s.created_at,
+                s.confluence->>'exchange' AS exchange, s.confluence->'switch' AS sw,
+                s.watch_state->>'status' AS w_status, s.watch_state->>'outcome' AS w_outcome,
+                s.sweep_state->>'status' AS sp_status, s.sweep_state->>'outcome' AS sp_outcome, s.auto_state,
+                t.id AS t_id, t.mode AS t_mode, t.status AS t_status, t.direction AS t_dir, t.entry_price AS t_entry,
+                t.exit_price AS t_exit, t.pnl AS t_pnl, t.close_reason AS t_reason, t.created_at AS t_at, t.closed_at AS t_closed,
+                d.status AS d_status, d.pnl_usd AS d_pnl, d.day AS d_day, l.status AS l_status, l.pnl_usd AS l_pnl
+           FROM pump_signals s
+           LEFT JOIN (SELECT DISTINCT ON (onchain_context->>'pumpSignalId') onchain_context->>'pumpSignalId' AS sid, id, mode, status,
+                             direction, entry_price, exit_price, COALESCE(pnl_usd, 0) + COALESCE(realized_pnl, 0) AS pnl, close_reason, created_at, closed_at
+                        FROM trades WHERE onchain_context ? 'pumpSignalId' AND created_at > NOW() - INTERVAL '1 day' * ($1 + 1)
+                       ORDER BY onchain_context->>'pumpSignalId', (mode = 'live') DESC, id DESC) t ON t.sid = s.id::text
+           LEFT JOIN pump_dayoff_paper d ON d.signal_id = s.id
+           LEFT JOIN pump_switch_paper l ON l.signal_id = s.id
+          WHERE s.created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY s.created_at DESC LIMIT 300`, [days]);
+      const u = await db.query(
+        `SELECT symbol, exchange, price, pump_pct, run7d, reason, created_at FROM pump_unposted
+          WHERE created_at > NOW() - INTERVAL '1 day' * $1 ORDER BY created_at DESC LIMIT 200`, [days]).catch(() => ({ rows: [] }));
       return send(200, {
         signals: r.rows.map(s => ({ id: s.id, symbol: s.symbol, direction: s.direction, score: s.score, pumpPct: s.pump_pct,
-          funding: s.funding_rate, price: s.price, t: iso(s.created_at) })),
+          funding: s.funding_rate, price: s.price, t: iso(s.created_at), ex: s.exchange || null, ...botDecision(s) })),
+        unposted: u.rows.map(x => ({ symbol: x.symbol, ex: x.exchange || null, price: x.price, pumpPct: x.pump_pct, run7d: x.run7d,
+          t: iso(x.created_at), kind: 'switch', state: 'unposted', tag: 'not posted',
+          note: `No spot market · 7-day run ${x.run7d >= 0 ? '+' : ''}${Math.round(x.run7d)}% is ${x.reason || 'outside the switch zones'} — not posted, not traded` })),
       });
     }
 
