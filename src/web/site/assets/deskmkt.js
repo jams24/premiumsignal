@@ -851,16 +851,24 @@
   const fpx = (v, a) => (a && !onChart(a) ? (+v).toLocaleString('en-US', { maximumFractionDigits: v >= 1000 ? 2 : v >= 1 ? 4 : 8 }) : fp(v));
   const utc = t => new Date(t).toISOString().slice(11, 16);
   const notifyOK = () => 'Notification' in window && Notification.permission === 'granted';
-  let actx = null;
+  let actx = null, primed = false;   // primed: the sound system has run once in this page (Safari lets it start only inside a click)
   const quiet = () => !!(RD.sound && RD.sound.muted());   // the bell in the top bar: every sound on this site muted
   const audioOK = () => !!actx && actx.state === 'running';
+  // the price alerts' sound system: its state shows in the legend, the Alerts section and the alarm card (🔇 while blocked)
+  function mkCtx() {
+    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.onstatechange = () => { if (actx.state === 'running') primed = true; RD.legend(); paintSec('al'); if (AR.el && !AR.el.hidden) card(); }; }
+    if (actx.state === 'running') primed = true;
+    return actx;
+  }
   // browsers play sound only after a click (or key) on the page: the first one wakes it, and it stays ready
   function unlockAudio(e) {   // e: a click / key — also in the Alerts section before the first alert (Safari needs it inside the click)
     const inAl = !!(e && e.target && e.target.closest && e.target.closest('[data-mk="al"]'));
-    if (!AL.sound || quiet() || (!waiting().length && !AR.on && !inAl)) return;
+    // the first click after the page opens wakes it even with no alert waiting yet, so an alert set later (after a price lookup,
+    // outside the click) or one that goes off before the next click can still sound; the bell's idle check switches it off again
+    if (!AL.sound || quiet() || (primed && !waiting().length && !AR.on && !inAl)) return;
     try {
-      if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.onstatechange = () => { RD.legend(); paintSec('al'); }; }
-      if (actx.state !== 'running') actx.resume().catch(() => {});
+      mkCtx();
+      if (actx.state !== 'running') actx.resume().then(() => { primed = true; }).catch(() => {});
       if (AR.on && !AR.src) ringSound();   // it went off before the first click
     } catch (e) { /* no audio */ }
   }
@@ -869,6 +877,7 @@
   // the alarm: one looping sound played by the audio system, so a hidden tab's slowed timers cannot break it up. It rings until you
   // stop it (Stop alarm, Esc, the bell in the top bar, from any tab) or for 10 minutes; then the card stays, quiet, until dismissed.
   const AR = { on: false, src: null, el: null, hits: [], cap: 0 };
+  const DEAF = '🔇 Your browser is blocking the sound until you click this page: click anywhere on it to hear the alarm';
   function ringBuf() {
     const sr = actx.sampleRate, notes = [988, 1319, 988, 1319], n = Math.round(sr * 0.13), b = actx.createBuffer(1, n * notes.length + Math.round(sr * 0.9), sr), d = b.getChannelData(0);
     notes.forEach((f, i) => { for (let j = 0; j < n; j++) d[i * n + j] = 0.35 * Math.min(1, j / (sr * 0.008)) * Math.min(1, (n - j) / (sr * 0.04)) * Math.sin(2 * Math.PI * f * j / sr); });
@@ -878,7 +887,7 @@
   function ringSound() {
     stopSound(); if (!AR.on || quiet()) return;
     try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      mkCtx();
       const s = actx.createBufferSource(); s.buffer = ringBuf(); s.loop = true; s.connect(actx.destination); s.start(); AR.src = s;
       if (actx.state !== 'running') actx.resume().catch(() => {});
     } catch (e) { AR.src = null; }
@@ -889,7 +898,7 @@
     if (!AR.hits.length) { if (AR.el) AR.el.hidden = true; return; }
     if (!AR.el) {
       const el = document.createElement('div'); el.setAttribute('role', 'alert'); el.dataset.alAlarm = '';
-      el.innerHTML = '<span class="dk-alarm-bell" aria-hidden="true">🔔</span><div class="dk-alarm-txt"><b></b><span></span></div><button type="button" class="dk-alarm-open" hidden>Open chart</button><button type="button" class="dk-alarm-stop"></button>';
+      el.innerHTML = '<span class="dk-alarm-bell" aria-hidden="true">🔔</span><div class="dk-alarm-txt"><b></b><span></span><em class="dk-alarm-deaf" hidden>' + DEAF + '</em></div><button type="button" class="dk-alarm-open" hidden>Open chart</button><button type="button" class="dk-alarm-stop"></button>';
       el.querySelector('.dk-alarm-stop').addEventListener('click', userStop);
       el.querySelector('.dk-alarm-open').addEventListener('click', () => { const h = AR.hits[AR.hits.length - 1]; userStop(); if (h) RD.setSymbol(h.sym, h.ex); });
       document.body.appendChild(el); AR.el = el;
@@ -900,6 +909,8 @@
     AR.el.querySelector('.dk-alarm-txt span').textContent = h.body;
     AR.el.querySelector('.dk-alarm-open').hidden = h.sym === U.sym && h.ex === U.ex;
     AR.el.querySelector('.dk-alarm-stop').textContent = AR.on ? 'Stop alarm' : 'Dismiss';
+    const deaf = AR.on && !quiet() && !audioOK();   // ringing into a sound system the browser has not let start: say so
+    AR.el.classList.toggle('deaf', deaf); AR.el.querySelector('.dk-alarm-deaf').hidden = !deaf; AR.el.querySelector('.dk-alarm-bell').textContent = deaf ? '🔇' : '🔔';
     AR.el.hidden = false;
     const other = [...document.querySelectorAll('.dk-alarm')].find(e => e !== AR.el && !e.hidden);   // the A+ alarm too: go under it
     AR.el.style.top = other ? Math.round(other.getBoundingClientRect().bottom + 8) + 'px' : '';
@@ -910,7 +921,7 @@
     if (!AL.sound || quiet()) return;
     if (what && RD.sound) RD.sound.played(what);
     try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      mkCtx();
       if (actx.state !== 'running') actx.resume().catch(() => {});   // switched off while nothing could sound (desksound.js)
       const t = actx.currentTime, tones = kind === 'news' ? [660, 880, 660] : [880, 1320];
       tones.forEach((f, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.type = 'sine';
@@ -918,8 +929,8 @@
         o.connect(g).connect(actx.destination); o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.15); });
     } catch (e) { /* no audio */ }
   }
-  function notify(title, text, sticky, open) {
-    if (!AL.notify || !notifyOK() || !(document.hidden || !document.hasFocus())) return;   // looking at the page: the card and the sound are enough
+  function notify(title, text, sticky, open, force) {   // force: the page cannot sound, so the system's notification sound has to do
+    if (!AL.notify || !notifyOK() || !(force || document.hidden || !document.hasFocus())) return;   // looking at the page: the card and the sound are enough
     try { const n = new Notification(title, { body: text, tag: 'rd-' + title, icon: '/icon.svg', requireInteraction: !!sticky, silent: quiet() });
       n.onclick = () => { window.focus(); n.close(); if (sticky) userStop(); if (open) open(); }; } catch (e) { /* not allowed */ }
   }
@@ -954,7 +965,10 @@
     } else if (AL.sound && !quiet()) beep('alert');
     card();
     if (AL.sound && !quiet() && RD.sound) RD.sound.played('🔔 Price alert: ' + title, rings);
-    notify('🔔 ' + title, body, rings, onChart(b) ? null : () => RD.setSymbol(b.sym, b.ex));
+    const open = onChart(b) ? null : () => RD.setSymbol(b.sym, b.ex);
+    notify('🔔 ' + title, body, rings, open);
+    // the browser kept the page silent (no click since it opened): the card says so, and a system notification brings its own sound
+    if (AL.sound && !quiet()) setTimeout(() => { if (!audioOK()) { notify('🔔 ' + title, body, rings, open, true); card(); } }, 800);
   }
   // hi / lo: the highest / lowest price since the last check (1-minute candles), so a wick through the level counts
   function checkAt(sym, ex, px, hi = px, lo = px) {
@@ -1092,7 +1106,7 @@
     if (e.target.closest('[data-mk-alclear]')) { fresh(); AL.list = AL.list.filter(a => !a.fired); saveAl(); paintSec('al'); return; }
     if (e.target.closest('[data-mk-altest]')) {   // what an alert sounds like (and wakes the sound): the alarm for 3 s, or the beep
       if (!AL.sound || quiet()) return;
-      try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (er) { return; }
+      try { mkCtx(); if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (er) { return; }
       if (AL.ring && !AR.on) { AR.on = true; ringSound(); setTimeout(() => { if (!AR.hits.length) { AR.on = false; stopSound(); } }, 3000); } else if (!AL.ring) beep('alert');
       return;
     }

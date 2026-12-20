@@ -34,7 +34,7 @@
   const unlockAudio = () => {
     try {
       const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-      if (!actx) { actx = new C(); actx.onstatechange = () => RD.legend(); }
+      if (!actx) { actx = new C(); actx.onstatechange = () => { RD.legend(); deafHint(); }; }
       if (actx.state !== 'running') actx.resume().catch(() => {});
       if (RG.on && !RG.src) ringSound();   // it went off before the first click on the page
     } catch (e) { /* no audio */ }
@@ -56,7 +56,7 @@
   function card(title, body, tone, open, ringing) {
     if (!RG.el) {
       const el = document.createElement('div'); el.setAttribute('role', 'alert');
-      el.innerHTML = '<span class="dk-alarm-bell" aria-hidden="true">🔔</span><div class="dk-alarm-txt"><b></b><span></span></div><button type="button" class="dk-alarm-open" hidden>Open chart</button><button type="button" class="dk-alarm-stop">Stop alarm</button>';
+      el.innerHTML = '<span class="dk-alarm-bell" aria-hidden="true">🔔</span><div class="dk-alarm-txt"><b></b><span></span><em class="dk-alarm-deaf" hidden>🔇 Your browser is blocking the sound until you click this page: click anywhere on it to hear the alarm</em></div><button type="button" class="dk-alarm-open" hidden>Open chart</button><button type="button" class="dk-alarm-stop">Stop alarm</button>';
       el.querySelector('.dk-alarm-stop').addEventListener('click', userStop);
       el.querySelector('.dk-alarm-open').addEventListener('click', () => { const f = RG.open; userStop(); if (f) f(); });
       document.body.appendChild(el); RG.el = el;
@@ -65,6 +65,13 @@
     RG.el.className = 'dk-alarm ' + tone + (ringing ? '' : ' quiet'); RG.el.querySelector('b').textContent = title; RG.el.querySelector('.dk-alarm-txt span').textContent = hm(Date.now()) + ' UTC · ' + body;
     RG.el.querySelector('.dk-alarm-open').hidden = !open; RG.el.querySelector('.dk-alarm-stop').textContent = ringing ? 'Stop alarm' : 'Dismiss'; RG.el.hidden = false;
     if (!ringing) RG.hide = setTimeout(stopRing, 120000);
+    deafHint();
+  }
+  // ringing while the browser keeps the page silent (no click since it opened): 🔇 and how to fix it, on the card itself
+  function deafHint() {
+    if (!RG.el) return;
+    const d = RG.on && !RG.el.classList.contains('quiet') && !quiet() && !soundReady();
+    RG.el.classList.toggle('deaf', d); RG.el.querySelector('.dk-alarm-deaf').hidden = !d; RG.el.querySelector('.dk-alarm-bell').textContent = d ? '🔇' : '🔔';
   }
   function ring(stage, title, body, tone, open) {
     if (RG.on && RG.stage > stage) return;   // a triggered setup keeps the alarm over a new "almost ready"
@@ -96,7 +103,7 @@
     const rings = U.aplusRing && !(stage === 2 && U.aplusRingTrig);   // "only when a setup triggers": almost ready plays the short sound once
     const sounds = rings ? !(RG.on && RG.stage > stage) : !RG.on;   // a triggered alarm keeps ringing over a new "almost ready"
     if (rings) ring(stage, title, body, tone, open); else if (!RG.on) { chime(stage); if (open) card(title, body, tone, open, false); }
-    if (away()) popup(title, body, tag, rings, open);
+    if (away() || (!quiet() && !soundReady())) popup(title, body, tag, rings, open);   // can't sound: the system notification's sound instead
     if (SND() && sounds && !quiet()) SND().played(title, rings);
   }
   document.addEventListener('click', e => {

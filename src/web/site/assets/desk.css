@@ -1114,6 +1114,7 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .dk-alarm-stop:hover { filter: brightness(1.08); }
 .dk-alarm-open { flex: none; height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--panel); color: var(--text); font: 600 13px var(--sans, inherit); cursor: pointer; }
 .dk-alarm-open[hidden] { display: none; } .dk-alarm-open:hover { background: var(--dk-hover); }
+.dk-alarm-deaf { font-style: normal; font-weight: 600; font-size: 12px; color: var(--warn); } .dk-alarm-deaf[hidden] { display: none; }
 .dk-alarm.quiet .dk-alarm-bell { animation: none; } .dk-alarm.quiet .dk-alarm-stop { background: var(--dk-hover); color: var(--text); }
 .dk-awbox { margin: 6px 0; padding: 6px 0; border-block: 1px solid var(--line); }
 .dk-awbox .dk-smcall { margin: 2px 4px 4px 30px; } .dk-awbox .dk-smcall span { padding: 0 2px; } .dk-awbox .dk-smcall button { min-width: 0; padding: 0 3px; }
