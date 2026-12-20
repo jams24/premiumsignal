@@ -47,7 +47,7 @@
   const lgMode = () => {   // phones: Short until picked here (All would cover this half-height chart)
     const v = C.lg || (U.lg !== 'off' && phone() ? 'short' : U.lg); return v === 'short' || v === 'off' ? v : 'all';
   };
-  const UP = { '1m': '15m', '5m': '1H', '15m': '4H', '30m': '4H', '1H': '4H', '2H': '1D', '4H': '1D', '1D': '1W', '1W': '1M' };
+  const UP = { '1m': '15m', '5m': '1H', '15m': '4H', '30m': '4H', '1H': '4H', '2H': '1D', '4H': '1D', '6H': '1D', '8H': '1D', '1D': '1W', '1W': '1M' };
 
   // ---- the pane
   const ROWS = [

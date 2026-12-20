@@ -24,11 +24,13 @@
   const TF = {
     '1m': { ms: MIN, b: '1m', y: '1' }, '5m': { ms: 5 * MIN, b: '5m', y: '5' }, '15m': { ms: 15 * MIN, b: '15m', y: '15' },
     '30m': { ms: 30 * MIN, b: '30m', y: '30' },
-    '1H': { ms: HOUR, b: '1h', y: '60' }, '2H': { ms: 2 * HOUR, b: '2h', y: '120' }, '4H': { ms: 4 * HOUR, b: '4h', y: '240' }, '1D': { ms: DAY, b: '1d', y: 'D' }, '1W': { ms: WEEK, b: '1w', y: 'W' },
+    '1H': { ms: HOUR, b: '1h', y: '60' }, '2H': { ms: 2 * HOUR, b: '2h', y: '120' }, '4H': { ms: 4 * HOUR, b: '4h', y: '240' },
+    '6H': { ms: 6 * HOUR, b: '6h', y: '360' }, '8H': { ms: 8 * HOUR, b: '8h', y: '480' },   // Bybit has no 480: its 8H is built from two 240s (bybit8)
+    '1D': { ms: DAY, b: '1d', y: 'D' }, '1W': { ms: WEEK, b: '1w', y: 'W' },
     '1M': { ms: MONTH, b: '1M', y: 'M' },
   };
-  const RES = { '1m': '1m', '5m': '1m', '15m': '1m', '30m': '1m', '1H': '1m', '2H': '5m', '4H': '5m', '1D': '15m', '1W': '1H', '1M': '4H' };   // replay feed per chart timeframe
-  const FXRES = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '15m', '1H': '1H', '2H': '1H', '4H': '1H', '1D': '1H', '1W': '1D', '1M': '1D' };   // FX: 1m kept 30 days, 5m / 15m 60, 1H 2 years
+  const RES = { '1m': '1m', '5m': '1m', '15m': '1m', '30m': '1m', '1H': '1m', '2H': '5m', '4H': '5m', '6H': '15m', '8H': '15m', '1D': '15m', '1W': '1H', '1M': '4H' };   // replay feed per chart timeframe
+  const FXRES = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '15m', '1H': '1H', '2H': '1H', '4H': '1H', '6H': '1H', '8H': '1H', '1D': '1H', '1W': '1D', '1M': '1D' };   // FX: 1m kept 30 days, 5m / 15m 60, 1H 2 years
   const resOf = (tf, ex) => ((ex || U.ex) === 'fx' ? FXRES : RES)[tf];
   const FEE_T = 0.0005, FEE_M = 0.0002, MMR = 0.005, START_BAL = 10000;
   const monthOf = (t, add) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + add, 1); };
@@ -159,6 +161,7 @@
     bybit: {
       name: 'Bybit', cap: 1000,
       async klines(sym, iv, o) {
+        if (iv === '8H') return bybit8(sym, o);
         const lim = Math.min(o.limit || 1000, 1000);
         const q = new URLSearchParams({ category: 'linear', symbol: sym, interval: TF[iv].y, limit: String(lim) });
         if (o.start != null) { q.set('start', String(o.start)); q.set('end', String(o.end != null ? o.end : o.start + lim * TF[iv].ms - 1)); }
@@ -189,7 +192,8 @@
       socket(sym, iv, onK) {
         const ws = new WebSocket('wss://stream.bybit.com/v5/public/linear');
         let ping = null;
-        ws.onopen = () => { ws.send(JSON.stringify({ op: 'subscribe', args: ['kline.' + TF[iv].y + '.' + sym] })); ping = setInterval(() => { try { ws.send('{"op":"ping"}'); } catch (e) { /* closed */ } }, 20000); };
+        if (iv === '8H') onK = join8(sym, onK);   // 4-hour stream, joined in pairs
+        ws.onopen = () => { ws.send(JSON.stringify({ op: 'subscribe', args: ['kline.' + (iv === '8H' ? '240' : TF[iv].y) + '.' + sym] })); ping = setInterval(() => { try { ws.send('{"op":"ping"}'); } catch (e) { /* closed */ } }, 20000); };
         ws.onmessage = m => { try { const d = JSON.parse(m.data); if (d.topic && d.data) for (const k of d.data) onK([+k.start, +k.open, +k.high, +k.low, +k.close, +k.volume]); } catch (e) { /* skip */ } };
         ws.addEventListener('close', () => clearInterval(ping));
         return { ws, close() { clearInterval(ping); ws.onclose = null; try { ws.close(); } catch (e) { /* closed */ } } };
@@ -221,6 +225,35 @@
   // or a background tab leaves — and if REST had news the socket never sent, the socket is reopened. So a socket that
   // connects but never sends (what Binance's old stream address does since the move to /market) can't freeze the chart.
   // o.last = the chart's newest candle · o.gap() = too far behind for one REST call (reload the chart)
+  // Bybit has no 8-hour candle: two 4-hour candles on the UTC 8-hour grid (00 / 08 / 16, Binance's 8h) make one. Same
+  // answer as a native interval: up to `limit` candles from `start` forward, or the last ones that open at or before `end`.
+  const H8 = 8 * HOUR, H4 = 4 * HOUR;
+  const pair8 = ks => { const out = []; for (const k of ks) { const b = floorTo(k[0], H8), c = out[out.length - 1];
+    if (c && c[0] === b) { c[2] = Math.max(c[2], k[2]); c[3] = Math.min(c[3], k[3]); c[4] = k[4]; c[5] += k[5]; } else out.push([b, k[1], k[2], k[3], k[4], k[5]]); } return out; };
+  async function bybit8(sym, o) {
+    const lim = Math.min(o.limit || 1000, 1000), fwd = o.start != null;
+    const a = fwd ? floorTo(o.start, H8) : floorTo(o.end != null ? o.end : Date.now(), H8) - (lim - 1) * H8;
+    const b = fwd ? (o.end != null ? o.end : a + lim * H8 - 1) : floorTo(o.end != null ? o.end : Date.now(), H8) + H8 - 1;
+    let ks = [];
+    for (let t = a; t <= b;) {   // ≤ 2,000 four-hour candles: two pages
+      const e = Math.min(b, t + 1000 * H4 - 1), got = await EX.bybit.klines(sym, '4H', { start: t, end: e, limit: 1000 });
+      ks = ks.concat(got.filter(k => k[0] >= t && k[0] <= e)); t = e + 1;
+    }
+    const out = pair8(ks).filter(k => fwd ? k[0] >= o.start && (o.end == null || k[0] <= o.end) : o.end == null || k[0] <= o.end);
+    return fwd ? out.slice(0, lim) : out.slice(-lim);
+  }
+  // the live 4-hour stream → the forming 8-hour candle (the first half from the stream, or fetched once when it has closed)
+  function join8(sym, onK) {
+    let first = null;
+    const b0 = floorTo(Date.now(), H8);
+    if (Date.now() >= b0 + H4) EX.bybit.klines(sym, '4H', { start: b0, end: b0 + H4 - 1, limit: 1 }).then(r => { if (r[0] && r[0][0] === b0 && !(first && first[0] === b0)) first = r[0]; }).catch(() => { /* the 5 s check fills it */ });
+    return k => {
+      const b = floorTo(k[0], H8);
+      if (k[0] === b) { first = k; onK(k.slice()); }
+      else if (first && first[0] === b) onK([b, first[1], Math.max(first[2], k[2]), Math.min(first[3], k[3]), k[4], first[5] + k[5]]);
+    };
+  }
+
   function liveFeed(ex, sym, iv, onK, o) {
     const E = EX[ex], ms = TF[iv].ms;
     let sock = null, dead = false, heard = Date.now(), got = 0, opened = 0, busy = false, top = o.last || null;   // heard: last message or (re)open · got: last message
@@ -1315,7 +1348,7 @@
   const rpMin = () => 2 * TF[resOf(U.tf)].ms;
   // the replay feed: FX-feed 1D charts play 1H candles (the forming day grows hour by hour), but Yahoo keeps 1H for 2 years
   // only, so an older start plays daily candles (one step = one day) — it used to step through empty hours, nothing moving
-  const replayRes = () => { const r = resOf(U.tf); return U.ex === 'fx' && r === '1H' && U.tf !== '1H' && U.tf !== '2H' && U.tf !== '4H' && R.clock < Date.now() - 700 * DAY ? '1D' : r; };
+  const replayRes = () => { const r = resOf(U.tf); return U.ex === 'fx' && r === '1H' && !['1H', '2H', '4H', '6H', '8H'].includes(U.tf) && R.clock < Date.now() - 700 * DAY ? '1D' : r; };
   async function enterReplay(t) {
     if (!isFinite(t) || t > Date.now() - rpMin()) { toast('Pick a moment in the past.'); return; }
     closeModals(); pausePlay(); clearPick();
@@ -3635,7 +3668,7 @@
   // POI (Indicators → POI): every order block price has not come back to yet, graded by the five usual "best POI" boxes
   // (SMC.poiBoxes, the code our test ran). The trend and the premium / discount half come from the next slower chart, built
   // here from this chart's closed candles. Shown: the nearest two each side (where price meets one next), each with its grade.
-  const HTF_OF = { '1m': '5m', '5m': '15m', '15m': '1H', '30m': '4H', '1H': '4H', '2H': '1D', '4H': '1D', '1D': '1W' };
+  const HTF_OF = { '1m': '5m', '5m': '15m', '15m': '1H', '30m': '4H', '1H': '4H', '2H': '1D', '4H': '1D', '6H': '1D', '8H': '1D', '1D': '1W' };
   function poiList(base, SR = SMCR, tf = U.tf) {   // also the Compare chart's (its own SMC result and timeframe)
     const E = window.SMC; if (!E.poiPrep) return null;
     const closed = base.slice(0, -1); if (!closed.length) return null;   // without the stand-in candle that closes the last one

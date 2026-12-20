@@ -71,6 +71,8 @@ const IV = {
   '1H': { y: '60m', ms: HOUR, keep: 729 * DAY, span: 729 * DAY },
   '2H': { y: '60m', ms: 2 * HOUR, keep: 729 * DAY, span: 729 * DAY },   // two 1h candles each, like 4H
   '4H': { y: '60m', ms: 4 * HOUR, keep: 729 * DAY, span: 729 * DAY },
+  '6H': { y: '60m', ms: 6 * HOUR, keep: 729 * DAY, span: 729 * DAY },   // six / eight 1h candles each, on the UTC 6- / 8-hour grid (as Binance)
+  '8H': { y: '60m', ms: 8 * HOUR, keep: 729 * DAY, span: 729 * DAY },
   '1D': { y: '60m', ms: DAY, keep: Infinity, span: Infinity },
   '1W': { y: '60m', ms: WEEK, keep: Infinity, span: Infinity },
   '1M': { y: '60m', ms: 31 * DAY, keep: 40 * 365 * DAY, span: Infinity },   // Yahoo's daily FX goes back to ~2003 (DXY 1971)
@@ -215,7 +217,8 @@ function getText(url, headers) {
     req.on('error', no);
   }));
 }
-const DIV = { '1m': '1MIN', '5m': '5MIN', '15m': '15MIN', '30m': '30MIN', '1H': '1HOUR', '2H': '1HOUR', '4H': '4HOUR', '1D': '1DAY', '1W': '1DAY', '1M': '1DAY' };
+const HMERGE = new Set(['2H', '6H', '8H']);   // spot gold: chart candles merged from Dukascopy's 1h
+const DIV = { '1m': '1MIN', '5m': '5MIN', '15m': '15MIN', '30m': '30MIN', '1H': '1HOUR', '2H': '1HOUR', '4H': '4HOUR', '6H': '1HOUR', '8H': '1HOUR', '1D': '1DAY', '1W': '1DAY', '1M': '1DAY' };
 const DUKA = 'https://freeserv.dukascopy.com/2.0/?path=chart/', DREF = { Referer: DUKA + 'index' };
 // one call: up to `limit` (≤ 5,000) finished candles from ts forward (N, open time ≥ ts) or back (P, ≤ ts), oldest first
 function dukaSide(P, iv, ts, dir, limit, side) {
@@ -279,7 +282,7 @@ async function sqMinute(P, mins) {
 // candle built from the finished minutes in it (+ the Swissquote minute).
 async function goldRows(P, tf, o) {
   const { fwd, start, to, limit, now } = o, I = IV[tf], day = tf === '1D' || tf === '1W' || tf === '1M', iv = DIV[tf];
-  const per = tf === '1W' ? 6 : tf === '1M' ? 23 : tf === '1D' ? 1.2 : tf === '2H' ? 2 : 1;   // source candles per chart candle (days incl. Sunday's hour; 2H = two 1h)
+  const per = tf === '1W' ? 6 : tf === '1M' ? 23 : tf === '1D' ? 1.2 : HMERGE.has(tf) ? IV[tf].ms / HOUR : 1;   // source candles per chart candle (days incl. Sunday's hour; 2H / 6H / 8H = 1h candles)
   const need = Math.min(30000, Math.ceil(limit * per) + 2), H6 = 6 * HOUR, tsLive = Math.ceil(now / 5000) * 5000;
   const live = !fwd && now - to < 2 * HOUR;
   let rows;
@@ -300,7 +303,7 @@ async function goldRows(P, tf, o) {
     else if (cur.length) rows = dedupe(rows.filter(r => r[0] < k0).concat(merge(cur, key)));
   }
   if (day) { rows = merge(rows, dayKey); if (tf === '1W') rows = merge(rows, weekKey); if (tf === '1M') rows = merge(rows, monthKey); }
-  if (tf === '2H') rows = merge(rows, t => Math.floor(t / (2 * HOUR)) * 2 * HOUR);
+  if (HMERGE.has(tf)) rows = merge(rows, t => Math.floor(t / I.ms) * I.ms);
   return rows;
 }
 async function goldTicker(P) {
@@ -323,7 +326,7 @@ async function stockHours(P, tf, from, to, live, ttl, now) {
     to > cut ? rawRange(P, '30m', Math.max(from, cut), to, live, ttl, YKEEP['30m']) : [],
   ]);
   let rows = dedupe(old.filter(r => r[0] < cut).concat(merge(recent.slice(), t => Math.floor(t / HOUR) * HOUR)));
-  if (tf === '2H' || tf === '4H') rows = merge(rows, t => Math.floor(t / IV[tf].ms) * IV[tf].ms);
+  if (tf !== '1H') rows = merge(rows, t => Math.floor(t / IV[tf].ms) * IV[tf].ms);
   return rows;
 }
 
@@ -347,8 +350,8 @@ async function klines(sym, tf, o = {}) {
   }
   // the markets are shut ~2 days a week: ask for 1.45× the time plus a weekend so `limit` candles come back. Stocks trade
   // 6.5 hours a weekday (~1 day in 5): 5.6× for 1m–1H, 4.5× for 2H (4 two-hour candles a day), 3.6× for 4H (2–3 four-hour
-  // candles a day), plus holidays
-  const more = P.stock ? (I.ms >= DAY ? 1.5 : I.ms >= 4 * HOUR ? 3.6 : I.ms >= 2 * HOUR ? 4.5 : 5.6) : 1.45;
+  // candles a day), 3× for 6H and 2.4× for 8H (2 a day), plus holidays
+  const more = P.stock ? (I.ms >= DAY ? 1.5 : I.ms >= 8 * HOUR ? 2.4 : I.ms >= 6 * HOUR ? 3 : I.ms >= 4 * HOUR ? 3.6 : I.ms >= 2 * HOUR ? 4.5 : 5.6) : 1.45;
   let from = gold ? gold[0][0] : fwd ? o.start : to - limit * I.ms * more - (P.stock ? 5 : 3) * DAY;
   // stock windows are asked on whole days (chart): 1m over 5 days stays inside Yahoo's 8 days a call
   from = Math.max(from, now - I.keep, to - (P.stock && tf === '1m' ? 5 * DAY : I.span));
@@ -365,7 +368,7 @@ async function klines(sym, tf, o = {}) {
       rows = await rawRange(P, '1d', from, to, live, ttl, Infinity);   // the exchange's own daily candles, back to the listing
       if (tf === '1W') rows = merge(rows, weekKey);
       if (tf === '1M') rows = merge(rows, monthKey);
-    } else if (P.stock && (tf === '1H' || tf === '2H' || tf === '4H')) rows = await stockHours(P, tf, qFrom, live ? now : qTo, live, ttl, now);
+    } else if (P.stock && ['1H', '2H', '4H', '6H', '8H'].includes(tf)) rows = await stockHours(P, tf, qFrom, live ? now : qTo, live, ttl, now);
     else if (tf === '1D' || tf === '1W' || tf === '1M') {
       const hKeep = IV['1H'].keep, hFrom = Math.max(from, now - hKeep + DAY);
       rows = hFrom < to ? merge(await rawRange(P, '60m', hFrom, to, live, ttl, hKeep), dayKey) : [];
@@ -379,7 +382,7 @@ async function klines(sym, tf, o = {}) {
       if (tf === '1M') rows = merge(rows, monthKey);
     } else {
       rows = await rawRange(P, I.y, qFrom, live ? now : qTo, live, ttl, I.keep);
-      if (tf === '2H' || tf === '4H') rows = merge(rows, t => Math.floor(t / I.ms) * I.ms);
+      if (['2H', '4H', '6H', '8H'].includes(tf)) rows = merge(rows, t => Math.floor(t / I.ms) * I.ms);
       if (tf === '30m') rows = merge(rows, t => Math.floor(t / (30 * MIN)) * 30 * MIN);
     }
     return rows;
