@@ -24,11 +24,11 @@
   const TF = {
     '1m': { ms: MIN, b: '1m', y: '1' }, '5m': { ms: 5 * MIN, b: '5m', y: '5' }, '15m': { ms: 15 * MIN, b: '15m', y: '15' },
     '30m': { ms: 30 * MIN, b: '30m', y: '30' },
-    '1H': { ms: HOUR, b: '1h', y: '60' }, '4H': { ms: 4 * HOUR, b: '4h', y: '240' }, '1D': { ms: DAY, b: '1d', y: 'D' }, '1W': { ms: WEEK, b: '1w', y: 'W' },
+    '1H': { ms: HOUR, b: '1h', y: '60' }, '2H': { ms: 2 * HOUR, b: '2h', y: '120' }, '4H': { ms: 4 * HOUR, b: '4h', y: '240' }, '1D': { ms: DAY, b: '1d', y: 'D' }, '1W': { ms: WEEK, b: '1w', y: 'W' },
     '1M': { ms: MONTH, b: '1M', y: 'M' },
   };
-  const RES = { '1m': '1m', '5m': '1m', '15m': '1m', '30m': '1m', '1H': '1m', '4H': '5m', '1D': '15m', '1W': '1H', '1M': '4H' };   // replay feed per chart timeframe
-  const FXRES = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '15m', '1H': '1H', '4H': '1H', '1D': '1H', '1W': '1D', '1M': '1D' };   // FX: 1m kept 30 days, 5m / 15m 60, 1H 2 years
+  const RES = { '1m': '1m', '5m': '1m', '15m': '1m', '30m': '1m', '1H': '1m', '2H': '5m', '4H': '5m', '1D': '15m', '1W': '1H', '1M': '4H' };   // replay feed per chart timeframe
+  const FXRES = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '15m', '1H': '1H', '2H': '1H', '4H': '1H', '1D': '1H', '1W': '1D', '1M': '1D' };   // FX: 1m kept 30 days, 5m / 15m 60, 1H 2 years
   const resOf = (tf, ex) => ((ex || U.ex) === 'fx' ? FXRES : RES)[tf];
   const FEE_T = 0.0005, FEE_M = 0.0002, MMR = 0.005, START_BAL = 10000;
   const monthOf = (t, add) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + add, 1); };
@@ -1315,7 +1315,7 @@
   const rpMin = () => 2 * TF[resOf(U.tf)].ms;
   // the replay feed: FX-feed 1D charts play 1H candles (the forming day grows hour by hour), but Yahoo keeps 1H for 2 years
   // only, so an older start plays daily candles (one step = one day) — it used to step through empty hours, nothing moving
-  const replayRes = () => { const r = resOf(U.tf); return U.ex === 'fx' && r === '1H' && U.tf !== '1H' && U.tf !== '4H' && R.clock < Date.now() - 700 * DAY ? '1D' : r; };
+  const replayRes = () => { const r = resOf(U.tf); return U.ex === 'fx' && r === '1H' && U.tf !== '1H' && U.tf !== '2H' && U.tf !== '4H' && R.clock < Date.now() - 700 * DAY ? '1D' : r; };
   async function enterReplay(t) {
     if (!isFinite(t) || t > Date.now() - rpMin()) { toast('Pick a moment in the past.'); return; }
     closeModals(); pausePlay(); clearPick();
@@ -3635,7 +3635,7 @@
   // POI (Indicators → POI): every order block price has not come back to yet, graded by the five usual "best POI" boxes
   // (SMC.poiBoxes, the code our test ran). The trend and the premium / discount half come from the next slower chart, built
   // here from this chart's closed candles. Shown: the nearest two each side (where price meets one next), each with its grade.
-  const HTF_OF = { '1m': '5m', '5m': '15m', '15m': '1H', '30m': '4H', '1H': '4H', '4H': '1D', '1D': '1W' };
+  const HTF_OF = { '1m': '5m', '5m': '15m', '15m': '1H', '30m': '4H', '1H': '4H', '2H': '1D', '4H': '1D', '1D': '1W' };
   function poiList(base, SR = SMCR, tf = U.tf) {   // also the Compare chart's (its own SMC result and timeframe)
     const E = window.SMC; if (!E.poiPrep) return null;
     const closed = base.slice(0, -1); if (!closed.length) return null;   // without the stand-in candle that closes the last one

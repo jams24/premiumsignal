@@ -11,7 +11,7 @@
   const { U } = RD, X = RD.ext, { esc, money, coin, phone } = RD.util;
   const API = '/api/autotrade', MAXC = 6;
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], WEEK = [1, 2, 3, 4, 5, 6, 0];
-  const STF = { '1m': '5m', '5m': '5m', '15m': '15m', '30m': '30m', '1H': '1H', '4H': '4H' };
+  const STF = { '1m': '5m', '5m': '5m', '15m': '15m', '30m': '30m', '1H': '1H', '2H': '2H', '4H': '4H' };
   const TFS = ['5m', '15m', '30m', '1H', '4H'];
   const HOURS0 = { any: 'Any time', ny: 'New York session 08:00–17:00', nyoc: 'New York open + close 08–10, 15–17', opens: 'London + New York opens 07–11, 13–17 UTC' };
   const SET = { aplus: 'A+', rd: 'RD ▲ / ▼', nyo: 'NY open plan' };

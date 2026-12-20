@@ -6,8 +6,8 @@ const { esc, page, LOGO_SVG, themeBtn, asset, icon } = require('./html');
 const LWC = '<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.2.1/dist/lightweight-charts.standalone.production.js" ' +
   'integrity="sha384-KkYqTZlM13Zya6fVUF3IGCBOQ1ehFeJVVgxaVvD/0MebineF9EI8Jkd3NnWNChqN" crossorigin="anonymous" defer></script>';
 
-const TFS = ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W', '1M'];
-const TFN = { '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes', '30m': '30 minutes', '1H': '1 hour', '4H': '4 hours', '1D': '1 day', '1W': '1 week', '1M': '1 month' };
+const TFS = ['1m', '5m', '15m', '30m', '1H', '2H', '4H', '1D', '1W', '1M'];
+const TFN = { '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes', '30m': '30 minutes', '1H': '1 hour', '2H': '2 hours', '4H': '4 hours', '1D': '1 day', '1W': '1 week', '1M': '1 month' };
 const TOOLS = [
   ['cursor', 'mouse-pointer-2', 'Cursor (Esc)'], ['cross', 'crosshair', 'Crosshair'], null,
   ['pen', 'pencil', 'Pencil: draw freehand (P)'], ['trend', 'move-diagonal', 'Trend line (T)'], ['zig', 'activity', 'Zig-zag: click each swing high and low, labelled HH / HL / LH / LL (Z)'], ['hline', 'minus', 'Horizontal line (H)'], ['ray', 'move-horizontal', 'Horizontal ray (R)'], ['wick', 'wick-line', 'Wick line: click a candle\'s wick, the line runs from its high / low to the candle that closes through it (BOS), plain, add your own text if you want (W)'],
