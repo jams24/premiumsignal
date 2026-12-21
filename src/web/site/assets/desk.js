@@ -2698,10 +2698,17 @@
       pdCheck();   // more candles loaded (scrolled back) while this was on its way
     }).catch(() => { if (PDBUSY === busy) { PDBUSY = ''; PDFAIL = { key, at: Date.now() }; } });
   }
-  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, all: U.pdhlAll, t2x, p2y, fp, ph: paneH() }); }
+  // their own colour (21 Dec, user: "the previous day low and previous day high is hard to see"): they were drawn in the blue
+  // that trend lines, structure lines and order-block boxes use too, 1.5 px, with plain text tags. Now cyan (no other mark uses it),
+  // a 2 px line, tags filled in that colour and the price on the price axis (pdAxis); a level above / below the view gets a filled
+  // ▲ / ▼ tag that steps under the legend's text instead of sitting on it.
+  const pdCol = () => isLight() ? '#0e7490' : '#22d3ee', pdInk = () => isLight() ? '#ffffff' : '#0b0e14';
+  const legendCovers = () => coversOf(box, [document.querySelector('.dk-qt'), document.querySelector('.tt')], [document.querySelector('[data-legend]')]);
+  function drawPD(g, W) { paintPD(g, W, { pd: PDAY, all: U.pdhlAll, t2x, p2y, fp, ph: paneH(), covers: legendCovers }); }
   function paintPD(g, W, o) {
-    const pd = o.pd, t2x = o.t2x, p2y = o.p2y, fp = o.fp, past = !!(o.all && pd.past && pd.past.length);
+    const pd = o.pd, t2x = o.t2x, p2y = o.p2y, fp = o.fp, past = !!(o.all && pd.past && pd.past.length), C = pdCol(), INK = pdInk();
     g.font = '600 10px "Geist Mono", ui-monospace, monospace';
+    const cv = o.covers ? o.covers() : [], onCover = (l, r, y) => cv.some(q => l < q.r && r > q.l && y + 8 > q.t && y - 8 < q.b);
     if (past) {   // earlier days: thinner and fainter, each across its own day, tagged at the day's end when there is room
       g.lineWidth = 1; g.textAlign = 'right'; g.textBaseline = 'middle';
       for (const q of pd.past) {
@@ -2709,10 +2716,11 @@
         const x0 = Math.max(0, xa), x1 = Math.min(W, xb), w = x1 - x0;
         for (const [p, name] of [[q.h, 'PDH'], [q.l, 'PDL']]) {
           const y = p2y(p); if (y == null) continue;
-          g.strokeStyle = hexA(COL.pri, 0.5); g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+          g.strokeStyle = hexA(C, 0.55); g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
           const txt = w >= 130 ? name + ' ' + fp(p) : w >= 44 ? name : '';
-          if (txt) {   // remembered, so today's edge tags step around it just after midnight (the day ends near the edge)
-            const ty = y + (name === 'PDH' ? -7 : 7); g.fillStyle = hexA(COL.pri, 0.8); g.fillText(txt, x1 - 4, ty);
+          const ty = y + (name === 'PDH' ? -7 : 7);
+          if (txt && !onCover(x1 - 4 - g.measureText(txt).width, x1 - 4, ty)) {   // remembered, so today's edge tags step around it just after midnight (the day ends near the edge); never on the legend's text
+ g.fillStyle = hexA(C, 0.85); g.fillText(txt, x1 - 4, ty);
             edgeList(g).push({ y: ty, x0: x1 - 4 - g.measureText(txt).width, x1: x1 - 4, text: txt });
           }
         }
@@ -2726,9 +2734,21 @@
       const y = p2y(p); if (y == null) continue;
       // above / below the view (a big day: 11 Dec BTC's PDH sat 3,000 over price): a tag on that edge so it's never out of
       // sight; one row in from the edge, clear of the structure lines' Strong / Weak tag there
-      if (y < 0 || y > PH) { const top = y < 0; label(g, (top ? '▲ ' : '▼ ') + name + ' ' + fp(p), W - 4, top ? 30 : PH - 28, COL.pri, 'right', COL.bg); continue; }
-      g.strokeStyle = hexA(COL.pri, 0.85); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
-      edgeLabel(g, name + ' ' + fp(p), W - 4, y + (name === 'PDH' ? -9 : 9), COL.pri, name === 'PDH' ? -1 : 1, COL.bg);   // solid: readable over the newest candles
+      if (y < 0 || y > PH) {
+        const top = y < 0, txt = (top ? '▲ ' : '▼ ') + name + ' ' + fp(p);
+        g.font = '600 10.5px "Geist Mono", ui-monospace, monospace';
+        const w = g.measureText(txt).width + 8, x1 = W - 4, L = edgeList(g);
+        // under (over) whatever legend text sits at that edge, never on it, and a row past the other one when both are off the view
+        let ly = top ? 30 : PH - 28;
+        for (let k = 0, r, e; k < 8; k++) {
+          if ((r = cv.find(q => x1 - w < q.r && x1 > q.l && ly + 8 > q.t && ly - 8 < q.b))) ly = top ? r.b + 9 : r.t - 9;
+          else if ((e = L.find(q => Math.abs(q.y - ly) < 16 && q.x0 < x1 && x1 - w < q.x1))) ly = e.y + (top ? 17 : -17);
+          else break;
+        }
+        label(g, txt, x1, ly, INK, 'right', C); L.push({ y: ly, x0: x1 - w, x1, text: txt }); continue;
+      }
+      g.strokeStyle = C; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, y); g.lineTo(W, y); g.stroke();
+      edgeLabel(g, name + ' ' + fp(p), W - 4, y + (name === 'PDH' ? -10 : 10), INK, name === 'PDH' ? -1 : 1, C);   // filled: readable over the newest candles
     }
   }
   // the highest high and lowest low of the candles on screen, like TradingView's high / low labels: a faint line from
@@ -2784,6 +2804,12 @@
     text: () => cdText(), visible: () => !!cdText(), tickVisible: () => false,
     backColor: () => cdCol(), textColor: () => (lightCol(cdCol()) ? '#131722' : '#ffffff'),
   };
+  // PDH / PDL's price on the price axis, filled in their colour like an order line's, while the level is in view
+  const pdAxP = k => (U.pdhl && PDAY && TF[U.tf].ms < WEEK && U.tf !== '1M' ? PDAY[k] : null);
+  const pdAxY = k => { const p = pdAxP(k), y = p == null ? null : cs.priceToCoordinate(p); return y == null || y < 0 || y > paneH() ? null : y; };
+  const pdAxis = k => ({ coordinate: () => { const y = pdAxY(k); return y == null ? -999 : y; }, text: () => { const p = pdAxP(k); return p == null ? '' : cs.priceFormatter().format(p); },   // as the axis writes prices
+    visible: () => pdAxY(k) != null, tickVisible: () => false, backColor: () => pdCol(), textColor: () => pdInk() });
+  const PDAX = { h: pdAxis('h'), l: pdAxis('l') };
   let cdWas = '';
   setInterval(() => { if (document.hidden) return; const t = cdText(); if (t !== cdWas) { cdWas = t; prim.req(); } }, 1000);
   const prim = {
@@ -2792,7 +2818,7 @@
     req() { if (this._p) this._p.requestUpdate(); },
     updateAllViews() { /* drawn from state */ },
     paneViews() { return VIEWS; },
-    priceAxisViews() { return [CDV]; },
+    priceAxisViews() { return [CDV, PDAX.h, PDAX.l]; },
   };
   const VIEWS = [
     { zOrder: () => 'bottom', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(s => { if (U.vp && volOK()) { s.context.save(); drawVP(s.context, s.mediaSize.width); s.context.restore(); } else if (VPM.X) VPM.clear(); if (U.smcFvg && FVGS && !X.smcOff) { s.context.save(); drawFVG(s.context, s.mediaSize.width); s.context.restore(); } if (smcAny() && !X.smcOff) drawSMC(s.context, s.mediaSize.width); xDraw(s.context, s.mediaSize.width, 'bottom'); }) }) },
@@ -4291,7 +4317,7 @@
     startPick, clearPick, hint, toast, lastSwing, COL, candleOpts, volColor, LS: LC.LineStyle, get PREC() { return PREC; }, get SMCR() { return SMCR; }, get FVGS() { return FVGS; }, get FVGBOX() { return FVGBOX; }, get TLS() { return TLS; }, TLF, get PDAY() { return PDAY; }, get SMCDRAWN() { return SMCDRAWN; }, get KPOI() { return KPOI; }, get ZIGDRAWN() { return ZIGDRAWN; }, get WICKDRAWN() { return WICKDRAWN; }, wickEnd, get POSDRAWN() { return POSDRAWN; }, get VRPDRAWN() { return VRPDRAWN; }, VRPC, posResult, get DRAFT() { return DRAFT; }, get TOOL() { return TOOL; }, drawings: () => DRAW[U.sym] || [], get TLBOX() { return TLBOX; }, FVG_LEN, marksNow: () => (markers && markers.markers ? markers.markers() : []), get BTAB() { return BTAB; },
     setBTab: t => { BTAB = t; if (U.bmin) { U.bmin = false; saveUI(); root.classList.remove('b-min'); } renderBottom(false); }, renderBottom: () => renderBottom(false),
     menuOpen: (x, y, p) => menuOpen(x, y, p != null ? { p: rt(p), what: 'chart price', t: null } : snapAt(x, y)), menuClose, qStart, qPlan, qEnd, Q, paperSubmit, readT, store, chartEl, box,
-    t2x, dt2x, p2y, label, edgeLabel, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
+    t2x, dt2x, p2y, label, edgeLabel, pdCol, pdInk, req: () => prim.req(), tlSave, paint: { fvg: paintFVG, tl: paintTL, smc: paintSMC, pd: paintPD, hilo: paintHiLo, covers: coversOf }, legend: () => legend(), refreshMarkers: () => setMarkers(), get PICK() { return PICK; }, FEE_T,
     pause: () => { if (R.playing) pausePlay(); },
     get lastPx() { return S.lastPx; },
     util: { volOK, fxVolTip, fxVolTag, exLabel, FXFUT, FXIDX, IDXTIP, GOLD, FXSTK, stkTip, fp, money, pct, fq, fr, fv, esc, rt, coin, tshort, tnice, dur, num, ic, phone, hexA, nowT, fetchRange, fetchSpan, api, TF, RES, resOf, mktName, bucket, nextB, smcOpt, MIN, HOUR, DAY, WEEK, WEEK_OFF, liqOf, fvgScan, tlSnap, tlAfterOn, tlTop, t2lOf, l2xOf, emaOf, EMAS, ofMake, btMake, vpMake, rsiMake, paneLayout, poiList, poiWhy, VMA } };

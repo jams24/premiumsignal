@@ -355,9 +355,21 @@
           const x0 = Math.max(0, xa), lab = (t, y, c, below) => { if (y != null) RD.label(g, t, W - 4, y + (below ? 9 : -9), c, 'right'); };
           const yh = HO.p2y(td.pdh), yl = HO.p2y(td.pdl), yp = isFinite(td.poc) ? HO.p2y(td.poc) : null;
           const near = yh != null && yp != null && Math.abs(yp - yh) < 20;   // PDH and the POC close together: labels on the outer sides
-          hline(g, x0, W, yh, u.hexA(COL.warn, 0.85), [5, 4]); lab(`PDH ${fp(td.pdh)}`, yh, COL.warn, near && yh > yp);
-          hline(g, x0, W, yl, u.hexA(COL.warn, 0.6), [5, 4]); lab(`PDL ${fp(td.pdl)}`, yl, u.hexA(COL.warn, 0.8), true);
-          if (yp != null) { hline(g, x0, W, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5); lab(`${td.forming ? 'POC so far' : 'Morning POC'} ${fp(td.poc)}`, yp, POCC(), near && yp > yh); }
+          // PDH / PDL in the desk's own PDH / PDL look (cyan, filled tags); with Indicators → PDH / PDL on, that draws them already
+          // (a second, amber pair on the same lines covered its tags: 21 Dec)
+          if (!(RD.U.pdhl && RD.PDAY)) {
+            const pc = RD.pdCol(), ink = RD.pdInk(), tag = (t, y, below) => { if (y != null) RD.label(g, t, W - 4, y + (below ? 10 : -10), ink, 'right', pc); };
+            hline(g, x0, W, yh, pc, [], 2); tag(`PDH ${fp(td.pdh)}`, yh, near && yh > yp);
+            hline(g, x0, W, yl, pc, [], 2); tag(`PDL ${fp(td.pdl)}`, yl, true);
+          }
+          if (yp != null) {   // its tag steps a row away from a PDH / PDL tag it would cover (the PDL tag sat under "Morning POC": 21 Dec)
+            hline(g, x0, W, yp, u.hexA(POCC(), 0.9), [2, 3], 1.5);
+            const t = `${td.forming ? 'POC so far' : 'Morning POC'} ${fp(td.poc)}`;
+            const pdTags = [yh != null ? yh + (!(RD.U.pdhl && RD.PDAY) && near && yh > yp ? 10 : -10) : null, yl != null ? yl + 10 : null];
+            const gap = yy => Math.min(99, ...pdTags.filter(q => q != null).map(q => Math.abs(q - yy)));
+            let below = near && yp > yh; if (gap(yp + (below ? 9 : -9)) < 16 && gap(yp + (below ? -9 : 9)) > gap(yp + (below ? 9 : -9))) below = !below;   // the freer side of its line
+            if (RD.edgeLabel) RD.edgeLabel(g, t, W - 4, yp + (below ? 9 : -9), POCC(), below ? 1 : -1); else lab(t, yp, POCC(), below);
+          }
           if (xn != null && xn > -2 && xn < W + 2) {
             g.strokeStyle = u.hexA('#fb923c', 0.9); g.lineWidth = 1; g.setLineDash([]); g.beginPath(); g.moveTo(Math.round(xn) + 0.5, 0); g.lineTo(Math.round(xn) + 0.5, HO.box.clientHeight); g.stroke();
             RD.label(g, clock < T.ny ? '08:00 NY · the read' : '08:00 NY', xn + 3, 30, '#fb923c', 'left');
