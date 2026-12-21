@@ -21,7 +21,7 @@
   try { ch = 'BroadcastChannel' in window ? new BroadcastChannel('rd-sound') : null; } catch (e) { ch = null; }
   const post = m => { try { if (ch) ch.postMessage(Object.assign({ from: TAB }, m)); } catch (e) { /* closed */ } };
   // src: this tab's sound sources (each module adds its own); tabs: the other tabs' last state
-  const S = { src: new Map(), stops: [], mutes: [], ring: null, tabs: new Map(), sent: '', asked: 0 };
+  const S = { src: new Map(), stops: [], mutes: [], ring: null, tabs: new Map(), sent: '', asked: 0, busy: 0 };   // busy: a short sound plays until then
   const hm = t => new Date(t).toISOString().slice(11, 16);
   const where = () => `${u.coin(U.sym)} ${U.tf}${R.on ? ' replay' : ''}`;
   const muted = () => ls.get(MUTE, false) === true;
@@ -61,7 +61,7 @@
   function stopHere() { for (const f of S.stops) { try { f(); } catch (e) { console.error(e); } } }
   function applyMute(on) { if (on) hush(); for (const f of S.mutes) { try { f(on); } catch (e) { console.error(e); } } paint(); }
   // nothing in this tab can sound (or all muted): switch its sound systems off
-  function idle() { if (muted() || (!S.ring && !items().length)) hush(); }
+  function idle() { if (muted() || (!S.ring && !items().length && Date.now() > S.busy)) hush(); }
   function setMute(on) { ls.set(MUTE, !!on); post({ t: 'mute', on: !!on }); applyMute(!!on); }
   function setTitle() { const t = document.title.split(PRE).join(''); X.titlePre = S.ring ? PRE : ''; document.title = X.titlePre + t; }
 
@@ -91,6 +91,7 @@
     onStop(f) { S.stops.push(f); },
     onMute(f) { S.mutes.push(f); },
     stopAll() { stopHere(); post({ t: 'stop' }); setTimeout(idle, 300); },
+    busy(ms) { S.busy = Math.max(S.busy, Date.now() + ms); },   // a test sound or a one-off beep: the idle check leaves it alone
     ringing(title) { const r = title || null; if (r === S.ring) return; S.ring = r; setTitle(); state(); paint(); },
     played(title, rang) { logIt(title, rang); paint(); },
     changed() { if (state()) paint(); },

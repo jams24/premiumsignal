@@ -920,6 +920,7 @@
   function beep(kind, what) {
     if (!AL.sound || quiet()) return;
     if (what && RD.sound) RD.sound.played(what);
+    if (RD.sound && RD.sound.busy) RD.sound.busy(1500);   // the alert that beeps is no longer waiting: keep the sound on for the beep
     try {
       mkCtx();
       if (actx.state !== 'running') actx.resume().catch(() => {});   // switched off while nothing could sound (desksound.js)
@@ -1107,6 +1108,7 @@
     if (e.target.closest('[data-mk-altest]')) {   // what an alert sounds like (and wakes the sound): the alarm for 3 s, or the beep
       if (!AL.sound || quiet()) return;
       try { mkCtx(); if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (er) { return; }
+      if (RD.sound && RD.sound.busy) RD.sound.busy(3500);   // with no alert waiting the idle check would switch it off mid-test
       if (AL.ring && !AR.on) { AR.on = true; ringSound(); setTimeout(() => { if (!AR.hits.length) { AR.on = false; stopSound(); } }, 3000); } else if (!AL.ring) beep('alert');
       return;
     }
