@@ -479,6 +479,7 @@
     const key = { 'hc-tf': 'hcTf', 'hc-n': 'hcN', 'hc-v': 'hcV' }[attr];
     sec.querySelectorAll(`[data-${attr}]`).forEach(b => { const on = b.dataset[key] === String(cur); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   }
+  RD.ext.apply['rd-htfc-v1'] = o => { Object.assign(P, o); if (!['auto', '4H', '1D', '1W'].includes(P.tf)) P.tf = 'auto'; if (![1, 3, 5].includes(P.n)) P.n = 1; render(); RD.req(); if (RD.legend) RD.legend(); };
   const changed = () => { save(); RD.req(); if (RD.legend) RD.legend(); };
   sec.addEventListener('change', e => {
     const t = e.target;

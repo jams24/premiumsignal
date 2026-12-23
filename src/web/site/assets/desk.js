@@ -60,7 +60,7 @@
   // real order planned on the chart to its review dialog; realActive: true while the Real ticket is the one in use.
   // draw: [(g, W, z)] painted on the chart (z 'bottom' under the candles, 'top' over them) · smcOff: the coach draws the SMC itself
   // legend: [() => html] more on the legend's second line · chartChips: [(price) => [label, run]] more "Chart:" chips in the menu
-  const X = { lines: [], marks: [], bottom: {}, ev: {}, menu: [], quickReal: null, realActive: null, realSize: null, draw: [], smcOff: false, legend: [], chartChips: [] };
+  const X = { lines: [], marks: [], bottom: {}, ev: {}, menu: [], quickReal: null, realActive: null, realSize: null, draw: [], smcOff: false, legend: [], chartChips: [], apply: {} };   // apply: key → f(value), a setting changed on another device or tab (desksync.js)
   // your trade history on the chart: every mark tagged tm (paper journal Buy / Sell and results, the bot's signals, trades and
   // exits). Indicators → Trade history switches them all off; Clear (🗑 menu, the legend's "trade marks · Clear") hides this coin's up to now and
   // new ones still show. Live clears are kept per coin; in a replay a clear is up to the replay clock and lasts this visit.
@@ -4265,6 +4265,17 @@
     else if (i.dataset.ind === 'pdhl') { pdCheck(); prim.req(); } else if (i.dataset.ind === 'smcTaken' || i.dataset.ind === 'aplusDone' || i.dataset.ind === 'hilo') prim.req(); else if (i.dataset.ind === 'smcFvg' || i.dataset.ind === 'tline' || i.dataset.ind === 'tlineHtf') { if (i.dataset.ind === 'tline' && !U.tline) { TLF.live = {}; TLF.replay = {}; tlSave(); } smcSchedule(); } else if (i.dataset.ind === 'qt') qtUI(); else if (i.dataset.ind === 'aplus' || i.dataset.ind === 'aplusPause' || i.dataset.ind === 'aplusAlert' || i.dataset.ind === 'aplusRing' || i.dataset.ind === 'aplusRingTrig' || i.dataset.ind === 'aplusFull') emit('aplus'); else if (i.dataset.ind === 'poi' || i.dataset.ind === 'poiAll' || i.dataset.ind === 'poiPause') emit('poi'); else if (i.dataset.ind === 'wins' || i.dataset.ind === 'winsAp' || i.dataset.ind === 'winsRd' || i.dataset.ind === 'winsLoss') emit('wins'); else setEMAs();
     legend();
   }));
+  // changed on another device or in another tab: take it and redraw, like ticking it here (not saved again)
+  X.apply['rd-ui-v1'] = o => {
+    if (o.tline === false && U.tline) TLF.replay = {};
+    Object.assign(U, o); headUI();
+    cs.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: U.vol ? 0.18 : 0.06 } });
+    volSet(); setEMAs(); ofSet(); btSet(); RSI.set(); pdCheck(); smcSchedule(); applyTheme(); qtUI(); toolUI(); setMarkers(); prim.req(); legend();
+    emit('aplus'); emit('poi'); emit('wins');
+  };
+  X.apply['rd-tl-v1'] = o => { TLF.live = o; smcSchedule(); };
+  X.apply['rd-tmclr'] = o => { for (const k in TMC) delete TMC[k]; Object.assign(TMC, o); setMarkers(); prim.req(); legend(); };
+  X.apply['rd-wl-v1'] = o => { if (!Array.isArray(o)) return; WL = o.filter(s => typeof s === 'string'); renderWatch(); pollWatch(true); emit('watchlist', WL); };
   $('[data-speed]').addEventListener('change', e => { R.speed = +e.target.value; saveR(); });
   $('[data-stepsize]').addEventListener('change', e => { R.step = e.target.value; saveR(); });
   tk.addEventListener('input', e => {

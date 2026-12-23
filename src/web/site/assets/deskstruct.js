@@ -299,6 +299,7 @@
     const kt = menu.querySelector('[data-st="lvTaken"]'); if (kt) kt.checked = !!P.lvTaken;
   }
   menuHtml();
+  X.apply['rd-struct-v1'] = o => { Object.assign(P, o); if (!PBS.includes(P.pb)) P.pb = 3; menuHtml(); CK = ''; RD.req(); };
   const redraw = () => { save(); CK = ''; RD.req(); };
   menu.addEventListener('change', e => {
     if (e.target.matches('[data-st-lv]')) { P.lv = e.target.checked; menu.querySelector('[data-st-lvopts]').hidden = !P.lv; redraw(); return; }

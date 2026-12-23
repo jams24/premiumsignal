@@ -236,6 +236,7 @@
         <p class="ss-hint">Shown on 1m–4H when there's room. Zoomed out (most 4H views) they hide so the chart isn't covered in stripes; zoom in to bring them back.</p>
       </div>`;
   }
+  X.apply['rd-sess-v1'] = o => { Object.assign(P, o); P.times = Object.assign({}, P.times || {}); render(); RD.req(); if (RD.legend) RD.legend(); };
   const changed = () => { save(); RD.req(); if (RD.legend) RD.legend(); };
   box.addEventListener('change', e => {
     const t = e.target;

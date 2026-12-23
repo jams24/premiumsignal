@@ -181,6 +181,7 @@
       </div>`;
   }
   menuHtml();
+  X.apply['rd-trend-v1'] = o => { Object.assign(P, o); if (!BY[P.by]) P.by = 'e20'; menuHtml(); last = ''; lastLeg = ''; sched(); RD.legend(); };
   const changed = () => { save(); last = ''; lastLeg = ''; sched(); RD.legend(); };
   menu.addEventListener('change', e => {
     if (e.target.matches('[data-tt-on]')) { P.on = e.target.checked; menu.querySelector('[data-tt-opts]').hidden = !P.on; changed(); }

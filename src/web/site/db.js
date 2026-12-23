@@ -87,6 +87,21 @@ CREATE INDEX IF NOT EXISTS web_paper_trades_wt ON web_paper_trades(user_id, wt D
 -- the same journal for the dashboard-key admin (no web_users row): user_id 0, no foreign key
 CREATE TABLE IF NOT EXISTS web_paper_adm (LIKE web_paper INCLUDING DEFAULTS INCLUDING INDEXES);
 CREATE TABLE IF NOT EXISTS web_paper_trades_adm (LIKE web_paper_trades INCLUDING DEFAULTS INCLUDING INDEXES);
+-- the desk's settings that follow the account (sync.js)
+CREATE TABLE IF NOT EXISTS web_sync_meta (
+  owner TEXT PRIMARY KEY,
+  rev BIGINT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS web_sync (
+  owner TEXT NOT NULL,
+  k TEXT NOT NULL,
+  v JSONB NOT NULL,
+  rev BIGINT NOT NULL,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner, k)
+);
+CREATE INDEX IF NOT EXISTS web_sync_rev ON web_sync(owner, rev);
 CREATE TABLE IF NOT EXISTS web_nyo_calls (
   owner TEXT NOT NULL,
   sym TEXT NOT NULL,
@@ -104,7 +119,7 @@ async function init() {
     isReady = true;
     logger.info('[web] account tables ready');
     // the module's own expired sessions / used tokens; hourly, never blocks the process from exiting
-    const sweep = () => q(`DELETE FROM web_sessions WHERE expires_at < now(); DELETE FROM web_tokens WHERE expires_at < now() - interval '1 day'`)
+    const sweep = () => q(`DELETE FROM web_sessions WHERE expires_at < now(); DELETE FROM web_tokens WHERE expires_at < now() - interval '1 day'; DELETE FROM web_sync WHERE v = '[]'::jsonb AND at < now() - interval '30 days'`)
       .catch(e => logger.warn(`[web] sweep: ${e.message}`));
     sweep();
     setInterval(sweep, 3600e3).unref();

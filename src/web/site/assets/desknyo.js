@@ -737,6 +737,7 @@
       </div>`;
     paintList(); paintCalls();
   }
+  X.apply['rd-nyo-v1'] = o => { const c0 = P.calls; Object.assign(P, o); if (!SPANS.includes(P.days)) P.days = 90; if (!(P.risk > 0)) P.risk = 50; render(); D.res.clear(); CL.res.clear(); if (P.calls && !c0) callsLoad(); if (P.on) load(); redraw(); };
   const changed = (reload) => { save(); D.res.clear(); if (reload) load(); else compute(); if (!D.key) redraw(); };
   box.addEventListener('change', e => {
     const t = e.target;

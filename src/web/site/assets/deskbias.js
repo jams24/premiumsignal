@@ -196,6 +196,7 @@
       </div>`;
   }
   menuHtml();
+  X.apply['rd-bias-v1'] = o => { Object.assign(P, o); if (!['tr', 'br'].includes(P.pos)) P.pos = 'tr'; menuHtml(); last = ''; lastLeg = ''; sched(); RD.legend(); };
   const changed = () => { save(); last = ''; lastLeg = ''; sched(); RD.legend(); };
   menu.addEventListener('change', e => {
     if (e.target.matches('[data-db-on]')) { P.on = e.target.checked; menu.querySelector('[data-db-opts]').hidden = !P.on; changed(); }

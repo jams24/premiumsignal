@@ -23,6 +23,7 @@ const FX = require('./fx');   // interbank FX candles for the desk (server-side:
 const BIG = require('./bigtrades');   // past days' big trades for the desk's bubbles (the exchanges' daily trade files)
 const PAPER = require('./paper');   // the desk's paper journal (closed paper trades saved to the account)
 const CALLS = require('./calls');   // the NY open plan's 🎯 My calls (Buy / Sell / Skip at 08:00 NY) saved to the account
+const SYNC = require('./sync');
 
 const publicUrl = () => (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 /** Email links work (confirm address, reset password): the database, an email sender, and the public address for the links.
@@ -97,7 +98,7 @@ function serveAsset(req, res, url) {
 }
 
 const PAGES = new Set(['/', '/learn', '/terms', '/privacy', '/risk', '/signin', '/signup', '/check-email', '/forgot', '/reset', '/app', '/account',
-  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/fng', '/api/site/paper', '/api/site/nyocalls', '/api/site/bigtrades']);
+  '/admin', '/dashboard', '/dashboard/classic', '/robots.txt', '/icon.svg', '/favicon.ico', '/api/site/news', '/api/site/fng', '/api/site/paper', '/api/site/nyocalls', '/api/site/sync', '/api/site/bigtrades']);
 
 async function handle(req, res, url, opts = {}) {
   const p = url.pathname;
@@ -152,6 +153,19 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
     const r = await CALLS.post(owner, b);
     json(res, r.status, r.body); return true;
   }
+  if (p === '/api/site/sync') {   // the desk's settings on the account: GET what changed since a rev, POST changes (sync.js)
+    if (!db.ready()) { json(res, 503, { error: 'offline' }); return true; }
+    const owner = A.syncOwner(await A.readSession(req));
+    if (!owner) { json(res, 401, { error: 'auth' }); return true; }
+    if (req.method === 'POST' && (!A.sameOrigin(req) || !/^application\/json/i.test(String(req.headers['content-type'] || '')))) { json(res, 403, { error: 'origin' }); return true; }
+    if (req.method !== 'GET' && req.method !== 'POST') { json(res, 405, { error: 'method' }); return true; }
+    if (!A.limit(`sy:${owner}`, 900, 300e3)) { json(res, 429, { error: 'rate', message: 'Too many saves. Wait a few minutes.' }); return true; }
+    if (req.method === 'GET') { json(res, 200, await SYNC.get(owner, Math.max(0, parseInt(url.searchParams.get('since'), 10) || 0))); return true; }
+    const b = await readJson(req, 3e6);
+    if (!b || typeof b !== 'object') { json(res, 400, { error: 'body' }); return true; }
+    const r = await SYNC.post(owner, b, /Mobi|Android|iPhone|iPad/i.test(String(req.headers['user-agent'] || '')));
+    json(res, r.status, r.body); return true;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET' }); res.end(); return true; }
 
   if ((p === '/dashboard' || p === '/dashboard/classic') && !db.ready()) return false;   // accounts offline → old behaviour (key screen in the page)
@@ -203,7 +217,12 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
     case '/reset': html(res, n => P.reset(n, { token: String(url.searchParams.get('token') || '').slice(0, 100) })); return true;
     case '/app':
       if (!who) { toSignin(res, '/app'); return true; }
-      html(res, n => P.desk(who, n)); return true;
+      {
+        const owner = A.syncOwner(who); let sync = null;   // the account's settings go out with the page: no flash of the old ones
+        if (owner) try { sync = Object.assign({ owner }, await SYNC.get(owner, 0)); } catch (e) { sync = { owner, offline: true }; }
+        html(res, n => P.desk(who, n, sync));
+      }
+      return true;
     case '/account':
       if (!userWho) { toSignin(res, '/account'); return true; }
       html(res, n => P.account(who, n)); return true;

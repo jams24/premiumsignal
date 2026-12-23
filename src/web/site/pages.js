@@ -44,7 +44,7 @@ If you sign in with Google: your Google account id, name, email and profile pict
 <li><strong>Sessions:</strong> a sign-in record with the time, your IP address and browser type, so you can stay signed in and we can spot abuse.</li>
 <li><strong>Practice data:</strong> your paper trades, drawings and settings, once those features are live.</li></ul>
 <h2>What we don't store</h2><p>No exchange API keys, no card details, no wallet addresses. Chart candles load in your browser straight from the exchanges' public market data.</p>
-<h2>Cookies</h2><p>One sign-in cookie, needed for your account to work. Your light/dark choice is saved in your browser. No advertising or tracking cookies.</p>
+<h2>Cookies</h2><p>One sign-in cookie, needed for your account to work. Your desk settings (watchlist, drawings, indicators, price alerts, light/dark) are saved in your browser and on your account, so they follow you to your other devices. No advertising or tracking cookies.</p>
 <h2>Services we use</h2><ul><li>Hosting and database providers, to run the site and store the data above.</li><li>An email provider, to send confirmation and password-reset emails.</li>
 <li>Google, only if you choose “Continue with Google”.</li></ul>
 <h2>Keeping and deleting</h2><p>We keep your data while your account is open. To delete your account and its data, ${contact()}.</p>` }),

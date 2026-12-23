@@ -31,6 +31,7 @@ function userMenu(who) {
 <div class="menu" role="menu" hidden><div class="menu-who"><b>${esc(name)}</b><span>${esc(sub)}</span></div>
 <div class="menu-items"><a role="menuitem" href="/learn">${icon('graduation-cap')} Learn</a>${u ? `<a role="menuitem" href="/account">${icon('settings')} Account</a>` : ''}
 ${who.admin ? `<a role="menuitem" href="/admin">${icon('shield')} Admin console</a><a role="menuitem" href="/dashboard/classic">${icon('history')} Classic dashboard</a>` : ''}
+<div class="menu-sync" data-sync-line><span>Settings sync: connecting…</span><button type="button" data-sync-all>Use this device's settings everywhere</button></div>
 <button type="button" role="menuitem" data-signout>${icon('log-out')} Sign out</button></div></div></div>`;
 }
 
@@ -100,7 +101,7 @@ function realTicket() {
 <section class="rx-flow" data-rx-flow aria-label="Positioning"></section>`;
 }
 
-function desk(who, nonce) {
+function desk(who, nonce, sync) {
   const A = !!who.admin;
   const body = `<div class="dk${A ? ' dk-admin' : ''}" data-desk>
 <header class="dk-top">
@@ -290,8 +291,9 @@ function desk(who, nonce) {
 
 ${A ? `<div class="dk-modal" data-xmodal hidden role="dialog" aria-modal="true" aria-label="Confirm"><div class="dk-mbox dk-xbox" data-xbox></div></div>` : ''}
 <div class="dk-toast" data-toast hidden></div>
-<script type="application/json" id="dk-icons">${JSON.stringify(Object.fromEntries((A ? JS_ICONS.concat(ADMIN_ICONS) : JS_ICONS).map(n => [n, icon(n, 'i-35')]))).replace(/</g, '\\u003c')}</script>`;
-  const scripts = [LWC, `<script src="${asset('smc.js')}" defer></script>`, `<script src="${asset('desk.js')}" defer></script>`, `<script src="${asset('desksound.js')}" defer></script>`, `<script src="${asset('deskcmp.js')}" defer></script>`, `<script src="${asset('deskjournal.js')}" defer></script>`, `<script src="${asset('deskcoach.js')}" defer></script>`, `<script src="${asset('zonestats.js')}" defer></script>`, `<script src="${asset('deskmkt.js')}" defer></script>`, `<script src="${asset('desksess.js')}" defer></script>`, `<script src="${asset('deskhtf.js')}" defer></script>`,`<script src="${asset('desktrend.js')}" defer></script>`, `<script src="${asset('deskbias.js')}" defer></script><script src="${asset('deskstruct.js')}" defer></script>`, `<script src="${asset('deskaplus.js')}" defer></script>`, `<script src="${asset('rd.js')}" defer></script>`, `<script src="${asset('deskpoi.js')}" defer></script>`, `<script src="${asset('deskwins.js')}" defer></script>`, `<script src="${asset('desknyo.js')}" defer></script>`, `<script src="${asset('deskfind.js')}" defer></script>`];
+<script type="application/json" id="dk-icons">${JSON.stringify(Object.fromEntries((A ? JS_ICONS.concat(ADMIN_ICONS) : JS_ICONS).map(n => [n, icon(n, 'i-35')]))).replace(/</g, '\\u003c')}</script>${sync ? `
+<script type="application/json" id="dk-sync">${JSON.stringify(sync).replace(/</g, '\\u003c')}</script>` : ''}`;
+  const scripts = [LWC, `<script src="${asset('desksync.js')}" defer></script>`, `<script src="${asset('smc.js')}" defer></script>`, `<script src="${asset('desk.js')}" defer></script>`, `<script src="${asset('desksound.js')}" defer></script>`, `<script src="${asset('deskcmp.js')}" defer></script>`, `<script src="${asset('deskjournal.js')}" defer></script>`, `<script src="${asset('deskcoach.js')}" defer></script>`, `<script src="${asset('zonestats.js')}" defer></script>`, `<script src="${asset('deskmkt.js')}" defer></script>`, `<script src="${asset('desksess.js')}" defer></script>`, `<script src="${asset('deskhtf.js')}" defer></script>`,`<script src="${asset('desktrend.js')}" defer></script>`, `<script src="${asset('deskbias.js')}" defer></script><script src="${asset('deskstruct.js')}" defer></script>`, `<script src="${asset('deskaplus.js')}" defer></script>`, `<script src="${asset('rd.js')}" defer></script>`, `<script src="${asset('deskpoi.js')}" defer></script>`, `<script src="${asset('deskwins.js')}" defer></script>`, `<script src="${asset('desknyo.js')}" defer></script>`, `<script src="${asset('deskfind.js')}" defer></script>`];
   if (A) scripts.push(`<script src="${asset('deskadmin.js')}" defer></script>`, `<script src="${asset('deskwatch.js')}" defer></script>`, `<script src="${asset('deskauto.js')}" defer></script>`);
   return page({
     title: 'Desk', nonce, noindex: true, bodyClass: 'desk-body', body,

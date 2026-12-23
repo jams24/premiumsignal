@@ -63,6 +63,9 @@ const adminEmails = () => (process.env.ADMIN_EMAILS || '').split(',').map(s => s
 /** Admin = a confirmed email listed in ADMIN_EMAILS (never a database flag). */
 const isAdminUser = u => !!(u && u.email_verified && !u.banned && adminEmails().includes(u.email));
 
+/** Whose settings a session uses. The dashboard key and the only admin email are the same person: one copy ('admin'). */
+const syncOwner = who => (!who ? null : who.keyOnly ? (who.admin ? 'admin' : null) : !who.user ? null : who.admin && adminEmails().length === 1 ? 'admin' : 'u' + who.user.id);
+
 // ---- sessions ----
 const cache = new Map();   // token hash → { s, until }; 30 s, so a page view doesn't always hit the database
 function clearCache() { cache.clear(); }
@@ -163,7 +166,7 @@ function keyMatches(k) {
   return crypto.timingSafeEqual(a, b);
 }
 
-module.exports = {
+module.exports = { syncOwner,
   sha, newToken, hashPassword, verifyPassword, limit, clientIp, cleanEmail, validEmail, cleanName, validPassword,
   userByEmail, userById, createUser, isAdminUser, adminEmails, startSession, readSession, endSession, endAllSessions, clearCache,
   issueToken, useToken, sameOrigin, keyMatches, parseCookies, cookie, addCookie,
