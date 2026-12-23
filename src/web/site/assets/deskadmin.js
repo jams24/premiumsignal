@@ -806,7 +806,7 @@
   // shorts, with the result), what it skipped and why, signals that never said ✅ ENTER, and no-spot pumps it left out.
   // A coin's row opens its chart (on the signal's exchange); ⏪ replays from that signal. Its own sub-tab at the top of the
   // Watchlist (My coins | 🤖 Bot coins), so a long Watchlist never pushes it out of sight.
-  const BC = { days: store.get('rd-adm-bcdays', 3), f: store.get('rd-adm-bcf', 'all'), sigs: [], unposted: [], at: 0, err: null, busy: false, px: {}, pxAt: 0,
+  const BC = { days: store.get('rd-adm-bcdays', 3), f: store.get('rd-adm-bcf', 'all'), sigs: [], unposted: [], at: 0, err: null, busy: false, px: {}, pxAt: 0, q: '',
     sub: store.get('rd-adm-wlsub', 'bot') };
   const bcBox = $('[data-wlbot]');
   const watchOn = () => { const p = $('[data-pane="watch"]'); return !!p && !p.hidden && BC.sub === 'bot' && (!phone() || !!(p.closest('.dk-side') || {}).classList?.contains('open')); };
@@ -822,14 +822,26 @@
     try { const j = await call('/api/sim/signals?days=7'); BC.sigs = j.signals || []; BC.unposted = j.unposted || []; BC.err = null; BC.at = Date.now(); }
     catch (e) { BC.err = e.message; } finally { BC.busy = false; renderBC(); pricesBC(true); }
   }
-  function bcGroups() {   // → [{ sym, ex, list }] per coin, newest signal first; list unfiltered
-    const cut = Date.now() - BC.days * DAY, by = new Map();
+  function bcGroups(days = BC.days) {   // → [{ sym, ex, list }] per coin, newest signal first; list unfiltered
+    const cut = Date.now() - days * DAY, by = new Map();
     const all = BC.sigs.concat(BC.unposted).map(s => ({ ...s, t: tms(s.t) })).filter(s => s.t >= cut).sort((a, b) => b.t - a.t);
     for (const s of all) { const k = pair(s.symbol); if (!by.has(k)) by.set(k, { sym: k, ex: exOf(s.ex), list: [] }); by.get(k).list.push(s); }
     return [...by.values()];
   }
   const isSkip = s => s.state !== 'traded' && s.state !== 'waiting';
   const bcKeep = s => BC.f === 'all' || (BC.f === 'traded' ? s.state === 'traded' : isSkip(s));
+  // the search box: a coin's name (PHAROS), or words from the rows (switch, short, long, auto, paper, day off…); every word must match.
+  // A word that is part of a listed coin's name means that coin (PUMP is the coin, not "Pump short").
+  function bcSearch(groups) {
+    const words = BC.q.toLowerCase().split(/\s+/).map(w => w.replace(/^\$/, '').replace(/(.)[/-]?usdt?$/, '$1')).filter(Boolean);
+    const nm = g => base(g.sym).toLowerCase();
+    for (const w of words) {
+      const coin = groups.some(g => nm(g).includes(w));
+      groups = coin ? groups.filter(g => nm(g).includes(w))
+        : groups.map(g => ({ ...g, list: g.list.filter(s => (markText(s) + ' ' + bcMeta(s)).toLowerCase().includes(w)) })).filter(g => g.list.length);
+    }
+    return groups;
+  }
   const bcMeta = s => (s.state === 'unposted' ? 'No-spot pump' : s.kind === 'switch' ? 'Switch ' + s.side : 'Pump short') + (s.pumpPct != null ? ' +' + Math.round(s.pumpPct) + '%' : '') + ' · ' + ago(s.t);
 
   // ---- Bot coins → 🔔 alerts (the server checks them every minute: src/collectors/botCoinAlerts.js)
@@ -987,49 +999,59 @@
 
   function renderBC() {
     if (!bcBox) return;
-    const ae = document.activeElement, fk = ae && bcBox.contains(ae) && ae.matches('[data-bacp], [data-bacn]') ? (ae.matches('[data-bacp]') ? '[data-bacp]' : '[data-bacn]') : null;
+    const ae = document.activeElement, fk = ae && bcBox.contains(ae) && ['[data-bacp]', '[data-bacn]', '[data-bcq]'].find(q => ae.matches(q));
     const sel = fk ? [ae.selectionStart, ae.selectionEnd] : null;
-    const groups = bcGroups(), n = { all: groups.length, traded: groups.filter(g => g.list.some(s => s.state === 'traded')).length, skipped: groups.filter(g => g.list.some(isSkip)).length };
+    const q = BC.q.trim(), every = bcGroups(), groups = bcSearch(every), n = { all: groups.length, traded: groups.filter(g => g.list.some(s => s.state === 'traded')).length, skipped: groups.filter(g => g.list.some(isSkip)).length };
     const rows = groups.map(g => ({ ...g, list: g.list.filter(bcKeep) })).filter(g => g.list.length);
     const seg = (attr, cur, opts) => `<div class="rx-seg" role="group">${opts.map(([v, l, c]) => `<button type="button" data-${attr}="${v}" class="${String(cur) === String(v) ? 'on' : ''}">${l}${c != null ? ` <b>${c}</b>` : ''}</button>`).join('')}</div>`;
     const period = BC.days === 1 ? '24 hours' : BC.days + ' days';
-    const nb = $('[data-wb-n]'); if (nb) { nb.textContent = n.all; nb.hidden = !BC.at || !n.all; }
+    const nb = $('[data-wb-n]'); if (nb) { nb.textContent = every.length; nb.hidden = !BC.at || !every.length; }
     let body;
     if (BC.err && !BC.at) body = `<p class="xbad">${ic('circle-x')} ${esc(BC.err)}</p>`;
     else if (!BC.at) body = '<p class="wl-note"><span class="spin-s"></span> Loading the bot\'s coins…</p>';
-    else if (!rows.length) body = `<p class="wl-note">No ${BC.f === 'all' ? '' : BC.f + ' '}pump coins in the last ${period}.</p>`;
+    else if (!rows.length && q) {
+      const wide = (BC.days < 7 || BC.f !== 'all') && bcSearch(bcGroups(7)).length;
+      body = `<p class="wl-note">No ${BC.f === 'all' ? '' : BC.f + ' '}pump coins match “${esc(q)}” in the last ${period}.${wide ? ` <button type="button" class="lnk" data-act="bc-wide">Show ${wide} from all of the last 7 days</button>` : ''}</p>`;
+    } else if (!rows.length) body = `<p class="wl-note">No ${BC.f === 'all' ? '' : BC.f + ' '}pump coins in the last ${period}.</p>`;
     else body = rows.map(g => {
-      const d = BC.px[g.sym], shown = g.list.slice(0, 3), more = g.list.length - shown.length, nb = baOn(g.sym).length;
+      const d = BC.px[g.sym], shown = g.list.slice(0, q ? 20 : 3), more = g.list.length - shown.length, nb = baOn(g.sym).length;
       return `<div class="wb${g.sym === RD.U.sym ? ' on' : ''}" data-wbgo="${esc(g.sym)}|${g.ex}">
         <div class="wb-h"><b>${esc(base(g.sym))}</b>${g.ex === 'bybit' ? '<span class="wb-ex">Bybit</span>' : ''}${nb ? `<span class="wb-bell" title="${nb} alert${nb === 1 ? '' : 's'} waiting">${ic('bell')}${nb}</span>` : ''}${d ? `<span class="mono">${fmtP(d.px)}</span><span class="chg ${d.chg < 0 ? 'down' : 'up'}">${pct(d.chg)}</span>` : ''}</div>
         ${shown.map(s => { const k = g.sym + '|' + s.t, open = BA.open === k;
           return `<div class="wb-s"><div class="wb-l">${botMark(s)}<button type="button" class="wb-rp wb-bl${open ? ' on' : ''}" data-wbal="${s.t}" aria-expanded="${open}" aria-label="Set an alert on ${esc(base(g.sym))}" title="Set an alert (Telegram + desk)">${ic('bell')}</button><button type="button" class="wb-rp" data-wbrp="${s.t}" aria-label="Replay ${esc(base(g.sym))} from this signal" title="Replay from this signal">${ic('rewind')}</button></div><p class="wb-meta">${esc(bcMeta(s))}</p>${s.note ? `<p class="wb-n">${esc(s.note)}</p>` : ''}${open ? baBox(s, g) : ''}</div>`; }).join('')}
         ${more > 0 ? `<p class="wb-more">+${more} earlier signal${more === 1 ? '' : 's'} on ${esc(base(g.sym))}</p>` : ''}</div>`;
     }).join('');
+    const panel = BA.panel && !q;   // a search shows its coins right under the box, not below the open alerts panel
     const nw = baWaiting().length, au = BA.auto && BA.auto.on;
     bcBox.innerHTML = `<div class="wb-top"><div class="wb-t"><p class="wb-sub">Every pump coin the bot signalled: what it traded, what it skipped and why.</p><button type="button" class="dk-ib" data-act="bc-reload" aria-label="Reload the bot's coins" title="Reload">${ic('refresh-cw')}</button></div>
+      <div class="wb-q">${ic('search')}<input type="text" data-bcq placeholder="Search coin, or switch, short, auto…" value="${esc(BC.q)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search the bot's coins">${BC.q ? `<button type="button" data-act="bc-qx" aria-label="Clear the search" title="Clear (Esc)">${ic('x')}</button>` : ''}</div>
       <div class="wb-seg">${seg('bcd', BC.days, [[1, '24h'], [3, '3d'], [7, '7d']])}${seg('bcf', BC.f, [['all', 'All', n.all], ['traded', 'Traded', n.traded], ['skipped', 'Skipped', n.skipped]])}</div>
-      <button type="button" class="wb-abtn${BA.panel ? ' on' : ''}" data-act="ba-panel" aria-expanded="${BA.panel}">${ic('bell')}<span>Alerts</span><b>${nw}</b>${au ? '<em>auto on</em>' : ''}${ic(BA.panel ? 'chevron-up' : 'chevron-down')}</button>
-      ${BA.panel ? baPanel() : ''}</div>
+      <button type="button" class="wb-abtn${panel ? ' on' : ''}" data-act="ba-panel" aria-expanded="${panel}">${ic('bell')}<span>Alerts</span><b>${nw}</b>${au ? '<em>auto on</em>' : ''}${ic(panel ? 'chevron-up' : 'chevron-down')}</button>
+      ${panel ? baPanel() : ''}</div>
       <div class="wb-list">${body}</div>`;
     if (fk) { const i = bcBox.querySelector(fk); if (i) { i.focus({ preventScroll: true }); try { i.setSelectionRange(sel[0], sel[1]); } catch (e) { /* */ } } }
   }
   async function pricesBC(force) {   // the 24h price and change, as in the Watchlist rows (browser → exchange)
     if (!bcBox || !BC.at || document.hidden || !watchOn() || (!force && Date.now() - BC.pxAt < 15000)) return;
     BC.pxAt = Date.now();
-    const want = bcGroups().slice(0, 30);
+    const all = bcGroups(), hit = BC.q.trim() ? new Set(bcSearch(all).map(g => g.sym)) : null;
+    const want = (hit ? all.filter(g => hit.has(g.sym)) : all).slice(0, 30);
     await Promise.allSettled(want.map(g => RD.util.api(g.ex).ticker(g.sym).then(d => { BC.px[g.sym] = d; })));
     renderBC();
   }
+  let bcQT = 0;
+  function bcQ(v) { BC.q = v; renderBC(); clearTimeout(bcQT); bcQT = setTimeout(() => pricesBC(true), 400); }
   if (bcBox) {
     $$('[data-wlsub]').forEach(b => b.addEventListener('click', () => wlSub(b.dataset.wlsub)));
     bcBox.addEventListener('click', e => {
       const t = e.target;
       if (t.closest('[data-act="bc-reload"]')) { loadBC(true); loadBA(); return; }
+      if (t.closest('[data-act="bc-qx"]')) { bcQ(''); bcBox.querySelector('[data-bcq]').focus(); return; }
+      if (t.closest('[data-act="bc-wide"]')) { BC.days = 7; BC.f = 'all'; store.set('rd-adm-bcdays', 7); store.set('rd-adm-bcf', 'all'); renderBC(); pricesBC(true); return; }
       const d = t.closest('[data-bcd]'); if (d) { BC.days = +d.dataset.bcd; store.set('rd-adm-bcdays', BC.days); renderBC(); pricesBC(true); return; }
       const f = t.closest('[data-bcf]'); if (f) { BC.f = f.dataset.bcf; store.set('rd-adm-bcf', BC.f); renderBC(); return; }
       // alerts: the panel, the auto rule, a signal's 🔔 box
-      if (t.closest('[data-act="ba-panel"]')) { BA.panel = !BA.panel; store.set('rd-adm-bapanel', BA.panel); renderBC(); if (BA.panel) loadBA(); return; }
+      if (t.closest('[data-act="ba-panel"]')) { if (BC.q.trim()) { BC.q = ''; BA.panel = true; } else BA.panel = !BA.panel; store.set('rd-adm-bapanel', BA.panel); renderBC(); if (BA.panel) loadBA(); return; }
       if (t.closest('[data-act="ba-clear"]')) { baPost({ clearDone: true }); return; }
       const del = t.closest('[data-badel]'); if (del) { baPost({ del: del.dataset.badel }); return; }
       if (BA.auto) {
@@ -1056,8 +1078,15 @@
       if (phone()) RD.closeSheets();
       setTimeout(renderBC, 50);
     });
-    bcBox.addEventListener('input', e => { if (e.target.matches('[data-bacp]')) BA.cust = e.target.value; else if (e.target.matches('[data-bacn]')) BA.note = e.target.value; });
-    bcBox.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-bacp], [data-bacn]')) { e.preventDefault(); baAddCustom(); } });
+    bcBox.addEventListener('input', e => { if (e.target.matches('[data-bacp]')) BA.cust = e.target.value; else if (e.target.matches('[data-bacn]')) BA.note = e.target.value; else if (e.target.matches('[data-bcq]')) bcQ(e.target.value); });
+    bcBox.addEventListener('keydown', e => {
+      if (e.target.matches('[data-bcq]')) {   // Enter opens the first coin, Esc clears
+        if (e.key === 'Escape' && BC.q) { e.preventDefault(); e.stopPropagation(); bcQ(''); }
+        else if (e.key === 'Enter' && BC.q.trim()) { e.preventDefault(); const h = bcBox.querySelector('.wb-list .wb-h'); if (h) h.click(); }
+        return;
+      }
+      if (e.key === 'Enter' && e.target.matches('[data-bacp], [data-bacn]')) { e.preventDefault(); baAddCustom(); }
+    });
     bcBox.addEventListener('change', e => { if (e.target.matches('[data-baauto]')) baAuto({ on: e.target.checked }); });
     RD.on('pane', p => { if (p === 'watch') { renderBC(); loadBC(); pricesBC(true); } });
     RD.on('sym', () => { if (watchOn()) renderBC(); RD.syncLines(); });
