@@ -57,6 +57,7 @@ const csp = nonce => [
   `script-src 'self' 'nonce-${nonce}' https://cdn.jsdelivr.net`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
+  "media-src 'self' blob:",   // the desk's alarm sounds, made in the page (desksound.js)
   "img-src 'self' data: https://lh3.googleusercontent.com",
   "connect-src 'self' https://fapi.binance.com wss://fstream.binance.com https://api.bybit.com wss://stream.bybit.com",
   "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self' https://accounts.google.com", "object-src 'none'",

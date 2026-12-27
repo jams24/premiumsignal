@@ -432,7 +432,7 @@
   function check() {
     const e = refPx(), errs = [], short = T.side === 'short', where = T.entry === 'stop' ? 'stop entry' : T.entry === 'limit' ? 'limit' : 'price now';
     if (RD.U.ex === 'fx' && RD.util.FXSTK && RD.util.FXSTK[RD.U.sym]) { errs.push(`This chart is the ${RD.U.sym} stock itself (Nasdaq prices, US hours, chart only). To trade it live, open ${RD.util.FXSTK[RD.U.sym]} from the search (Binance or Bybit): the 24/7 perpetual of the same stock. It follows the stock in US hours and moves on its own at night and at the weekend.`); return errs; }
-    if (RD.U.ex === 'fx' && RD.util.FXIDX && RD.util.FXIDX[RD.U.sym]) { errs.push('This chart is CME Nasdaq-100 futures data, about 10 minutes behind (price only). To trade the Nasdaq 100 live, open QQQUSDT from the search (Binance or Bybit): it moves with it, at about 1/41 of the price.'); return errs; }
+    if (RD.U.ex === 'fx' && RD.util.FXIDX && RD.util.FXIDX[RD.U.sym]) { const x = RD.util.IDX[RD.U.sym]; errs.push(`This chart is CME ${x.name} futures data, about 10 minutes behind (price only). ${x.perp ? `To trade the ${x.name} live, open ${x.perp} from the search (Binance or Bybit): it moves with it, at about 1/${x.n} of the price.` : `Binance and Bybit have no ${x.name} perpetual, so it can’t be traded live from here.`}`); return errs; }
     if (RD.U.ex === 'fx' && RD.util.GOLD && RD.util.GOLD[RD.U.sym]) { errs.push('This chart is spot gold (XAU/USD forex prices, chart only). To trade gold, open XAUUSDT (Binance or Bybit) from the search: that perpetual is a separate market, trades at the weekend too and its price sits a few dollars away.'); return errs; }
     if (RD.U.ex === 'fx') { errs.push('This chart is interbank FX (price only). To trade the pair, open its Bybit row from the search: that perpetual is a separate market and its price can sit ~20 pips away.'); return errs; }
     const lim = val('limit'), stop = val('stop'), tp = val('tp'), m = val('margin'), lev = val('lev');
@@ -885,18 +885,7 @@
   }
   const baAuto = patch => { BA.auto = { ...BA.auto, ...patch }; renderBC();
     return baPost({ auto: patch }, patch.on === true ? '🔔 Auto alerts on: each new coin the bot skips gets its alerts in Telegram and here.' : patch.on === false ? 'Auto alerts off. Alerts already set keep waiting.' : ''); };
-  let baCtx = null;
-  function baChime() {
-    if (RD.sound && RD.sound.muted && RD.sound.muted()) return;
-    try {
-      baCtx = baCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (baCtx.state !== 'running') baCtx.resume().catch(() => {});
-      const t = baCtx.currentTime;
-      [988, 1319, 988].forEach((f, i) => { const o = baCtx.createOscillator(), g = baCtx.createGain(), at = t + i * 0.15; o.type = 'sine'; o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.2, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.13);
-        o.connect(g); g.connect(baCtx.destination); o.start(at); o.stop(at + 0.14); });
-    } catch (e) { /* no audio */ }
-  }
+  const baChime = () => { if (RD.sound) RD.sound.start('ba', 'coin'); };   // desksound.js: not while muted
   function baRing(e) {
     if (RD.sound && !RD.sound.claim('ba' + e.id)) return;   // another desk tab has it
     RD.toast(e.title + ' · ' + e.body, e.tone);

@@ -26,31 +26,14 @@
   // ---------------------------------------------------------------- alerts (Indicators → "Alert me")
   // Stage 2: the sweep is done, one 1-minute close away. Stage 3: the setup triggered. Live chart only.
   // Browsers only allow sound after a click on the page, so the audio starts on the first click and stays ready.
-  let actx = null;
   const RG = { on: false, stage: 0, src: null, el: null, open: null, hide: 0 };   // the alarm that rings until it is stopped
   const SND = () => RD.sound || null;   // the bell in the top bar (desksound.js): mute every tab, stop from any tab
   const quiet = () => !!(SND() && SND().muted());
   const userStop = () => { if (SND()) SND().stopAll(); else stopRing(); };   // pressed by you: the same alarm stops in every tab
-  const unlockAudio = () => {
-    try {
-      const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-      if (!actx) { actx = new C(); actx.onstatechange = () => { RD.legend(); deafHint(); }; }
-      if (actx.state !== 'running') actx.resume().catch(() => {});
-      if (RG.on && !RG.src) ringSound();   // it went off before the first click on the page
-    } catch (e) { /* no audio */ }
-  };
-  const soundReady = () => !!actx && actx.state === 'running';
-  // one looping sound played by the audio system, so the slowed-down timers of a hidden tab cannot break it up
-  function ringBuffer(stage) {
-    const sr = actx.sampleRate, notes = stage === 3 ? [880, 1175, 1568] : [660, 880], n = Math.round(sr * 0.17), b = actx.createBuffer(1, n * notes.length + Math.round(sr * 0.7), sr), d = b.getChannelData(0);
-    notes.forEach((f, i) => { for (let j = 0; j < n; j++) d[i * n + j] = 0.4 * Math.min(1, j / (sr * 0.01)) * Math.min(1, (n - j) / (sr * 0.06)) * Math.sin(2 * Math.PI * f * j / sr); });
-    return b;
-  }
-  function stopSound() { if (!RG.src) return; try { RG.src.stop(); RG.src.disconnect(); } catch (e) { /* already stopped */ } RG.src = null; }
-  function ringSound() {
-    stopSound(); if (!actx || quiet()) return;
-    try { const s = actx.createBufferSource(); s.buffer = ringBuffer(RG.stage); s.loop = true; s.connect(actx.destination); s.start(); RG.src = s; if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (e) { RG.src = null; }
-  }
+  const unlockAudio = () => { if (SND()) SND().wake(); };   // inside a click
+  const soundReady = () => !!SND() && SND().ready('ap');
+  function stopSound() { if (RG.src && SND()) SND().end('ap'); RG.src = false; }
+  function ringSound() { stopSound(); if (SND() && !quiet()) RG.src = SND().start('ap', RG.stage === 3 ? 'hit' : 'ready', true); }
   function stopRing() { RG.on = false; RG.stage = 0; RG.open = null; clearTimeout(RG.hide); stopSound(); if (RG.el) RG.el.hidden = true; if (SND()) SND().ringing(null); }
   // the card under the toolbar: an alarm that rings, or a quiet notice for a coin that is not on this chart
   function card(title, body, tone, open, ringing) {
@@ -70,7 +53,7 @@
   // ringing while the browser keeps the page silent (no click since it opened): 🔇 and how to fix it, on the card itself
   function deafHint() {
     if (!RG.el) return;
-    const d = RG.on && !RG.el.classList.contains('quiet') && !quiet() && !soundReady();
+    const d = RG.on && !RG.el.classList.contains('quiet') && !quiet() && !!SND() && ['blocked', 'failed'].includes(SND().state('ap'));
     RG.el.classList.toggle('deaf', d); RG.el.querySelector('.dk-alarm-deaf').hidden = !d; RG.el.querySelector('.dk-alarm-bell').textContent = d ? '🔇' : '🔔';
   }
   function ring(stage, title, body, tone, open) {
@@ -82,15 +65,7 @@
   }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && RG.on) { e.preventDefault(); e.stopPropagation(); userStop(); } }, true);
   function chime(stage) {
-    if (!actx || quiet()) return;
-    const asked = Date.now(), play = () => {
-      if (Date.now() - asked > 1500) return;   // the audio woke up long after the alert: too late to mean anything
-      const t = actx.currentTime, notes = stage === 3 ? [880, 1175, 1568] : [660, 880], vol = stage === 3 ? 0.3 : 0.2;
-      notes.forEach((f, i) => { const o = actx.createOscillator(), g = actx.createGain(), at = t + i * 0.17; o.type = 'sine'; o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
-        o.connect(g); g.connect(actx.destination); o.start(at); o.stop(at + 0.17); });
-    };
-    try { if (actx.state === 'running') play(); else actx.resume().then(play).catch(() => {}); } catch (e) { /* no audio */ }
+    if (SND() && !quiet() && !RG.on) SND().start('ap', stage === 3 ? 'hit' : 'ready');
   }
   function popup(title, body, tag, sticky, open) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -357,6 +332,7 @@
   setInterval(() => { if (need() && !R.on && (!document.hidden || U.aplusAlert)) load(); }, 20000);   // live: new 1-minute closes between chart candles (alerts keep watching from a hidden tab)
   if (SND()) {
     SND().onStop(stopRing);
+    SND().onState(id => { if (id === 'ap') { RD.legend(); deafHint(); } });
     SND().onMute(m => { if (m) stopSound(); else if (RG.on && !RG.src) ringSound(); });
     SND().source('aplus', { label: () => (alertsOn() && stfNow() ? `A+ alerts on this chart (${u.coin(U.sym)} ${stfNow()}${U.aplusFull ? ', fully ready only' : ''}${U.aplusRing ? ', rings until stopped' : ''})` : ''),
       off: () => { const b = document.querySelector('[data-ind="aplusAlert"]'); if (b && b.checked) b.click(); } });

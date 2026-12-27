@@ -49,6 +49,9 @@ const PAIRS = new Map(LIST.map(([s, y, name, fut]) => [s, { s, y, name, d: /JPY$
 // replay, backtests and levels, not live timing (QQQUSDT on Binance / Bybit is live and moves with it). Yahoo's daily futures
 // bars close at the settlement, so the FX fix for old daily bars (close = next day's open) is not used here (idx).
 PAIRS.set('NAS100', { s: 'NAS100', y: 'NQ=F', name: 'Nasdaq 100 (US100, NDX) · CME futures NQ, ~10 min delayed', d: 2, k: '0.25', fut: 'NQ', F: null, vol: true, idx: true, cat: 'Index' });
+// US30 (added 27 Dec 2026) = CME E-mini Dow Jones ($5) (YM=F), the same way; whole points. No live stand-in: neither
+// exchange lists a Dow perpetual (DIAUSDT is the DIA crypto coin, not the Dow ETF; checked 27 Dec 2026).
+PAIRS.set('US30', { s: 'US30', y: 'YM=F', name: 'Dow Jones 30 (US30, DJI, DJ30, DOW) · CME futures YM, ~10 min delayed', d: 2, k: '1', fut: 'YM', F: null, vol: true, idx: true, cat: 'Index' });
 // Spot gold (added 11 Dec 2026): the XAU/USD forex traders chart. Brokers quote it, not an exchange, and Yahoo dropped
 // XAUUSD=X, so its prices come from Dukascopy (a Swiss forex bank) — see "spot gold" below. Volume: COMEX gold futures (GC).
 PAIRS.set('XAUUSD', { s: 'XAUUSD', duka: 'XAU/USD', sq: 'XAU/USD', name: 'Gold / US dollar (spot gold, forex XAU/USD)', d: 3, k: '0.001', fut: 'GC',

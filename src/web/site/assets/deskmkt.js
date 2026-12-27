@@ -106,7 +106,7 @@
   const L = {
     async ov() {
       if (U.ex === 'fx' && u.FXSTK && u.FXSTK[U.sym]) throw new Error(`This ${U.sym} chart is the stock itself: no funding, open interest or long / short. Open ${u.FXSTK[U.sym]} (Binance or Bybit), its 24/7 perpetual, to see those.`);
-      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error("This NAS100 chart is CME futures data: no funding, open interest or long / short. Open QQQUSDT (Binance or Bybit) to see those for the Nasdaq 100."); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
+      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error(`This ${U.sym} chart is CME futures data: no funding, open interest or long / short.${u.IDX[U.sym].perp ? ` Open ${u.IDX[U.sym].perp} (Binance or Bybit) to see those for the ${u.IDX[U.sym].name}.` : ''}`); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
       if (U.ex === 'bybit') {
         const [t, k] = await Promise.all([by(`/tickers?category=linear&symbol=${U.sym}`), by(`/kline?category=linear&symbol=${U.sym}&interval=D&limit=8`)]);
         const x = t.list[0]; if (!x) throw new Error('not listed on Bybit');
@@ -120,7 +120,7 @@
     },
     async fu() {
       if (U.ex === 'fx' && u.FXSTK && u.FXSTK[U.sym]) throw new Error(`This ${U.sym} chart is the stock itself: no funding, open interest or long / short. Open ${u.FXSTK[U.sym]} (Binance or Bybit), its 24/7 perpetual, to see those.`);
-      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error("This NAS100 chart is CME futures data: no funding, open interest or long / short. Open QQQUSDT (Binance or Bybit) to see those for the Nasdaq 100."); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
+      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error(`This ${U.sym} chart is CME futures data: no funding, open interest or long / short.${u.IDX[U.sym].perp ? ` Open ${u.IDX[U.sym].perp} (Binance or Bybit) to see those for the ${u.IDX[U.sym].name}.` : ''}`); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
       let hist;
       if (U.ex === 'bybit') hist = (await by(`/funding/history?category=linear&symbol=${U.sym}&limit=12`)).list.map(r => ({ t: +r.fundingRateTimestamp, r: +r.fundingRate })).reverse();
       else hist = (await getJSON(`${BN}/fapi/v1/fundingRate?symbol=${U.sym}&limit=12`)).map(r => ({ t: +r.fundingTime, r: +r.fundingRate }));
@@ -131,7 +131,7 @@
     },
     async oi() {
       if (U.ex === 'fx' && u.FXSTK && u.FXSTK[U.sym]) throw new Error(`This ${U.sym} chart is the stock itself: no funding, open interest or long / short. Open ${u.FXSTK[U.sym]} (Binance or Bybit), its 24/7 perpetual, to see those.`);
-      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error("This NAS100 chart is CME futures data: no funding, open interest or long / short. Open QQQUSDT (Binance or Bybit) to see those for the Nasdaq 100."); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
+      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error(`This ${U.sym} chart is CME futures data: no funding, open interest or long / short.${u.IDX[U.sym].perp ? ` Open ${u.IDX[U.sym].perp} (Binance or Bybit) to see those for the ${u.IDX[U.sym].name}.` : ''}`); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
       if (U.ex === 'bybit') {
         const h = (await by(`/open-interest?category=linear&symbol=${U.sym}&intervalTime=1h&limit=25`)).list.map(r => ({ t: +r.timestamp, v: +r.openInterest })).reverse();
         const ov = await ovNow();
@@ -146,7 +146,7 @@
     // over the last hour (Binance), open interest 1h / 4h and the price over the last hour (the chart's exchange)
     async ls() {
       if (U.ex === 'fx' && u.FXSTK && u.FXSTK[U.sym]) throw new Error(`This ${U.sym} chart is the stock itself: no funding, open interest or long / short. Open ${u.FXSTK[U.sym]} (Binance or Bybit), its 24/7 perpetual, to see those.`);
-      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error("This NAS100 chart is CME futures data: no funding, open interest or long / short. Open QQQUSDT (Binance or Bybit) to see those for the Nasdaq 100."); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
+      if (U.ex === 'fx' && u.FXIDX && u.FXIDX[U.sym]) throw new Error(`This ${U.sym} chart is CME futures data: no funding, open interest or long / short.${u.IDX[U.sym].perp ? ` Open ${u.IDX[U.sym].perp} (Binance or Bybit) to see those for the ${u.IDX[U.sym].name}.` : ''}`); if (U.ex === 'fx') throw new Error("Interbank FX has no funding, open interest or long / short data. Search the pair and pick its Bybit row (a USDT perpetual) to see those.");
       const sym = U.sym, ex = U.ex, now = Date.now();
       const bn = p => getJSON(`${BN}/futures/data/${p}?symbol=${sym}&period=5m&limit=60`);
       const [tp, ta, gl, byr, tk, oi, kl, ov] = await Promise.allSettled([
@@ -851,47 +851,15 @@
   const fpx = (v, a) => (a && !onChart(a) ? (+v).toLocaleString('en-US', { maximumFractionDigits: v >= 1000 ? 2 : v >= 1 ? 4 : 8 }) : fp(v));
   const utc = t => new Date(t).toISOString().slice(11, 16);
   const notifyOK = () => 'Notification' in window && Notification.permission === 'granted';
-  let actx = null, primed = false;   // primed: the sound system has run once in this page (Safari lets it start only inside a click)
   const quiet = () => !!(RD.sound && RD.sound.muted());   // the bell in the top bar: every sound on this site muted
-  const audioOK = () => !!actx && actx.state === 'running';
-  // the price alerts' sound system: its state shows in the legend, the Alerts section and the alarm card (🔇 while blocked)
-  function mkCtx() {
-    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.onstatechange = () => { if (actx.state === 'running') primed = true; RD.legend(); paintSec('al'); if (AR.el && !AR.el.hidden) card(); }; }
-    if (actx.state === 'running') primed = true;
-    return actx;
-  }
-  // browsers play sound only after a click (or key) on the page: the first one wakes it, and it stays ready
-  function unlockAudio(e) {   // e: a click / key — also in the Alerts section before the first alert (Safari needs it inside the click)
-    const inAl = !!(e && e.target && e.target.closest && e.target.closest('[data-mk="al"]'));
-    // the first click after the page opens wakes it even with no alert waiting yet, so an alert set later (after a price lookup,
-    // outside the click) or one that goes off before the next click can still sound; the bell's idle check switches it off again
-    if (!AL.sound || quiet() || (primed && !waiting().length && !AR.on && !inAl)) return;
-    try {
-      mkCtx();
-      if (actx.state !== 'running') actx.resume().then(() => { primed = true; }).catch(() => {});
-      if (AR.on && !AR.src) ringSound();   // it went off before the first click
-    } catch (e) { /* no audio */ }
-  }
-  document.addEventListener('pointerdown', unlockAudio, true);
-  document.addEventListener('keydown', unlockAudio, true);
+  const audioOK = () => !!RD.sound && RD.sound.ready('al');   // the player (desksound.js) may sound: a click or key has allowed it
+  if (RD.sound) RD.sound.onState(id => { if (id !== 'al') return; RD.legend(); paintSec('al'); if (AR.el && !AR.el.hidden) card(); });
   // the alarm: one looping sound played by the audio system, so a hidden tab's slowed timers cannot break it up. It rings until you
   // stop it (Stop alarm, Esc, the bell in the top bar, from any tab) or for 10 minutes; then the card stays, quiet, until dismissed.
-  const AR = { on: false, src: null, el: null, hits: [], cap: 0 };
+  const AR = { on: false, src: false, el: null, hits: [], cap: 0 };   // src: its sound was started
   const DEAF = '🔇 Your browser is blocking the sound until you click this page: click anywhere on it to hear the alarm';
-  function ringBuf() {
-    const sr = actx.sampleRate, notes = [988, 1319, 988, 1319], n = Math.round(sr * 0.13), b = actx.createBuffer(1, n * notes.length + Math.round(sr * 0.9), sr), d = b.getChannelData(0);
-    notes.forEach((f, i) => { for (let j = 0; j < n; j++) d[i * n + j] = 0.35 * Math.min(1, j / (sr * 0.008)) * Math.min(1, (n - j) / (sr * 0.04)) * Math.sin(2 * Math.PI * f * j / sr); });
-    return b;
-  }
-  function stopSound() { if (!AR.src) return; try { AR.src.stop(); AR.src.disconnect(); } catch (e) { /* already stopped */ } AR.src = null; }
-  function ringSound() {
-    stopSound(); if (!AR.on || quiet()) return;
-    try {
-      mkCtx();
-      const s = actx.createBufferSource(); s.buffer = ringBuf(); s.loop = true; s.connect(actx.destination); s.start(); AR.src = s;
-      if (actx.state !== 'running') actx.resume().catch(() => {});
-    } catch (e) { AR.src = null; }
-  }
+  function stopSound() { if (AR.src && RD.sound) RD.sound.end('al'); AR.src = false; }
+  function ringSound() { stopSound(); if (AR.on && !quiet() && RD.sound) AR.src = RD.sound.start('al', 'price', true); }
   function stopRing() { AR.on = false; clearTimeout(AR.cap); stopSound(); AR.hits = []; if (AR.el) AR.el.hidden = true; if (RD.sound) RD.sound.ringing(null); }
   const userStop = () => { if (AR.on && RD.sound) RD.sound.stopAll(); else stopRing(); };   // pressed by you: stops in every tab
   function card() {
@@ -909,7 +877,7 @@
     AR.el.querySelector('.dk-alarm-txt span').textContent = h.body;
     AR.el.querySelector('.dk-alarm-open').hidden = h.sym === U.sym && h.ex === U.ex;
     AR.el.querySelector('.dk-alarm-stop').textContent = AR.on ? 'Stop alarm' : 'Dismiss';
-    const deaf = AR.on && !quiet() && !audioOK();   // ringing into a sound system the browser has not let start: say so
+    const deaf = AR.on && !quiet() && ['blocked', 'failed'].includes(RD.sound ? RD.sound.state('al') : 'failed');   // ringing into a sound system the browser has not let start: say so
     AR.el.classList.toggle('deaf', deaf); AR.el.querySelector('.dk-alarm-deaf').hidden = !deaf; AR.el.querySelector('.dk-alarm-bell').textContent = deaf ? '🔇' : '🔔';
     AR.el.hidden = false;
     const other = [...document.querySelectorAll('.dk-alarm')].find(e => e !== AR.el && !e.hidden);   // the A+ alarm too: go under it
@@ -920,15 +888,7 @@
   function beep(kind, what) {
     if (!AL.sound || quiet()) return;
     if (what && RD.sound) RD.sound.played(what);
-    if (RD.sound && RD.sound.busy) RD.sound.busy(1500);   // the alert that beeps is no longer waiting: keep the sound on for the beep
-    try {
-      mkCtx();
-      if (actx.state !== 'running') actx.resume().catch(() => {});   // switched off while nothing could sound (desksound.js)
-      const t = actx.currentTime, tones = kind === 'news' ? [660, 880, 660] : [880, 1320];
-      tones.forEach((f, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; o.type = 'sine';
-        g.gain.setValueAtTime(0.0001, t + i * 0.16); g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.16 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.16 + 0.14);
-        o.connect(g).connect(actx.destination); o.start(t + i * 0.16); o.stop(t + i * 0.16 + 0.15); });
-    } catch (e) { /* no audio */ }
+    if (RD.sound && !AR.on) RD.sound.start('al', kind === 'news' ? 'news' : 'beep');   // an alarm already ringing is louder than a beep
   }
   function notify(title, text, sticky, open, force) {   // force: the page cannot sound, so the system's notification sound has to do
     if (!AL.notify || !notifyOK() || !(force || document.hidden || !document.hasFocus())) return;   // looking at the page: the card and the sound are enough
@@ -946,7 +906,6 @@
     const a = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sym: o.sym, ex: o.ex, p, dir: p > px ? 1 : -1, note: String(note || '').slice(0, 40), at: Date.now(), fired: 0 };
     if (Math.abs(p / px - 1) < 1e-4) { RD.toast(`That is ${u.coin(o.sym)}’s price now (${fpx(px, a)}). Pick a level above or below it.`, 'down'); return false; }
     fresh(); AL.list.push(a); AL.px[a.ex + '|' + a.sym] = px; saveAl(); RD.syncLines(); paintSec('al');
-    unlockAudio();   // set with a click or Enter: that wakes the sound now
     const how = !AL.sound || quiet() ? ' Sound is off: you get the card' + (AL.notify ? ' and a notification.' : '.') : AL.ring ? ' It rings until you stop it.' : ' One beep.';
     RD.toast(`🔔 Alert set: ${u.coin(a.sym)} ${a.dir === 1 ? 'rises to' : 'falls to'} ${fpx(p, a)} (now ${fpx(px, a)}, ${pct((p / px - 1) * 100)}).${how}${AL.sound && !quiet() && !audioOK() ? ' Click the page once so it can sound.' : ''}`, 'up');
     return true;
@@ -954,6 +913,9 @@
   function fire(a, px, wick) {
     fresh(); const b = AL.list.find(x => x.id === a.id); if (!b || b.fired) return;   // deleted, or another tab got there first
     b.fired = Date.now(); b.hit = px; saveAl(); RD.syncLines(); paintSec('al');
+    announce(b, px, wick);
+  }
+  function announce(b, px, wick) {   // the card, the sound, the notification
     const title = `${u.coin(b.sym)} ${b.dir === 1 ? 'rose to' : 'fell to'} ${fpx(b.p, b)}`;
     const body = `${utc(b.fired)} UTC · now ${fpx(px, b)}${wick ? ' (touched it on a wick)' : ''}${onChart(b) ? '' : ' · ' + u.api(b.ex).name}${b.note ? ' · ' + b.note : ''}`;
     if (RD.sound && !RD.sound.claim('al' + b.id)) { RD.toast('🔔 ' + title, b.dir === 1 ? 'up' : 'down'); return; }   // another desk tab sounds it
@@ -969,7 +931,7 @@
     const open = onChart(b) ? null : () => RD.setSymbol(b.sym, b.ex);
     notify('🔔 ' + title, body, rings, open);
     // the browser kept the page silent (no click since it opened): the card says so, and a system notification brings its own sound
-    if (AL.sound && !quiet()) setTimeout(() => { if (!audioOK()) { notify('🔔 ' + title, body, rings, open, true); card(); } }, 800);
+    if (AL.sound && !quiet()) setTimeout(() => { if (!RD.sound || ['blocked', 'failed'].includes(RD.sound.state('al'))) { notify('🔔 ' + title, body, rings, open, true); card(); } }, 1600);
   }
   // hi / lo: the highest / lowest price since the last check (1-minute candles), so a wick through the level counts
   function checkAt(sym, ex, px, hi = px, lo = px) {
@@ -1011,7 +973,11 @@
   })));
   if (X.chartChips) X.chartChips.push(v => ['🔔 Alert', () => addAlert(u.rt ? u.rt(v) : v)]);
   RD.on('px', k => { AL.live = Date.now(); if (!R.on) checkAt(U.sym, U.ex, k[4]); });
-  window.addEventListener('storage', e => { if (e.key === 'rd-alerts-v1') { fresh(); RD.syncLines(); paintSec('al'); } });   // set / moved / fired in another tab
+  window.addEventListener('storage', e => { if (e.key !== 'rd-alerts-v1') return;
+    const had = new Set(waiting().map(a => a.id)); fresh(); RD.syncLines(); paintSec('al');
+    // your other device saw the price first and its "fired" came over with the settings sync: it still has to ring here
+    if (e.rdSync) for (const a of AL.list) if (a.fired && had.has(a.id) && Math.abs(Date.now() - a.fired) < 5 * MIN) announce(a, a.hit || a.p, false);
+  });   // set / moved / fired in another tab
   // A (desk keyboard): Market → Alerts, the price box ready
   function openAlerts() {
     if (!M.open.al) { M.open.al = true; saveOpen(); }
@@ -1107,9 +1073,12 @@
     if (e.target.closest('[data-mk-alclear]')) { fresh(); AL.list = AL.list.filter(a => !a.fired); saveAl(); paintSec('al'); return; }
     if (e.target.closest('[data-mk-altest]')) {   // what an alert sounds like (and wakes the sound): the alarm for 3 s, or the beep
       if (!AL.sound || quiet()) return;
-      try { mkCtx(); if (actx.state !== 'running') actx.resume().catch(() => {}); } catch (er) { return; }
-      if (RD.sound && RD.sound.busy) RD.sound.busy(3500);   // with no alert waiting the idle check would switch it off mid-test
-      if (AL.ring && !AR.on) { AR.on = true; ringSound(); setTimeout(() => { if (!AR.hits.length) { AR.on = false; stopSound(); } }, 3000); } else if (!AL.ring) beep('alert');
+      if (AR.on) return;
+      if (AL.ring) { AR.on = true; ringSound(); setTimeout(() => { if (!AR.hits.length) { AR.on = false; stopSound(); } }, 3000); } else beep('alert');
+      // say what the browser did with it: "playing" and silence means the tab, the browser or the computer is muted
+      setTimeout(() => { const s = RD.sound ? RD.sound.state('al') : 'failed', bad = s === 'blocked' || s === 'failed';
+        RD.toast(bad ? '🔇 The browser refused to play the sound. Allow sound for this site in the browser\'s settings (Safari: Settings → Websites → Auto-Play → Allow All Auto-Play).'
+          : '🔔 The browser is playing the alarm. Hear nothing? Check that this tab is not muted (right-click the tab) and the volume of this device.', bad ? 'down' : 'up'); }, 1100);
       return;
     }
   });
@@ -1119,7 +1088,7 @@
     else if (t.matches('[data-mk-hlcoin]')) { M.hlCoin = t.checked; store.set('rd-mk-hlcoin', M.hlCoin); paintSec('nw'); }
     else if (t.matches('[data-mk-zrmk]')) { M.zrMarks = t.checked; store.set('rd-mk-zrmk', M.zrMarks); if (M.zrMarks && !M.d.zr) loadSec('zr', true); if (RD.setMarkers) RD.setMarkers(); }
     else if (t.matches('[data-mk-eqmk]')) { M.eqMarks = t.checked; store.set('rd-mk-eqmk', M.eqMarks); if (M.eqMarks && !M.d.eq) loadSec('eq', true); if (RD.setMarkers) RD.setMarkers(); }
-    else if (t.matches('[data-mk-snd]')) { AL.sound = t.checked; store.set('rd-al-sound', AL.sound); if (AL.sound) { unlockAudio(); beep('alert'); } else { stopSound(); if (AR.on) { AR.on = false; if (RD.sound) RD.sound.ringing(null); card(); } } paintSec('al'); RD.legend(); if (RD.sound) RD.sound.changed(); }
+    else if (t.matches('[data-mk-snd]')) { AL.sound = t.checked; store.set('rd-al-sound', AL.sound); if (AL.sound) beep('alert'); else { stopSound(); if (AR.on) { AR.on = false; if (RD.sound) RD.sound.ringing(null); card(); } } paintSec('al'); RD.legend(); if (RD.sound) RD.sound.changed(); }
     else if (t.matches('[data-mk-ring]')) { AL.ring = t.checked; store.set('rd-al-ring', AL.ring); if (RD.sound) RD.sound.changed(); }
     else if (t.matches('[data-mk-ntf]')) { AL.notify = t.checked; store.set('rd-al-notify', AL.notify); if (AL.notify) { const ok = await askNotify(); if (!ok) { AL.notify = false; store.set('rd-al-notify', false); t.checked = false; RD.toast('The browser blocked notifications for this site. Allow them in the site settings to use this.', 'down'); } } }
   });
