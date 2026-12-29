@@ -125,7 +125,9 @@ function signin(nonce, { next, googleOn, error, reset, verified }) {
 <form data-form="signin" novalidate>${hidden('next', next)}
 ${field({ label: 'Email', name: 'email', type: 'email', auto: 'email', placeholder: 'you@example.com' })}
 ${field({ label: 'Password', name: 'password', type: 'password', auto: 'current-password', aside: '<a href="/forgot">Forgot?</a>' })}
-<div class="form-actions"><button type="submit" class="btn btn-primary btn-lg btn-block">Sign in ${icon('arrow-right')}</button></div></form>`,
+<div class="form-actions"><button type="submit" class="btn btn-primary btn-lg btn-block">Sign in ${icon('arrow-right')}</button></div></form>
+<div class="divider">or</div>
+<a class="btn btn-secondary btn-lg btn-block" href="/admin">${icon('shield')} Admin sign-in</a>`,
     foot: `New here? <a class="link" href="/signup${next !== '/app' ? `?next=${encodeURIComponent(next)}` : ''}">Create a free account</a>`,
     pageTitle: 'Sign in',
   });
@@ -218,22 +220,25 @@ ${u.hasPassword ? '<p class="t2" style="margin-top:20px;font-size:14px">Want a n
 <p class="muted" style="margin-top:8px;font-size:13px">More settings (name, password, delete account) are on the way.</p></main>`);
 }
 
-/** /dashboard (or /dashboard/classic) without an admin session: sign in as admin, or use the dashboard key (a saved key signs in by itself). */
+/** /admin, /dashboard or /dashboard/classic without an admin session: the dashboard key first (a saved key signs in by itself), or the admin account. */
 function dashboardGate(nonce, { who, googleOn, next = '/dashboard' }) {
   const signedInNotAdmin = who && !who.admin;
+  // the hidden "admin" user name lets the browser's password manager save the key for this page and fill it in next time
   return authShell(nonce, {
-    title: next === '/dashboard/classic' ? 'Classic dashboard' : 'Live trading', sub: 'Admin only. Sign in with the admin account, or use the dashboard key.',
-    inner: `${signedInNotAdmin ? alertSlot('pri', 'You’re signed in, but this account isn’t an admin. <a class="link" href="/app">Go to your desk</a>.') : alertSlot()}
+    title: next === '/admin' ? 'Admin sign-in' : next === '/dashboard/classic' ? 'Classic dashboard' : 'Live trading', sub: 'Admin only. Enter your dashboard key.',
+    inner: `${signedInNotAdmin ? alertSlot('pri', `You’re signed in as <b>${esc(who.user ? who.user.email : '')}</b>, which isn’t an admin account. Enter the dashboard key, or <a class="link" href="/app">go to your desk</a>.`) : alertSlot()}
 <p data-autokey hidden class="alert alert-pri">Signing you in with the dashboard key saved on this device…</p>
-${signedInNotAdmin ? '' : `${googleOn ? google(next, 'Continue with Google') : ''}
+<form data-form="key" novalidate><input type="text" name="username" value="admin" autocomplete="username" hidden>
+${field({ label: 'Dashboard key', name: 'key', type: 'password', auto: 'current-password', placeholder: 'Your dashboard key', hint: 'Let your browser save it: next time it fills it in for you.' })}
+<div class="form-actions"><button type="submit" class="btn btn-primary btn-lg btn-block">${icon('key-round')} Open admin</button></div></form>
+${signedInNotAdmin ? '' : `<div class="divider">or use the admin account</div>
+${googleOn ? google(next, 'Continue with Google') : ''}
 <form data-form="signin" novalidate>${hidden('next', next)}
 ${field({ label: 'Admin email', name: 'email', type: 'email', auto: 'email', placeholder: 'you@example.com' })}
 ${field({ label: 'Password', name: 'password', type: 'password', auto: 'current-password' })}
-<div class="form-actions"><button type="submit" class="btn btn-primary btn-lg btn-block">Sign in ${icon('arrow-right')}</button></div></form>
-<div class="divider">or</div>`}
-<form data-form="key" novalidate>${field({ label: 'Dashboard key', name: 'key', type: 'password', auto: 'off', placeholder: 'DASHBOARD_KEY' })}
-<div class="form-actions"><button type="submit" class="btn btn-secondary btn-lg btn-block">${icon('key-round')} Use the dashboard key</button></div></form>`,
-    pageTitle: 'Dashboard sign-in',
+<div class="form-actions"><button type="submit" class="btn btn-secondary btn-lg btn-block">Sign in ${icon('arrow-right')}</button></div></form>`}`,
+    foot: `Not the admin? <a class="link" href="${signedInNotAdmin ? '/app' : '/signin'}">${signedInNotAdmin ? 'Your desk' : 'Normal sign-in'}</a>`,
+    pageTitle: next === '/admin' ? 'Admin sign-in' : 'Dashboard sign-in',
   });
 }
 

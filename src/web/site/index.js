@@ -228,8 +228,7 @@ async function route(req, res, url, { dashboardHtml, newsEvents }) {
       if (!userWho) { toSignin(res, '/account'); return true; }
       html(res, n => P.account(who, n)); return true;
     case '/admin': {
-      if (!who) { toSignin(res, '/admin'); return true; }
-      if (!who.admin) { redirect(res, '/app'); return true; }
+      if (!who || !who.admin) { html(res, n => P.dashboardGate(n, { who, googleOn: G.enabled(), next: '/admin' })); return true; }
       const d = await ADM.adminData(db, url, accountsOpen(), await signupsOpen());
       html(res, n => ADM.adminConsole(who, n, d));
       return true;
