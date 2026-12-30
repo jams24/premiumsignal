@@ -698,6 +698,18 @@ async function main() {
   await pumpAutoTrader.load().catch(e => logger.error(`Pump auto-trade config load failed: ${e.message}`));
   pumpAutoTrader.restoreSweeps().catch(e => logger.error(`Restoring sweep waits failed: ${e.message}`));
   bot.pumpAutoTrader = pumpAutoTrader;
+  // 🗽 Paper lab: pump coins shorted at the New York close under a 15m order block that held (no real orders). Loaded
+  // defensively: a failure here never stops the bot.
+  let nyCloseLab = null;
+  try {
+    const { NyCloseLab } = require('./engine/nyCloseLab');
+    nyCloseLab = new NyCloseLab({
+      exchanges: listingMonitor.exchanges,
+      tell: (html) => pumpAutoTrader.tell(html),
+      enabled: () => pumpAutoTrader.config.nyCloseLab !== false,
+    });
+    pumpAutoTrader.nyCloseLab = nyCloseLab;   // for the /autopump screens only
+  } catch (e) { logger.error(`[NY-CLOSE LAB] not loaded: ${e.message}`); }
   tradeApi.attach(bot);
   // /smcalerts: the Simulator's zone / 3/4 / A+ alerts in the owner's DM, checked every minute (off until turned on)
   const smcAlerts = new SmcAlerts({
@@ -856,6 +868,7 @@ async function main() {
     pumpRunnerSignal.check().catch(e => logger.error(`At-signal lab check error: ${e.message}`));
     pumpSwitchPaper.check().catch(e => logger.error(`Switch lab check error: ${e.message}`));
     pumpDayOffPaper.check().catch(e => logger.error(`Day-off lab check error: ${e.message}`));
+    nyCloseLab?.tick().catch(e => logger.error(`NY-close lab check error: ${e.message}`));
     pumpAutoTrader.checkBreakeven().catch(e => logger.error(`Stop→entry check error: ${e.message}`));
     pumpAutoTrader.checkSweeps().catch(e => logger.error(`Sweep entry check error: ${e.message}`));
     pumpChannelTracker.check().catch(e => logger.error(`Channel tracker check error: ${e.message}`));

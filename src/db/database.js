@@ -318,6 +318,50 @@ async function init(retries = 3) {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    -- Paper-only lab: shorts at the New York close under a 15m order block that held (engine/nyCloseLab.js). day = the New
+    -- York date; rem_log = [[candle, share still open], …] for the funding; pnl_usd has fees and funding in it.
+    CREATE TABLE IF NOT EXISTS pump_nyclose_paper (
+      id SERIAL PRIMARY KEY,
+      day TEXT NOT NULL,
+      signal_id INTEGER,
+      symbol TEXT NOT NULL,
+      exchange TEXT NOT NULL,
+      side TEXT NOT NULL DEFAULT 'short',
+      entry_price DOUBLE PRECISION NOT NULL,
+      entry_at TIMESTAMPTZ NOT NULL,
+      position_usd DOUBLE PRECISION NOT NULL,
+      box_top DOUBLE PRECISION,
+      box_bot DOUBLE PRECISION,
+      box_at TIMESTAMPTZ,
+      status TEXT NOT NULL DEFAULT 'open',
+      hit INTEGER NOT NULL DEFAULT 0,
+      rem DOUBLE PRECISION NOT NULL DEFAULT 1,
+      realized_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
+      stop_pct DOUBLE PRECISION NOT NULL DEFAULT -8,
+      best_pct DOUBLE PRECISION,
+      tp1_pct DOUBLE PRECISION,
+      be_at_pct DOUBLE PRECISION,
+      be_stop_pct DOUBLE PRECISION,
+      last_candle BIGINT,
+      rem_log JSONB,
+      funding_pct DOUBLE PRECISION NOT NULL DEFAULT 0,
+      funding_ok BOOLEAN,
+      close_reason TEXT,
+      exit_price DOUBLE PRECISION,
+      pnl_usd DOUBLE PRECISION,
+      closed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE (day, symbol)
+    );
+    -- One row per New York day the lab checked: how many coins, and why each was taken or left
+    CREATE TABLE IF NOT EXISTS pump_nyclose_runs (
+      day TEXT PRIMARY KEY,
+      checked INTEGER NOT NULL,
+      opened INTEGER NOT NULL,
+      detail JSONB,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
     -- No-spot pumps the switch left out (closed-candle 7-day run outside its long / short zones): not posted, not traded
     -- and not in pump_signals. One row per coin per UTC day, for the desk's Watchlist → Bot coins.
     CREATE TABLE IF NOT EXISTS pump_unposted (

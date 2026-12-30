@@ -3547,6 +3547,7 @@ class TelegramBot {
            Markup.button.callback(`🔀 Switch log & size${ws ? ` (${ws.closed + ws.open})` : ''}`, 'ap_switch_log')],
           [Markup.button.callback(`🎯 Switch long TP1: +${ap.runnerTpPcts()[0]}%`, 'ap_rtp1'),
            Markup.button.callback(`💵 Switch size ⚙️`, 'ap_swsize')]] : []),
+        ...(ap.nyCloseLab ? [[Markup.button.callback(`🗽 NY-close lab (paper): ${c.nyCloseLab !== false ? '✅ ON' : '⛔ OFF'} ⚙️`, 'ap_nyc_log')]] : []),
         [Markup.button.callback(`📋 Open auto trades (${s ? s.open.length : 0})`, 'ap_open'), Markup.button.callback('🔄 Refresh', 'ap_refresh')],
         [Markup.button.callback(`💵 Auto size: ${money(full.margin)} × ${full.leverage}x ⚙️`, 'ap_size')],
         ...(ap.runner ? [[Markup.button.callback('📜 Old runner labs (retired)', 'ap_oldlabs')]] : []),
@@ -3867,6 +3868,47 @@ class TelegramBot {
         [Markup.button.callback('⬅️ Back', 'ap_refresh')],
       ]) };
     };
+    // 🗽 NY-close lab (paper, engine/nyCloseLab.js): its log, last daily check and on/off
+    const nyCloseView = async (ap) => {
+      const lab = ap.nyCloseLab, on = ap.config.nyCloseLab !== false;
+      const [open, closed, s, run] = await Promise.all([lab.recent(12, 'open'), lab.recent(12, 'closed'), lab.stats().catch(() => null), lab.lastRun().catch(() => null)]);
+      const prices = await Promise.all(open.map(r => lab.price(r)));
+      const why = (r) => r.close_reason === 'stop' && Number(r.stop_pct) > -8 ? 'tighter stop' : switchWhy[r.close_reason] || escapeHtml(r.close_reason || '');
+      let text = `🗽 <b>NY-CLOSE LAB</b> — ${on ? '✅ ON' : '⛔ OFF'} · paper only, no real orders\n` +
+        `<i>Every day at 16:00 New York: coins with a 🔥 pump-short signal in the last 24h that touched a 15m order block in the New York session and are back under it → paper short. ` +
+        `$150 · stop 8% → 5% once +4.5% in profit → entry after TP1 · TP 7/12/20/30% · max 48h · fees and funding counted.\n` +
+        `Test, average a trade: Dec–May +0.52%, Jun–Oct +1.46%, since then +3.12% (only 34 trades).</i>\n`;
+      if (s) text += `\n📊 ${lab.summaryLine(s)}${s.closed ? `\nFunding in that: ${fmtUsd(s.funding)}` : ''}\n`;
+      if (run) {
+        const d = Array.isArray(run.detail) ? run.detail : [], n = {};
+        for (const x of d) { const k = String(x.why).startsWith('failed') ? 'could not be read' : x.why; if (k !== 'opened') n[k] = (n[k] || 0) + 1; }
+        text += `\n🔎 Last check ${escapeHtml(run.day)}: ${run.checked} coin${run.checked === 1 ? '' : 's'}, ${run.opened} shorted${Object.keys(n).length ? ` · ${Object.entries(n).map(([k, v]) => `${v} ${escapeHtml(k)}`).join(' · ')}` : ''}\n`;
+      } else text += `\n🔎 No daily check yet.\n`;
+      text += `\n<b>Open (${s ? s.open : open.length})</b>\n`;
+      text += open.length ? open.map((r, i) => {
+        const v = lab.view(r, prices[i]);
+        return `🔴 <b>${escapeHtml(r.symbol)}</b> · entry $${fmtP(v.entry)}${v.movePct != null ? ` · ${fmtPct(v.movePct)}` : ''} · <b>${fmtUsd(v.pnl)}</b>${r.hit ? ` · TP${r.hit}` : ''}`;
+      }).join('\n') + '\n' : '<i>None open.</i>\n';
+      if (closed.length) text += `\n<b>Last closed</b>\n` + closed.map(r => `${Number(r.pnl_usd) > 0 ? '✅' : '❌'} <b>${escapeHtml(r.symbol)}</b> ${escapeHtml(String(r.day).slice(5))} · ${why(r)}` +
+        `${r.hit && r.close_reason !== 'tp4' ? ` (TP${r.hit})` : ''} · <b>${fmtUsd(Number(r.pnl_usd))}</b>${r.funding_ok === false ? ' (no funding data)' : ''}`).join('\n') + '\n';
+      text += `\n<i>Updated ${utcClock()} UTC</i>`;
+      return { text, keyboard: Markup.inlineKeyboard([
+        [Markup.button.callback(on ? '⛔ Turn the lab OFF' : '✅ Turn the lab ON', on ? 'ap_nyc_off' : 'ap_nyc_on'), Markup.button.callback('🔄 Refresh', 'ap_nyc_log')],
+        [Markup.button.callback('⬅️ Back', 'ap_refresh')],
+      ]) };
+    };
+    apAction('ap_nyc_log', async (ctx, ap) => {
+      if (!ap.nyCloseLab) return ack(ctx, 'NY-close lab not ready');
+      await ack(ctx, 'Updated');
+      await showRunner(ctx, await nyCloseView(ap));
+    });
+    apAction(/^ap_nyc_(on|off)$/, async (ctx, ap) => {
+      if (!ap.nyCloseLab) return ack(ctx, 'NY-close lab not ready');
+      const on = ctx.match[1] === 'on';
+      await ap.update({ nyCloseLab: on });
+      await ack(ctx, on ? 'NY-close lab ON (paper)' : 'NY-close lab OFF (open paper trades keep being tracked)');
+      await showRunner(ctx, await nyCloseView(ap));
+    });
     apAction('ap_switch_log', async (ctx, ap) => {
       if (!ap.switchLab) return ack(ctx, 'Switch lab not ready');
       await ack(ctx, 'Updated');
