@@ -19,7 +19,7 @@
     'rd-ui-v1': { f: 1, skip: ['sym', 'ex', 'tf', 'margin', 'lev', 'qtk', 'bmin', 'smin', 'bh', 'lg', 'aplusAlert', 'aplusRing', 'aplusRingTrig', 'aplusFull'] },
     'rd-nyo-v1': { f: 1 }, 'rd-sess-v1': { f: 1 }, 'rd-bias-v1': { f: 1 }, 'rd-trend-v1': { f: 1 }, 'rd-struct-v1': { f: 1 },
     'rd-htfc-v1': { f: 1, skip: ['view', 'prev', 'xf', 'cw', 'ch', 'yf'] }, 'rd-tl-v1': { f: 1 }, 'rd-tmclr': { f: 1 },
-    'rd-cmp-v1': { f: 1, skip: ['on', 'sym', 'tf', 'lg'] }, 'rd-coach-v1': { f: 1, skip: ['min', 'pos'] }, 'rd-mk-v1': { f: 1 },
+    'rd-cmp-v1': { f: 1, skip: ['on', 'sym', 'tf', 'lg'] }, 'rd-coach-v1': { f: 1, skip: ['min', 'pos'] }, 'rd-mk-v1': { f: 1 }, 'rd-rules-v1': { f: 1, skip: ['x', 'y', 'min'] },
     'rd-alerts-v1': { l: 1 }, 'rd-draw-v1': { d: 1 }, 'rd-wl-v1': { w: 1 }, 'rd-theme': { w: 1, raw: 1 },
   };
   for (const k of ['rd-mk-imp', 'rd-mk-calcur', 'rd-mk-caltz', 'rd-mk-fgsrc', 'rd-mk-nwtab', 'rd-mk-zrtf', 'rd-mk-zrdays', 'rd-mk-zrmk', 'rd-mk-eqtf', 'rd-mk-eqdays', 'rd-mk-eqmk', 'rd-mk-hlcoin',

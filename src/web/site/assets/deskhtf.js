@@ -344,6 +344,7 @@
   // the candles and their handles: caught before the chart (capture on its parent) so the press doesn't pan the chart.
   // A press anywhere else on the chart drops the selection and carries on as usual.
   box.parentElement.addEventListener('pointerdown', e => {
+    if (e.target.closest && e.target.closest('.rl')) return;   // the My rules panel lies over the chart
     if (!P.on || !LAST || P.lock || P.view === 'min' || e.button !== 0) { if (SELC) { SELC = false; RD.req(); } return; }
     const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const tool = box.classList.contains('c-draw') || box.classList.contains('c-pick');   // a drawing tool / a price pick is active

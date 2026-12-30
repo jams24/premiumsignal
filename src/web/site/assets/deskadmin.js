@@ -536,8 +536,11 @@
     wt.textContent = web == null ? 'Checking the bot…' : web ? 'Web trading on' : 'Web trading off — Telegram ✅ only';
     renderPv();
   }
+  // your own checklist first (deskrules.js), before a real order's review or its Telegram panel; bot-paper goes straight on
+  const rulesOK = async () => T.mode !== 'live' || !RD.rulesGate || RD.rulesGate(`${T.side === 'short' ? 'Short' : 'Long'} ${coin(RD.U.sym)} · ${T.entry === 'stop' ? 'stop entry' : T.entry}${T.entry !== 'market' && val('limit') > 0 ? ' ' + fmtP(val('limit')) : ''} · real money`);
   async function review() {
-    const errs = check(); if (errs.length || T.busy || RD.R.on) return;
+    if (check().length || T.busy || RD.R.on || !(await rulesOK())) return;
+    if (check().length || T.busy || RD.R.on) return;   // the price can have crossed a level while the rules were read
     const b = body();
     T.busy = true; renderT();
     let r;
@@ -1154,8 +1157,12 @@
       if (k === 'rx-review') review();
       else if (k === 'rx-tg') {
         if (check().length) return;
-        const b = body(); a.disabled = true;
-        sendPanel(b).then(m => RD.toast(m, 'up'), er => RD.toast('Not sent: ' + er.message, 'down')).finally(() => { a.disabled = false; });
+        rulesOK().then(ok => {
+          if (!ok || RD.R.on) return;
+          const bad = check()[0]; if (bad) { RD.toast(bad, 'down'); return; }
+          const b = body(); a.disabled = true;
+          return sendPanel(b).then(m => RD.toast(m, 'up'), er => RD.toast('Not sent: ' + er.message, 'down')).finally(() => { a.disabled = false; });
+        });
       } else if (k === 'rx-clear') { for (const n of ['limit', 'stop', 'tp', 'margin', 'lev', 'risk']) F(n).value = ''; Object.assign(T, { entry: 'market', tp: 'plan', pv: null, pvErr: null, pvOpen: null }); schedule(); renderT(); RD.syncLines(); }
       else if (k === 'rx-fit') fitMargin();
       else if (k === 'rx-fresh') { a.disabled = true; poll(true).finally(() => { a.disabled = false; }); }
