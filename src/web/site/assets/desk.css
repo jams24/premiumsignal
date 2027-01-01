@@ -101,7 +101,7 @@
 /* the chart library's credit (its licence: notice + link on the page), in the empty corner under the price scale */
 .dk-credit { position: absolute; right: 0; bottom: 0; z-index: 2; height: 26px; padding: 0 6px; display: flex; align-items: center; font: 500 9px var(--mono); letter-spacing: -0.02em; color: var(--muted); opacity: .7; text-decoration: none; white-space: nowrap; }
 .dk-credit:hover, .dk-credit:focus-visible { opacity: 1; color: var(--text); }
-.dk-canvas.c-cross, .dk-canvas.c-draw { cursor: crosshair; } .dk-canvas.c-ns { cursor: ns-resize; } .dk-canvas.c-move { cursor: move; } .dk-canvas.c-pick { cursor: copy; }
+.dk-canvas.c-cross, .dk-canvas.c-draw { cursor: crosshair; } .dk-canvas.c-ns { cursor: ns-resize; } .dk-canvas.c-ew { cursor: ew-resize; } .dk-canvas.c-move { cursor: move; } .dk-canvas.c-pick { cursor: copy; }
 .dk-legend { position: absolute; left: 10px; top: 8px; z-index: 3; max-width: calc(100% - 90px); pointer-events: none; font-size: 12px; line-height: 1.55; color: var(--text-2); }
 .dk-legend .l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .dk-legend .l1 b { font-size: 13px; font-weight: 600; color: var(--text); }
@@ -996,11 +996,6 @@ button.tpc:hover:not(:disabled) { background: color-mix(in oklab, var(--up) 12%,
 .ss-leg { display: inline-flex; align-items: center; gap: 4px; }
 .ss-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
 .ss-why { font-style: normal; color: var(--muted); }
-.ov-tool { align-content: center; gap: 1px; } .ov-tool svg { width: 20px; height: 12px; fill: none; stroke-width: 1.8; stroke-linecap: round; } .ov-tool .g { stroke: var(--muted); } .ov-tool .v { stroke: #a855f7; } .ov-tool .p { stroke: #f59e0b; } .ov-tool b { font: 700 9px/1 var(--mono); letter-spacing: .04em; }
-.ov-grip { position: absolute; left: -7px; top: 0; z-index: 4; width: 14px; cursor: ew-resize; touch-action: none; } .ov-grip[hidden] { display: none; }
-.ov-grip i { position: absolute; left: 4px; top: 50%; width: 6px; height: 30px; margin-top: -15px; border: 1.5px solid #a855f7; border-radius: 4px; background: var(--dk-bg); opacity: .75; } .ov-grip:hover i, .ov-grip.on i { background: #a855f7; opacity: 1; }
-@media (pointer: coarse) { .ov-grip { left: -15px; width: 30px; } .ov-grip i { left: 11px; width: 8px; height: 38px; margin-top: -19px; } }
-.ov-box .dk-smcall { margin: 2px 0 4px; } .ov-box .ss-grid { margin: 2px 4px 4px; }
 .hc-row { display: flex; align-items: center; gap: 6px; margin: 2px 0 2px 4px; } .hc-row > span { width: 44px; font-size: 11.5px; color: var(--muted); } .hc-row .ss-chips { margin: 0; }
 .hc-tag { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--dk-hover); font: 600 10px var(--mono); font-style: normal; color: var(--muted); }
 .hc-leg { display: inline-flex; align-items: center; gap: 4px; } .hc-leg b { font-weight: 600; } .hc-leg b.up { color: var(--up); } .hc-leg b.down { color: var(--down); }

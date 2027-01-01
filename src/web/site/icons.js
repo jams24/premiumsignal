@@ -76,6 +76,7 @@ const PATHS = {
   'info': '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   'slash': '<path d="M22 2 2 22"/>',
+  'vp-purple': '<path d="M4 3v18"/><path d="M4 5h6"/><path d="M4 9h11" stroke="#a855f7"/><path d="M4 13h16" stroke="#f59e0b"/><path d="M4 17h9" stroke="#a855f7"/><path d="M4 21h4"/>',
   'vp-range': '<path d="M4 3v18"/><path d="M4 5h6"/><path d="M4 9h11"/><path d="M4 13h16"/><path d="M4 17h9"/><path d="M4 21h4"/>',
   'wick-line': '<path d="M6 2v20"/><rect x="4" y="9" width="4" height="8" rx="1"/><path d="M6 3.5h12"/><path d="M18 2v12"/><rect x="16" y="4" width="4" height="7" rx="1"/>',
   'move-horizontal': '<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>',
