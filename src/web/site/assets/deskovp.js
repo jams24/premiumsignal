@@ -145,22 +145,49 @@
   const box = document.createElement('div'); box.className = 'ss-box ov-box';
   const after = pop.querySelector('.dk-indlearn[data-vpopts]'); if (after) after.after(box); else pop.insertBefore(box, pop.querySelector('p'));
   function render() {
-    const [a, b] = win(), btn = (v, t) => `<button type="button" data-ovp-days="${v}" aria-pressed="${P.days === v}" class="${P.days === v ? 'on' : ''}">${t}</button>`;
+    const [a, b] = win(), dayBtn = (v, t) => `<button type="button" data-ovp-days="${v}" aria-pressed="${P.days === v}" class="${P.days === v ? 'on' : ''}">${t}</button>`;
     box.innerHTML = `<label title="The volume profile of the 90 minutes before the US stock open, 08:00–09:30 New York. Purple = the value area (70% of the volume), orange = POC, the price with the most volume, grey = the rest. Its high and low run on to 16:00 New York. Built from 1-minute candles, so the numbers are the same on every timeframe. Weekdays, 1m–1H charts. Not tested yet: practice, not a signal."><input type="checkbox" data-ovp="on"${P.on ? ' checked' : ''}> New York open profile (${a}–${b})</label>
       <div class="ss-opts" data-ovp-opts${P.on ? '' : ' hidden'}>
-        <div class="dk-smcall" role="group" aria-label="New York open profile days"><span>Days</span>${btn('new', 'Newest')}${btn('all', 'All on screen')}</div>
+        <div class="dk-smcall" role="group" aria-label="New York open profile days"><span>Days</span>${dayBtn('new', 'Newest')}${dayBtn('all', 'All on screen')}</div>
         <label class="ss-sub"><input type="checkbox" data-ovp="hl"${P.hl ? ' checked' : ''}> High / low lines until 16:00</label>
         <label class="ss-sub"><input type="checkbox" data-ovp="carry"${P.carry ? ' checked' : ''}> Carry POC and value area too</label>
         <div class="ss-grid"><span>New York time</span><input data-ovp-t="from" value="${a}" inputmode="numeric" maxlength="5" aria-label="Profile start, New York time"><input data-ovp-t="to" value="${b}" inputmode="numeric" maxlength="5" aria-label="Profile end, New York time"></div>
         ${a !== DEF.from || b !== DEF.to ? '<button type="button" class="ss-reset" data-ovp-reset>Back to 08:00–09:30</button>' : ''}
       </div>`;
   }
+  // ---------------------------------------------------------------- its button in the left toolbar, under the range profile's
+  const rail = document.querySelector('[data-tools]'), near = rail && rail.querySelector('[data-tool="vrp"]'), btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'dk-tool ov-tool'; btn.dataset.ovpTool = '';
+  btn.title = 'New York open profile: the volume profile of 08:00–09:30 New York, the 90 minutes before the US stock open. Click to show or hide it; days, lines and times are in Indicators'; btn.setAttribute('aria-label', 'New York open profile');
+  btn.innerHTML = '<svg viewBox="0 0 20 12" aria-hidden="true"><path class="g" d="M2 1h5M2 11h4"/><path class="v" d="M2 3.5h10M2 8.5h9"/><path class="p" d="M2 6h16"/></svg><b>NY</b>';
+  if (near) near.after(btn);
+  function btnUI() { btn.classList.toggle('on', !!P.on); btn.setAttribute('aria-pressed', String(!!P.on)); }
+  // switched on from the toolbar: bring the newest profile into view when it is off screen
+  let showAt = 0;
+  function bring() {
+    if (!showAt) return; if (Date.now() - showAt > 15000 || !P.on) { showAt = 0; return; }
+    const q = wanted().map(profile).find(Boolean); if (!q) { setTimeout(bring, 300); return; }
+    showAt = 0;
+    const B = S.bars, ts = RD.chart.timeScale(), r = ts.getVisibleLogicalRange(), ms = u.TF[U.tf].ms; if (!B.length || !r) return;
+    if (q.w.a < B[0][0]) { RD.toast('That morning is further back than this chart has loaded: scroll left, or pick 5m.'); return; }
+    let i = 0, j = B.length; while (i < j) { const m = (i + j) >> 1; if (B[m][0] + ms <= q.w.a) i = m + 1; else j = m; }
+    const e = i + Math.ceil((q.w.b - q.w.a) / ms), w = r.to - r.from;
+    if (e > r.from + w * 0.05 && i < r.to - w * 0.05 && i >= r.from) return;
+    const from = Math.max(-5, i - w * 0.2); ts.setVisibleLogicalRange({ from, to: from + w });
+  }
+  btn.addEventListener('click', () => {
+    P.on = !P.on; render(); btnUI(); changed();
+    if (!P.on) return;
+    if (!tfOK()) RD.toast('The New York open profile shows on 1m to 1H charts.'); else if (noVol()) RD.toast('This market has no volume to build the profile from.');
+    else { if (u.TF[U.tf].ms > 15 * MIN) RD.toast('New York open profile is on. It is only 90 minutes wide: 5m or 1m shows it best.'); showAt = Date.now(); bring(); }
+  });
+  btnUI();
   const redraw = () => { RD.req(); if (RD.legend) RD.legend(); };
   const changed = () => { store.set('rd-ovp-v1', P); soon(0); redraw(); };
-  X.apply['rd-ovp-v1'] = o => { Object.assign(P, DEF, o); render(); soon(0); redraw(); };
+  X.apply['rd-ovp-v1'] = o => { Object.assign(P, DEF, o); render(); btnUI(); soon(0); redraw(); };
   box.addEventListener('change', e => {
     const t = e.target;
-    if (t.dataset.ovp) { P[t.dataset.ovp] = t.checked; if (t.dataset.ovp === 'on') { box.querySelector('[data-ovp-opts]').hidden = !P.on; if (P.on && !tfOK()) RD.toast('The New York open profile shows on 1m to 1H charts.'); } changed(); return; }
+    if (t.dataset.ovp) { P[t.dataset.ovp] = t.checked; if (t.dataset.ovp === 'on') { box.querySelector('[data-ovp-opts]').hidden = !P.on; btnUI(); if (P.on && !tfOK()) RD.toast('The New York open profile shows on 1m to 1H charts.'); } changed(); return; }
     if (t.dataset.ovpT) {
       const v = t.value.trim().replace(/^(\d):/, '0$1:').replace(/^(\d\d)(\d\d)$/, '$1:$2'), [a, b] = win(), nx = t.dataset.ovpT === 'from' ? [v, b] : [a, v];
       if (!good(nx[0], nx[1])) { RD.toast(HHMM.test(v) ? 'The end must be at least 10 minutes after the start, on the same day.' : 'Use 24-hour time, like 08:00 or 13:30.', 'down'); t.value = t.dataset.ovpT === 'from' ? a : b; return; }
@@ -177,5 +204,5 @@
   RD.on('load', () => { if (P.on) { soon(0); RD.req(); } });
   setInterval(() => { if (P.on && !document.hidden) { soon(0); if (RD.legend) RD.legend(); } }, 15000);
   if (P.on) soon(300);
-  window.__rdOvp = { P, D, T, wanted, profile, span, load };   // for tests
+  window.__rdOvp = { bring, P, D, T, wanted, profile, span, load };   // for tests
 })();
