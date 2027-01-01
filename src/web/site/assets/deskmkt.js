@@ -53,12 +53,12 @@
   // w = whales' long / short ratio (Binance top traders by position), r = retail's (Binance accounts, else Bybit)
   function flowReading(w, r) {
     if (w == null || r == null) return null;
-    if (w >= 1.2 && r <= 0.9) return { text: '🐋 long vs 👥 short — squeeze-up risk for shorts', warn: true };
-    if (w <= 0.83 && r >= 1.1) return { text: '🐋 short vs 👥 long — flush-down risk for longs', warn: true };
-    if (w >= 1.4 && r >= 1.4) return { text: 'Everyone long — crowded long ⚠️ (October: shorts here lost)', warn: true };
-    if (w >= 1.2 && r >= 1.2) return { text: 'Everyone long — crowded long', warn: true };
-    if (w <= 0.83 && r <= 0.83) return { text: 'Everyone short — crowded short', warn: true };
-    return { text: 'No strong split between whales and retail', warn: false };
+    if (w >= 1.2 && r <= 0.9) return { text: '🐋 long vs 👥 short — squeeze-up risk for shorts', short: '🐋 long, 👥 short: squeeze-up risk', warn: true };
+    if (w <= 0.83 && r >= 1.1) return { text: '🐋 short vs 👥 long — flush-down risk for longs', short: '🐋 short, 👥 long: flush-down risk', warn: true };
+    if (w >= 1.4 && r >= 1.4) return { text: 'Everyone long — crowded long ⚠️ (October: shorts here lost)', short: 'everyone long, very crowded', warn: true };
+    if (w >= 1.2 && r >= 1.2) return { text: 'Everyone long — crowded long', short: 'everyone long, crowded', warn: true };
+    if (w <= 0.83 && r <= 0.83) return { text: 'Everyone short — crowded short', short: 'everyone short, crowded', warn: true };
+    return { text: 'No strong split between whales and retail', short: 'no strong split', warn: false };
   }
   function flowOiReading(oiCh, priceCh) {   // last hour, in %
     if (oiCh == null || priceCh == null) return null;
@@ -268,7 +268,7 @@
     try { const d = await L[k](); if (key !== keyNow()) return; d.key = key; M.d[k] = d; M.err[k] = ''; M.at[k] = Date.now(); }
     catch (e) { if (key !== keyNow()) return; M.err[k] = e.message || String(e); M.at[k] = Date.now(); }
     finally { M.busy[k] = false; if (M.again[k]) { M.again[k] = false; setTimeout(() => loadSec(k, true), 0); } }
-    if (key === keyNow()) { paintSec(k); if (k === 'ov') { paintSec('fu'); legendSoon(); } if (((k === 'zr' && M.zrMarks) || (k === 'eq' && M.eqMarks)) && RD.setMarkers) RD.setMarkers(); }
+    if (key === keyNow()) { paintSec(k); if (k === 'ov') { paintSec('fu'); legendSoon(); } if (k === 'ls') legendSoon(); if (((k === 'zr' && M.zrMarks) || (k === 'eq' && M.eqMarks)) && RD.setMarkers) RD.setMarkers(); }
   }
   async function loadNews(force) {
     if (M.newsBusy || (!force && Date.now() - M.newsAt < 5 * 60e3)) return;
@@ -1028,6 +1028,9 @@
     if (R.on) return deaf;   // a replay chart is in the past: today's funding / news would mislead
     const parts = deaf ? [deaf] : [], ov = M.d.ov, now = Date.now();
     if (ov && ov.key === keyNow() && ov.fund && isFinite(ov.fund.rate)) parts.push(`<span>Funding <b class="${tone(ov.fund.rate)}">${fr4(ov.fund.rate)}</b>${ov.fund.next ? ' · ' + inT(ov.fund.next) : ''}</span>`);
+    // whales vs retail, the same reading as Long / short in the panel (user, 1 Jan: "i want to be able to see it here as well"), in few words: the line is cut when it is long
+    const ls = M.d.ls, rt = ls && ls.key === keyNow() && now - ls.at < 35 * MIN && (ls.retail || ls.retailBybit), fr = rt && flowReading(ls.whales && ls.whales.ratio, rt.ratio);
+    if (fr) parts.push(`<span class="lg-ls" title="${esc(fr.text)}. Market panel → Long / short">🐋 vs 👥 <b class="${fr.warn ? 'warn' : ''}">${esc(fr.short)}</b></span>`);
     const fg = U.ex !== 'fx' && fgPick();
     if (fg) parts.push(`<span title="Crypto Fear & Greed (${FGSRC[fg.k]}): the whole market's mood, the same on every coin. Market panel → Fear & Greed for yesterday, last week and the last 30 days.">F&amp;G ${fgDot(fg.x.now)}<b>${Math.round(fg.x.now.v)}</b> ${FGN[fgBand(fg.x.now)]}</span>`);
     const nr = M.news && M.news.events.find(e => e.impact === 'High' && e.t > now && e.t - now < 6 * HOUR);
@@ -1146,6 +1149,10 @@
   // the legend's funding glance: Overview once a minute while the panel is closed (live chart only)
   const glance = () => { if (!document.hidden && !visible() && !R.on && (!M.at.ov || Date.now() - M.at.ov > 60e3)) loadSec('ov', true); };
   setInterval(glance, 10000);
+  // and its whales vs retail reading, once a minute while that section isn't open in the panel (1.2 s after a coin change, so flicking through coins asks nothing)
+  const glanceLs = () => { if (X.legend && U.ex !== 'fx' && !document.hidden && !R.on && !(visible() && M.open.ls)) loadSec('ls'); };
+  let lsT = 0; const lsSoon = () => { clearTimeout(lsT); lsT = setTimeout(glanceLs, 1200); };
+  RD.on('sym', lsSoon); lsSoon(); setInterval(glanceLs, 10000);
   setInterval(pollAlerts, 10000);   // runs in a background tab too (maybe slowed to once a minute: the 1-minute candles cover the gap)
   setInterval(() => { if (M.warn || (X.legend && !visible())) loadNews(false); }, 60000);
   M.key = keyNow(); openUI(); paintAll(); setTimeout(glance, 1500);
