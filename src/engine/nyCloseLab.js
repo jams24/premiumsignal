@@ -12,8 +12,9 @@ const { PumpSwitchPaper, stepSwitch, pnlUsd } = require('./pumpSwitchPaper');
 // Short with the replay's fixed plan. Average per trade after fees and real funding: Dec–May +0.52% (293 trades),
 // Jun–18 Oct +1.46% (223), 19 Oct–28 Dec on the bot's own signals +3.12% (34); shorting every such coin +0.33 / +0.21 /
 // +1.09. Small and uneven (Apr, May 2026 lost). No-spot switch shorts were ≈ 0, so they are left out.
+// Jun–Nov 2025, rebuilt later and never used for the rule: +1.37% (280).
 // Own tables, public market data only, never through a TradeExecutor: no orders, no channel post, not in max open or the
-// daily stop. The plan and size are fixed (not /autopump's), so later settings changes can't blur the comparison.
+// daily stop. onOpened hands each new paper short to PumpAutoTrader.enterNyClose, which trades it only when 🗽 real is on. The plan and size are fixed (not /autopump's), so later settings changes can't blur the comparison.
 const M = 60000, H = 3600000, Q = 15 * M;
 const RULES = {
   closeMin: 16 * 60,          // New York minutes after midnight
@@ -69,10 +70,12 @@ function fundingPct(history, entryAt, remLog, until) {
 }
 
 class NyCloseLab extends PumpSwitchPaper {
-  constructor({ exchanges, tell, enabled = () => true, retryMs = 3000 }) {
+  constructor({ exchanges, tell, enabled = () => true, retryMs = 3000, onOpened = null, realOn = () => false }) {
     super({ exchanges, tell, table: 'pump_nyclose_paper', name: 'NY-close lab', icon: '🗽' });
     this.enabled = enabled;
     this.retryMs = retryMs;
+    this.onOpened = onOpened;   // async ({ day, signalId, symbol, exchangeId, price, zone }) => void
+    this.realOn = realOn;       // for the wording of the DM only
     this.doneDay = null;
     this.scanning = false;
   }
@@ -95,6 +98,11 @@ class NyCloseLab extends PumpSwitchPaper {
       await db.query('INSERT INTO pump_nyclose_runs (day, checked, opened, detail) VALUES ($1, $2, $3, $4) ON CONFLICT (day) DO NOTHING',
         [c.day, res.checked.length, res.opened.length, JSON.stringify(res.checked)]);
       this.doneDay = c.day;
+      // Real trades last, once the day is stored: a restart in the middle can miss one, never place it twice
+      if (this.onOpened) for (const o of res.opened) {
+        await this.onOpened({ day: c.day, signalId: o.signalId, symbol: o.symbol, exchangeId: o.exchangeId, price: o.price, zone: o.zone })
+          .catch(e => logger.error(`${this.name} real trade ${o.symbol} failed: ${e.message}`));
+      }
       return res;
     } finally { this.scanning = false; }
   }
@@ -121,7 +129,7 @@ class NyCloseLab extends PumpSwitchPaper {
         why = f.why;
         if (!why) {
           const id = await this.open(day, s, price, f.zone, new Date(clock()));
-          if (id) { opened.push({ id, symbol: s.symbol, price, zone: f.zone }); why = 'opened'; } else why = 'already open for today';
+          if (id) { opened.push({ id, signalId: s.id, symbol: s.symbol, exchangeId: this.exchanges[s.exchange] ? s.exchange : 'binance', price, zone: f.zone }); why = 'opened'; } else why = 'already open for today';
         }
       } catch (e) { why = `failed: ${String(e.message).slice(0, 80)}`; logger.warn(`${this.name} ${s.symbol}: ${e.message}`); }
       checked.push({ s: s.symbol, why });
@@ -144,7 +152,7 @@ class NyCloseLab extends PumpSwitchPaper {
     const one = list.map(o => `🔴 <b>${escapeHtml(o.symbol)}</b> sold $${p(o.price)} · block $${p(o.zone.bot)}–${p(o.zone.top)}\n` +
       `      🛑 $${p(o.price * 1.08)} · 🎯 ${[RULES.tp1, 12, 20, 30].map(t => '$' + p(o.price * (1 - t / 100))).join(' · ')}`);
     return `🗽 <b>NY-CLOSE LAB — ${list.length} paper short${list.length > 1 ? 's' : ''}</b>\n` +
-      `<i>Paper only, no real order. Pump coins that touched a 15m order block in the New York session and closed back under it (${n} checked).</i>\n\n` +
+      `<i>${this.realOn() ? 'Paper record. Real trades are ON: each one follows in its own message.' : 'Paper only, no real order.'} Pump coins that touched a 15m order block in the New York session and closed back under it (${n} checked).</i>\n\n` +
       `${one.slice(0, 12).join('\n')}${one.length > 12 ? `\n… and ${one.length - 12} more in the log` : ''}\n\n` +
       `$${RULES.position} paper each · stop +8%, to entry after TP1 · closes after 48h · funding counted\n<i>Log and on/off: /autopump → 🗽 NY-close lab</i>`;
   }

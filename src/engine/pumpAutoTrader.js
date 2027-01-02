@@ -20,6 +20,8 @@ const koreaPct = (k) => (k ? +k.pct.toFixed(2) : null);
 
 // Trading days (UTC): 1 = Monday … 7 = Sunday
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// 🗽 Real NY-close trades carry onchain_context.nyClose (engine/nyCloseLab.js decides them)
+const isNyClose = (t) => t?.onchain_context?.nyClose === true;
 const isoDay = (t) => ((new Date(t).getUTCDay() + 6) % 7) + 1;
 
 // Owner-DM note when the executor lowered the exchange leverage so liquidation stays past the SL
@@ -197,7 +199,15 @@ const DEFAULTS = {
   skipSqueezeExhaust: false,
   skipSqueezeSwitch: false,
   skipWeakFunding: false,
+  // 🗽 NY-close lab (engine/nyCloseLab.js): nyCloseLab = the paper lab; nyCloseLive = also open its shorts as auto trades
+  // (auto-trade ON, its mode, max open, daily stop) at their own size. Fixed plan NY_PLAN, every day of the week.
+  nyCloseLab: true,
+  nyCloseLive: false,
+  nyCloseMargin: 20,
+  nyCloseLeverage: 5,
 };
+// The plan the lab was tested with, whatever /autopump's own TP1 and tighter stop are set to
+const NY_PLAN = { tpPcts: [7, 12, 20, 30], slPct: 8, beAt: 4.5, beStop: 5, maxHoldMs: 48 * 3600000, feePct: 0.11 };
 const AUTO_MAX_LEVERAGE = 10;                      // −8% SL at 10x: liquidation ≈ −9.4%, still past the stop
 // Size menu buttons — margin $ and leverage. 0 = /autopump: from /trade · switch: = short · switch long: = switch
 const SIZE_MARGINS = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
@@ -207,6 +217,7 @@ const SIZE_LEVERAGES = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const AUTO_MARGINS = [...SIZE_MARGINS, 125, 150, 200, 250, 300], AUTO_LEVERAGES = SIZE_LEVERAGES;
 // Switch shorts (the stronger edge) also get bigger margins, e.g. $250 × 5x = $1,250 → ≈ −$101 at the −8% SL
 const SWITCH_MARGINS = [...SIZE_MARGINS, 125, 150, 200, 250, 300], SWITCH_LEVERAGES = SIZE_LEVERAGES;
+const NYC_MARGINS = AUTO_MARGINS.filter(v => v > 0), NYC_LEVERAGES = AUTO_LEVERAGES.filter(v => v > 0);
 const SWITCH_LONG_MARGINS = SIZE_MARGINS, SWITCH_LONG_LEVERAGES = SIZE_LEVERAGES;
 const BE_AT_PCTS = [2, 2.5, 3, 3.5, 4, 4.5, 4.8]; // trigger buttons in /autopump (only those below TP1 are shown)
 const BE_STOP_PCTS = [0, 2, 3, 4, 5, 6, 7];       // new stop buttons, % from entry (0 = entry)
@@ -294,6 +305,7 @@ class PumpAutoTrader {
     for (const r of rows) {
       const ctx = r.ctx || {}, sw = ctx.switchTrade === true || ctx.switchTrade === 'true';
       if (!sw && (r.direction !== 'short' || r.has_spot === 'false')) continue;
+      if (ctx.nyClose === true) continue;   // 🗽 NY-close trades ignore the days off
       const start = (Number(ctx.margin) || 0) * (Number(ctx.chosenLeverage) || Number(r.leverage) || 0);
       if (!(start > 0)) continue;
       const kind = sw ? 'switch' : 'exhaust';
@@ -373,12 +385,13 @@ class PumpAutoTrader {
     this.beRunning = true;
     try {
       await this.load().catch(() => {});
-      const at = this.config.beAtPct;
-      if (!(at > 0)) return;
+      const at = Number(this.config.beAtPct) || 0;
       const stopPct = Math.max(0, Number(this.config.beStopPct ?? 5));
       const open = (await db.getOpenTrades(this.executor.settingsKey)).filter(t => t.onchain_context?.autoPump === true);
       for (const t of open) {
-        try { await this.breakevenOne(t, at, stopPct); } catch (e) { logger.warn(`Tighter-stop check ${t.symbol} #${t.id} failed: ${e.message}`); }
+        const ny = isNyClose(t);   // 🗽 keeps the plan it was tested with
+        if (!ny && !(at > 0)) continue;
+        try { await this.breakevenOne(t, ny ? NY_PLAN.beAt : at, ny ? NY_PLAN.beStop : stopPct); } catch (e) { logger.warn(`Tighter-stop check ${t.symbol} #${t.id} failed: ${e.message}`); }
       }
     } finally {
       this.beRunning = false;
@@ -590,7 +603,11 @@ class PumpAutoTrader {
     const key = info.signalId ?? `${info.symbol}:${new Date().toISOString().slice(0, 10)}`;
     if (this.busy.has(key)) return { skipped: 'in progress' };
     this.busy.add(key);
+    const coin = `S:${info.symbol}`;
     try {
+      // A 🗽 NY-close short being placed on this coin right now: let it finish, so the open-position check below sees it
+      for (let i = 0; i < 60 && this.busy.has(`N:${info.symbol}`); i++) await new Promise(r => setTimeout(r, 500));
+      this.busy.add(coin);
       const block = await this.blockReason(info);
       if (block) {
         const reason = typeof block === 'string' ? block : block.reason;
@@ -606,6 +623,7 @@ class PumpAutoTrader {
       return { error: e.message };
     } finally {
       this.busy.delete(key);
+      this.busy.delete(coin);
     }
   }
 
@@ -938,10 +956,161 @@ class PumpAutoTrader {
     return { opened: trade };
   }
 
+  // ── 🗽 NY-CLOSE: the lab's paper shorts as real auto trades (nyCloseLive) ──
+  async nyCloseSizing(ownerId = this.config.ownerId) {
+    const prefs = (ownerId && await db.getManualPrefs(ownerId).catch(() => null)) || {}, c = this.config;
+    const margin = Number(c.nyCloseMargin) > 0 ? Number(c.nyCloseMargin) : DEFAULTS.nyCloseMargin;
+    const leverage = Math.min(Number(c.nyCloseLeverage) > 0 ? Number(c.nyCloseLeverage) : DEFAULTS.nyCloseLeverage, AUTO_MAX_LEVERAGE);
+    const marginSaver = prefs.marginSaver !== false;
+    const exchangeLev = marginSaver ? marginSaverLeverage(NY_PLAN.slPct, { chosen: leverage }) : leverage;
+    const position = margin * leverage;
+    return { margin, leverage, position, marginSaver, exchangeLev, locked: position / exchangeLev };
+  }
+
+  // Called by the lab after its daily check, one coin at a time. info: { day, signalId, symbol, exchangeId, price, zone }.
+  // Guards: auto-trade ON, owner, market, keys, no open position on the coin, max open, daily loss stop. Left out on purpose,
+  // as in the test: days off, spot share, BTC pause, crowd / squeeze / WEAK skips, and "signal already traded" (a signal
+  // auto shorted earlier and was stopped on still counts).
+  async enterNyClose(info) {
+    await this.load().catch(e => logger.warn(`Auto-trade config reload failed, using memory: ${e.message}`));
+    const c = this.config;
+    if (c.nyCloseLive !== true) return { skipped: 'NY-close real trades off' };
+    const name = escapeHtml(info.symbol), key = `N:${info.symbol}`;
+    if (this.busy.has(key)) return { skipped: 'in progress' };
+    this.busy.add(key);
+    try {
+      for (let i = 0; i < 60 && this.busy.has(`S:${info.symbol}`); i++) await new Promise(r => setTimeout(r, 500));
+      let reason = null;
+      if (this.busy.has(`S:${info.symbol}`)) reason = 'Another auto trade on this coin is still being placed.';
+      else if (!c.enabled) reason = 'Auto-trade is OFF (turn it on in /autopump).';
+      else {
+        const { rows } = await db.query(
+          `SELECT 1 FROM trades WHERE source = $1 AND symbol = $2 AND onchain_context->>'nyCloseDay' = $3 LIMIT 1`,
+          [this.executor.settingsKey, info.symbol, info.day]);
+        if (rows.length) return { skipped: 'already traded for this New York day' };
+        const block = await this.commonBlock({ symbol: info.symbol, exchangeId: info.exchangeId });
+        reason = block ? (typeof block === 'string' ? block : block.reason) : null;
+      }
+      if (reason) {
+        await this.tell(`🗽 <b>NY-close short not placed — ${name}</b>\n${escapeHtml(reason)}\n<i>The paper lab still tracks it.</i>`);
+        return { skipped: reason };
+      }
+      return await this.openNyClose(info);
+    } catch (e) {
+      logger.error(`NY-close trade ${info.symbol} failed: ${e.message}`);
+      await this.tell(`🗽 ⚠️ <b>NY-close short failed — ${name}</b>\n${escapeHtml(e.message)}`);
+      return { error: e.message };
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  async openNyClose(info) {
+    const c = this.config, size = await this.nyCloseSizing(), E = info.price;
+    const tps = NY_PLAN.tpPcts.map(t => E * (1 - t / 100)), stop = E * (1 + NY_PLAN.slPct / 100);
+    const trade = await this.executor.openManualTrade({
+      symbol: info.symbol, exchangeId: info.exchangeId, direction: 'short', mode: c.mode,
+      entryPrice: E, positionSize: size.position, leverage: size.leverage, marginSaver: size.marginSaver,
+      tp1: tps[0], tp2: tps[1], tp3: tps[2], tp4: tps[3], stopLoss: stop, atr: null, rebaseOnFill: true,
+      // nySignalId, not pumpSignalId: that one means "auto traded this signal at ENTER"
+      context: { margin: size.margin, exitStyle: 'tponly', autoPump: true, nyClose: true, nyCloseDay: info.day, nySignalId: info.signalId ?? null, via: 'ny-close', sizeMult: 1 },
+    });
+    if (!trade) {
+      await this.tell(`🗽 ⚠️ <b>NY-close short NOT placed — ${escapeHtml(info.symbol)}</b>\nThe executor skipped it (existing exchange position, minimum size, liquidity or price drift). Check the bot notification for the reason.`);
+      return { skipped: 'executor declined' };
+    }
+    const p = (v) => Number(v).toPrecision(6), lev = trade.leverage || size.leverage, pos = trade.positionSize || size.position;
+    const tp = [trade.tp1, trade.tp2, trade.tp3, trade.tp4].map((v, i) => v || tps[i]);
+    await this.tell(
+      `🗽 <b>AUTO-TRADE OPENED — ${escapeHtml(info.symbol)} SHORT (NY close)</b>\n` +
+      `${c.mode === 'live' ? '💰 LIVE' : '📝 PAPER'} · ${info.exchangeId.toUpperCase()} · under the 15m order block $${p(info.zone.bot)}–$${p(info.zone.top)}\n\n` +
+      `💰 Entry: <b>$${p(trade.entryPrice || E)}</b>\n` +
+      `💵 $${size.margin} × ${size.leverage}x = <b>$${pos.toFixed(2)}</b> position\n` +
+      `🏦 Exchange: <b>${lev}x</b> → locks <b>$${(pos / lev).toFixed(2)}</b>${liqGuardNote(trade)}\n` +
+      `🎯 ${NY_PLAN.tpPcts.map((t, i) => `TP${i + 1} $${p(tp[i])} (−${t}%)`).join(' · ')}\n` +
+      `🛑 SL $${p(trade.stopLoss || stop)} (+${NY_PLAN.slPct}%) → max loss ≈ -$${(pos * NY_PLAN.slPct / 100).toFixed(2)} · +${NY_PLAN.beStop}% once ${NY_PLAN.beAt}% in profit · to entry at TP1\n` +
+      `⏰ Closes after 48h · manage or close in /mpositions`);
+    logger.info(`NY-close auto-trade opened: ${info.symbol} ${c.mode} $${size.margin} × ${lev}x`);
+    return { opened: trade };
+  }
+
+  // Every minute: 🗽 trades older than 48h are closed at market, as in the test (the executor's own age limit skips manual-
+  // style trades). Live: booked only after the exchange confirms the position is gone; otherwise the stop is put back and
+  // the close is tried again next minute. Works with auto-trade or the 🗽 switch turned off: open trades keep their plan.
+  async checkNyCloseAge(now = Date.now()) {
+    if (this.nyAgeRunning) return;
+    this.nyAgeRunning = true;
+    try {
+      const open = (await db.getOpenTrades(this.executor.settingsKey)).filter(t => isNyClose(t) && now - new Date(t.created_at).getTime() >= NY_PLAN.maxHoldMs);
+      for (const t of open) {
+        try { await this.closeNyClose(t); } catch (e) { logger.warn(`NY-close 48h close ${t.symbol} #${t.id} failed, trying again: ${e.message}`); }
+      }
+    } finally { this.nyAgeRunning = false; }
+  }
+
+  async closeNyClose(row) {
+    const te = this.executor, locks = (te._tradeLocks ||= new Set());
+    if (locks.has(row.id)) return;
+    locks.add(row.id);
+    let booked = false;
+    try {
+      for (let i = 0; i < 40 && te._checkingId === row.id; i++) await new Promise(r => setTimeout(r, 500));
+      const { rows } = await db.query("SELECT * FROM trades WHERE id = $1 AND status = 'open'", [row.id]);
+      const t = rows[0];
+      if (!t) { booked = true; return; }
+      const ex = te.exchanges[t.exchange], pair = `${t.symbol}/USDT:USDT`, live = t.mode === 'live';
+      if (!ex) throw new Error(`${t.exchange} not available`);
+      const closing = (this.nyClosing ||= new Map()), seen = closing.get(t.id) || { fill: null, tried: false, told: false };
+      const held = async () => (await te._fetchPositions(ex, t.exchange, [pair])).some(x => Math.abs(parseFloat(x.contracts || 0)) > 0);
+      if (live) {
+        if (await held()) {
+          seen.tried = true; closing.set(t.id, seen);
+          const fill = await te.closeExchangePosition(t);
+          if (fill > 0) seen.fill = fill;
+          if (await held()) {
+            // The close cancels the resting orders first: put the stop back before trying again
+            if (Number(t.stop_loss) > 0) await te.updateExchangeSL(t, Number(t.stop_loss));
+            if (!seen.told) await this.tell(`🗽 🚨 <b>${escapeHtml(t.symbol)}: the 48h close did not go through</b>\nThe position is still open on ${escapeHtml(t.exchange)}. I'm trying again every minute — check it on the exchange.`);
+            seen.told = true;
+            return;
+          }
+        } else if (!seen.tried) return;   // gone before we closed it (stop or TP filled): the minute check books that
+      }
+      const price = seen.fill || (await ex.fetchTicker(pair)).last;
+      if (!(price > 0)) throw new Error('no price');
+      const entry = Number(t.entry_price), size = Number(t.position_size) || 0;
+      const pct = (1 - price / entry) * 100, pnl = pct / 100 * size - (live ? size * NY_PLAN.feePct / 100 : 0);
+      await db.closeTrade(t.id, price, pct, pnl, 'expired');
+      booked = true;
+      closing.delete(t.id);
+      if (live) {   // a stop put back by an earlier failed try must not stay on the book
+        await ex.cancelAllOrders(pair).catch(() => {});
+        if (t.exchange === 'binance') await te._binanceCancelAlgoOrders(ex, ex.market(pair).id).catch(() => {});
+      }
+      te.dailyPnL += pnl;
+      if (!live) te.paperBalance += size + pnl;
+      te.saveConfig();
+      const total = pnl + (Number(t.realized_pnl) || 0);
+      await this.tell(`🗽 ⏰ <b>${escapeHtml(t.symbol)} SHORT closed after 48h</b> (${live ? '💰 LIVE' : '📝 PAPER'})\n$${entry.toPrecision(6)} → $${Number(price).toPrecision(6)} · result <b>${total >= 0 ? '+' : '-'}$${Math.abs(total).toFixed(2)}</b>`);
+      logger.info(`NY-close ${t.symbol} #${t.id} closed after 48h @ ${price}: ${total.toFixed(2)}`);
+    } finally {
+      // A booked trade stays locked: a minute check that read the open list earlier must not touch it again
+      if (!booked) locks.delete(row.id);
+    }
+  }
+
+  // Result of the real 🗽 trades for the lab screen
+  async nyCloseStats() {
+    const { rows } = await db.query(
+      `SELECT symbol, mode, status, pnl_usd, realized_pnl FROM trades WHERE source = $1 AND onchain_context->>'nyClose' = 'true'`, [this.executor.settingsKey]);
+    const val = (r) => Number(r.pnl_usd || 0) + Number(r.realized_pnl || 0), closed = rows.filter(r => r.status === 'closed');
+    return { closed: closed.length, wins: closed.filter(r => val(r) > 0).length, pnl: closed.reduce((a, r) => a + val(r), 0), open: rows.filter(r => r.status === 'open') };
+  }
+
   async tell(html) {
     if (!this.config.ownerId) return;
     try { await this.notify(this.config.ownerId, html); } catch (e) { logger.warn(`Auto-trade notify failed: ${e.message}`); }
   }
 }
 
-module.exports = { PumpAutoTrader, SKIP_RULES, isSqueezeRisk, isWeakHotFunding, SWEEP, sweepScan, DAY_NAMES, PLAN_TP_PCTS, AUTO_TP1_PCTS, AUTO_BTC_PAUSE_PCTS, AUTO_CROWD_AT, CROWD_PRESETS, CROWD_SCOPES, A_SIZE_MULTS, aSetupExhaust, aSetupSwitchShort, BE_AT_PCTS, BE_STOP_PCTS, BE_DEFAULT, AUTO_MAX_LEVERAGE, AUTO_MARGINS, AUTO_LEVERAGES, SWITCH_MARGINS, SWITCH_LEVERAGES, SWITCH_LONG_MARGINS, SWITCH_LONG_LEVERAGES };
+module.exports = { PumpAutoTrader, NY_PLAN, NYC_MARGINS, NYC_LEVERAGES, SKIP_RULES, isSqueezeRisk, isWeakHotFunding, SWEEP, sweepScan, DAY_NAMES, PLAN_TP_PCTS, AUTO_TP1_PCTS, AUTO_BTC_PAUSE_PCTS, AUTO_CROWD_AT, CROWD_PRESETS, CROWD_SCOPES, A_SIZE_MULTS, aSetupExhaust, aSetupSwitchShort, BE_AT_PCTS, BE_STOP_PCTS, BE_DEFAULT, AUTO_MAX_LEVERAGE, AUTO_MARGINS, AUTO_LEVERAGES, SWITCH_MARGINS, SWITCH_LEVERAGES, SWITCH_LONG_MARGINS, SWITCH_LONG_LEVERAGES };
